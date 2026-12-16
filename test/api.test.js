@@ -57,6 +57,7 @@ test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
   assert.ok(part, 'seeded part missing');
   assert.equal(part.name, 'DM2D_1250H_1200W_350D_Q23865 AWM');
   assert.equal(part.revision, 'B0');
+  assert.equal(part.weight_unit, 'kg');
   assert.equal(part.file_location, 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\CN00043\\AP04655');
   assert.equal(part.procured, false);
   assert.equal(part.not_for_sale, false);
@@ -121,7 +122,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
         uom: 'pcs',
         revision: 'A',
         file_location: 'G:\\drawings\\gate',
-        weight_unit: 'lbs',
+        weight_unit: 'kg',
         selling_prices: [{ min_qty: 0, price: null }],
         bom: { lines: [{ stock_id: sheet.id, quantity: 1, fixed_quantity: 0, notes: 'zinc' }] },
         routing: {
@@ -203,7 +204,7 @@ test('inline part edits on a quote are stored on the part', async () => {
     uom: 'pcs',
     revision: 'B',
     file_location: part.file_location,
-    weight_unit: 'lbs',
+    weight_unit: 'kg',
     bom: { lines: part.bom.lines.concat([{ stock_id: part.bom.lines[0].stock_id, quantity: 0.5, notes: 'offcut' }]) },
     routing: { lines: part.routing.lines, other_fixed_cost: 10, other_variable_cost: 0 },
   });
@@ -229,6 +230,42 @@ test('an order can reuse a saved part and pick up its cost', async () => {
   assert.equal(order.status, 200, JSON.stringify(order.data));
   assert.equal(order.data.part_number, 'AP04655');
   assert.equal(order.data.total, 1912.93);
+});
+
+test('pounds and inches convert once to kilograms and millimetres', async () => {
+  const { store } = require('../server');
+  await store.query(`INSERT INTO parts (id, number, name, uom, weight, weight_unit)
+    VALUES (9001, 'TST9001', 'Imperial sample', 'in', 10, 'lbs')
+    ON CONFLICT (id) DO UPDATE SET weight = 10, weight_unit = 'lbs', uom = 'in', name = 'Imperial sample'`);
+  await store.query(`INSERT INTO boms (id, number, name, part_id)
+    VALUES (9001, 'BOM90001', 'Imperial BOM', 9001)
+    ON CONFLICT (id) DO NOTHING`);
+  await store.query(`INSERT INTO bom_lines (bom_id, id, line_no, quantity, fixed_quantity, uom)
+    VALUES (9001, 1, 0, 2, 1, 'in')
+    ON CONFLICT (bom_id, id) DO UPDATE SET quantity = 2, fixed_quantity = 1, uom = 'in'`);
+  await store.query(`INSERT INTO stock_items (id, name, sku, on_hand, available, unit)
+    VALUES (9001, 'Inch bar', 'INCH-BAR', 4, 4, 'inch')
+    ON CONFLICT (id) DO UPDATE SET on_hand = 4, available = 4, unit = 'inch'`);
+  await store.applyMetricUnits();
+  const part = await store.query('SELECT weight, weight_unit, uom FROM parts WHERE id = 9001');
+  assert.equal(part.rows[0].weight_unit, 'kg');
+  assert.equal(part.rows[0].uom, 'mm');
+  assert.ok(Math.abs(Number(part.rows[0].weight) - 4.5359237) < 1e-9);
+  const line = await store.query('SELECT quantity, fixed_quantity, uom FROM bom_lines WHERE bom_id = 9001 AND id = 1');
+  assert.equal(line.rows[0].uom, 'mm');
+  assert.equal(Number(line.rows[0].quantity), 50.8);
+  assert.equal(Number(line.rows[0].fixed_quantity), 25.4);
+  const stock = await store.query('SELECT on_hand, unit FROM stock_items WHERE id = 9001');
+  assert.equal(stock.rows[0].unit, 'mm');
+  assert.equal(Number(stock.rows[0].on_hand), 101.6);
+  await store.applyMetricUnits();
+  const again = await store.query('SELECT weight, weight_unit, uom FROM parts WHERE id = 9001');
+  assert.equal(Number(again.rows[0].weight), Number(part.rows[0].weight));
+  assert.equal(again.rows[0].weight_unit, 'kg');
+  assert.equal(again.rows[0].uom, 'mm');
+  const fallback = await store.query(`SELECT column_default FROM information_schema.columns
+    WHERE table_name = 'parts' AND column_name = 'weight_unit'`);
+  assert.match(fallback.rows[0].column_default, /kg/);
 });
 
 });

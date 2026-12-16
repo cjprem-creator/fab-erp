@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FAB ERP</title>
+  <title>APRP</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="login-screen" class="login-container">
     <form class="login-box" onsubmit="login(); return false;">
-      <h1>FAB ERP</h1>
+      <h1>APRP</h1>
       <p>Metal Fabrication System</p>
       <input type="text" id="username" placeholder="Username" value="admin" autocomplete="username">
       <input type="password" id="password" placeholder="Password" value="admin123" autocomplete="current-password">
@@ -20,7 +20,7 @@
   </div>
   <div id="app" class="hidden">
     <nav class="sidebar">
-      <h2>FAB ERP</h2>
+      <h2>APRP</h2>
       <ul>
         <li><a href="#" onclick="showSection('dashboard'); return false;">Dashboard</a></li>
         <li><a href="#" onclick="showSection('customers'); return false;">CRM</a></li>
@@ -131,7 +131,8 @@
             <option value="pcs">pcs</option>
             <option value="sht">sht</option>
             <option value="kg">kg</option>
-            <option value="m">m</option>
+            <option value="g">g</option>
+            <option value="mm">mm</option>
             <option value="m2">m2</option>
           </select>
           <select id="s-group"></select>

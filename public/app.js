@@ -280,7 +280,7 @@ function emptyLine() {
     name: '',
     uom: 'pcs',
     weight: '',
-    weight_unit: 'lbs',
+    weight_unit: 'kg',
     procured: false,
     not_for_sale: false,
     quality_control: false,
@@ -318,7 +318,7 @@ function draftFromPart(part) {
     name: part.name || '',
     uom: part.uom || 'pcs',
     weight: part.weight == null ? '' : part.weight,
-    weight_unit: part.weight_unit || 'lbs',
+    weight_unit: 'kg',
     procured: !!part.procured,
     not_for_sale: !!part.not_for_sale,
     quality_control: !!part.quality_control,
@@ -376,7 +376,7 @@ function partPayload(draft) {
     name: String(draft.name || '').trim(),
     uom: draft.uom || '',
     weight: draft.weight === '' || draft.weight == null ? null : Number(draft.weight),
-    weight_unit: draft.weight_unit || 'lbs',
+    weight_unit: 'kg',
     procured: !!draft.procured,
     not_for_sale: !!draft.not_for_sale,
     quality_control: !!draft.quality_control,
@@ -417,6 +417,7 @@ function partPayload(draft) {
         time_payment: !!row.time_payment,
         piece_payment: row.piece_payment === '' || row.piece_payment == null ? null : Number(row.piece_payment),
         department: row.department || '',
+        thickness_mm: row.thickness_mm === '' || row.thickness_mm == null ? null : Number(row.thickness_mm),
       })),
     },
   };
@@ -459,11 +460,10 @@ function filesHtml(files, prefix) {
 }
 
 function partFieldsHtml(draft, prefix) {
-  const uoms = ['', 'pcs', 'sht', 'kg', 'm', 'm2', 'hr'];
+  const uoms = ['', 'pcs', 'sht', 'kg', 'g', 'mm', 'm2', 'hr'];
   return `<div class="grid-2">
     ${fieldWrap('Unit of measurement', `<select data-prefix="${prefix}" data-bind="uom">${uoms.map(uom => `<option value="${uom}" ${draft.uom === uom ? 'selected' : ''}>${uom || '—'}</option>`).join('')}</select>`)}
-    ${fieldWrap('Weight', inputHtml(prefix, 'weight', draft.weight, { kind: 'number', placeholder: 'Weight' }))}
-    ${fieldWrap('Weight unit', `<select data-prefix="${prefix}" data-bind="weight_unit"><option value="lbs" ${draft.weight_unit === 'lbs' ? 'selected' : ''}>lbs</option><option value="kg" ${draft.weight_unit === 'kg' ? 'selected' : ''}>kg</option></select>`)}
+    ${fieldWrap('Weight (kg)', inputHtml(prefix, 'weight', draft.weight, { kind: 'number', placeholder: 'kg' }))}
     ${fieldWrap('Revision', inputHtml(prefix, 'revision', draft.revision, { placeholder: 'B0' }))}
     ${fieldWrap('File location', inputHtml(prefix, 'file_location', draft.file_location, { placeholder: 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\...' }), 'span-2')}
   </div>
@@ -557,11 +557,12 @@ function laserPanel(line, prefix, index) {
   const pierce = line._pierce === '' || line._pierce == null ? (rateValue('Pierce Time') || 1) : line._pierce;
   return `<div class="laser-box">
     <strong>AP Laser estimate</strong>
-    <p class="hint">Cut length is treated as millimetres. Minutes = (length ÷ feed) ÷ utilisation + pierces × pierce seconds ÷ 60. Variable cost = minutes × laser rate. Fixed cost = setup fee. Apply writes those costs onto this operation; you can still edit them.</p>
+    <p class="hint">Cut length, feed and thickness are millimetres. A DXF is read as millimetres and is not stored. Minutes = (cut length ÷ feed) ÷ utilisation + pierces × pierce seconds ÷ 60. Variable cost = minutes × laser rate. Fixed cost = setup fee. Thickness is recorded with the operation and does not change that formula. Apply writes the costs onto this operation; you can still edit them.</p>
     <div class="price-row">
-      <label>Cut length mm<input id="${prefix}-rt-${index}-cut" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_cut" data-kind="number" type="number" step="any" value="${esc(line._cut)}"></label>
+      <label>Cut length (mm)<input id="${prefix}-rt-${index}-cut" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_cut" data-kind="number" type="number" step="any" value="${esc(line._cut)}"></label>
+      <label>Thickness (mm)<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="thickness_mm" data-kind="number" type="number" step="any" value="${esc(line.thickness_mm == null ? '' : line.thickness_mm)}" placeholder="mm"></label>
       <label>Pierces<input id="${prefix}-rt-${index}-pierces" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_pierces" data-kind="number" type="number" step="any" value="${esc(line._pierces)}"></label>
-      <label>Feed mm/min<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_feed" data-kind="number" type="number" step="any" value="${esc(feed)}"></label>
+      <label>Feed (mm/min)<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_feed" data-kind="number" type="number" step="any" value="${esc(feed)}"></label>
       <label>Pierce sec<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_pierce" data-kind="number" type="number" step="any" value="${esc(pierce)}"></label>
       <label>DXF<input type="file" data-file="dxf" data-prefix="${prefix}" data-row="${index}" accept=".dxf"></label>
       <button type="button" class="btn-small" data-action="apply-laser" data-prefix="${prefix}" data-row="${index}">Apply to operation</button>

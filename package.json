@@ -1,7 +1,7 @@
 {
-  "name": "fab-erp",
+  "name": "aprp",
   "version": "1.0.0",
-  "description": "Metal Fabrication ERP with AP Laser",
+  "description": "APRP metal fabrication",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

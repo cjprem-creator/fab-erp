@@ -72,14 +72,23 @@ function sendError(res, err) {
 }
 
 async function withDb(res, fn) {
+  let payload;
+  let statusCode = 200;
+  const sendJson = res.json.bind(res);
+  const sendStatus = res.status.bind(res);
+  res.json = (body) => { payload = body; return res; };
+  res.status = (code) => { statusCode = code; return res; };
+  const restore = () => { res.json = sendJson; res.status = sendStatus; };
   try {
     await store.withData(async data => {
       records.ensureShape(data);
       await fn(data);
     });
+    restore();
+    if (payload !== undefined) sendStatus(statusCode).json(payload);
   } catch (err) {
-    sendError(res, err);
-    return undefined;
+    restore();
+    if (!res.headersSent) sendError(res, err);
   }
 }
 
@@ -612,7 +621,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 
 if (require.main === module) {
   ready.then(() => {
-    app.listen(PORT, '0.0.0.0', () => console.log('FAB ERP running on port ' + PORT));
+    app.listen(PORT, '0.0.0.0', () => console.log('APRP running on port ' + PORT));
   }).catch(err => {
     console.error(err);
     process.exit(1);
