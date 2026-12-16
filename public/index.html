@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>APRP</title>
+  <script>if (new URLSearchParams(location.search).get('embed') === '1') document.documentElement.classList.add('embed');</script>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -246,8 +247,18 @@
         </div>
       </div>
     </div>
+  <div id="view-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel modal-wide view-panel" role="dialog" aria-modal="true" aria-labelledby="view-modal-title">
+        <div class="row-actions">
+          <h2 id="view-modal-title">Record</h2>
+          <button type="button" class="btn-secondary" onclick="closeViewModal()">Close</button>
+        </div>
+        <iframe id="view-frame" title="Record"></iframe>
+      </div>
+    </div>
   <div id="record-modal" class="modal hidden">
-      <div class="modal-backdrop" onclick="closeRecordModal()"></div>
+      <div class="modal-backdrop"></div>
       <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
         <div class="row-actions">
           <h2 id="record-modal-title">Edit part</h2>

@@ -312,22 +312,25 @@ function safeHttp(url) {
   return /^https?:\/\//i.test(value) ? value : '';
 }
 
-function recordAnchor(kind, id, label, blank) {
-  if (!id || !label) return esc(label || '');
-  const extra = blank ? ' target="_blank" rel="noopener"' : '';
-  return `<a class="record-link" href="#${kind}/${id}"${extra}>${esc(label)}</a>`;
+function isEmbed() {
+  return new URLSearchParams(location.search).get('embed') === '1';
 }
 
-function partLinkHtml(draft, blank) {
+function recordAnchor(kind, id, label) {
+  if (!id || !label) return esc(label || '');
+  return `<a class="record-link" href="#${kind}/${id}">${esc(label)}</a>`;
+}
+
+function partLinkHtml(draft) {
   const label = ((draft.number || '') + ' ' + (draft.name || '')).trim() || 'This part';
   if (!draft.part_id) return esc(label);
-  return recordAnchor('part', draft.part_id, label, blank);
+  return recordAnchor('part', draft.part_id, label);
 }
 
 function partCustomerBanner(draft) {
   const customer = (state.customers || []).find(row => row.id === Number(draft && draft.customer_id));
   if (!customer) return '<strong>Customer</strong> <span class="hint">No customer yet</span>';
-  return '<strong>Customer</strong> ' + recordAnchor('customer', customer.id, customerOptionLabel(customer), false);
+  return '<strong>Customer</strong> ' + recordAnchor('customer', customer.id, customerOptionLabel(customer));
 }
 
 function driveFolderHtml(url, path) {
@@ -801,8 +804,7 @@ function breakdownHtml(prefix, cost, withSell) {
 
 function bomRoutingHtml(draft, prefix) {
   const cost = lineCost(draft);
-  const blank = String(prefix).indexOf('ql-') === 0;
-  const partLink = partLinkHtml(draft, blank);
+  const partLink = partLinkHtml(draft);
   const bomLabel = draft.bomNumber ? esc(draft.bomNumber) : 'New BOM';
   const routingLabel = draft.routingNumber ? esc(draft.routingNumber) : 'New routing';
   return `<h2 id="${prefix}-bom-heading">BOM <span class="hint">${bomLabel}</span> <span id="${prefix}-bom-cost">${aud(cost.bomCost)}</span></h2>
@@ -896,6 +898,9 @@ async function savePart() {
   state.partDraft = draftFromPart(saved);
   await loadRefs();
   applySavedPartToOpenQuote(saved);
+  if (isEmbed() && window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'aprp-part-saved', part: saved }, window.location.origin);
+  }
   if (state.recordModal) {
     closeRecordModal();
     status('Saved ' + saved.number + '. Quotes that use this part now show the updated cost.');
@@ -1067,6 +1072,24 @@ function applySavedPartToOpenQuote(saved) {
     state.quote.lines[index] = fresh;
   });
   if (document.getElementById('quote-lines-root')) renderQuoteLines();
+}
+
+function closeViewModal() {
+  const modal = document.getElementById('view-modal');
+  if (modal) modal.classList.add('hidden');
+  const frame = document.getElementById('view-frame');
+  if (frame) frame.removeAttribute('src');
+}
+
+function openRecordView(hash, label) {
+  const modal = document.getElementById('view-modal');
+  const frame = document.getElementById('view-frame');
+  if (!modal || !frame) return;
+  const kind = (String(hash).match(/^#(part|bom|routing)/) || [])[1] || 'part';
+  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing' };
+  document.getElementById('view-modal-title').textContent = label || titles[kind];
+  frame.src = '/?embed=1' + hash;
+  modal.classList.remove('hidden');
 }
 
 function closeRecordModal() {
@@ -1406,17 +1429,32 @@ async function saveCustomerFromModal() {
 }
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && isEmbed() && window.parent && window.parent !== window) {
+    const localRecord = document.getElementById('record-modal');
+    const localCustomer = document.getElementById('customer-modal');
+    const localSupplier = document.getElementById('supplier-modal');
+    const localOpen = [localRecord, localCustomer, localSupplier].some(el => el && !el.classList.contains('hidden'));
+    if (!localOpen) {
+      window.parent.postMessage({ type: 'aprp-close-view' }, window.location.origin);
+      return;
+    }
+  }
   const customerModal = document.getElementById('customer-modal');
   const supplierModal = document.getElementById('supplier-modal');
   const recordModal = document.getElementById('record-modal');
+  const viewModal = document.getElementById('view-modal');
   const customerOpen = customerModal && !customerModal.classList.contains('hidden');
   const supplierOpen = supplierModal && !supplierModal.classList.contains('hidden');
   const recordOpen = recordModal && !recordModal.classList.contains('hidden');
-  if (!customerOpen && !supplierOpen && !recordOpen) return;
+  const viewOpen = viewModal && !viewModal.classList.contains('hidden');
+  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen) return;
   if (event.key === 'Escape') {
-    if (customerOpen) closeCustomerModal();
-    if (supplierOpen) closeSupplierModal();
     if (recordOpen) closeRecordModal();
+    else if (viewOpen) closeViewModal();
+    else {
+      if (customerOpen) closeCustomerModal();
+      if (supplierOpen) closeSupplierModal();
+    }
   }
   if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
     if (customerOpen && event.target.closest('#customer-modal')) {
@@ -2008,9 +2046,31 @@ async function addMO() {
   loadMOs();
 }
 
+document.addEventListener('click', event => {
+  const link = event.target.closest && event.target.closest('a.record-link');
+  if (!link) return;
+  const href = link.getAttribute('href') || '';
+  if (!/^#(part|bom|routing)\/\d+$/.test(href)) return;
+  if (isEmbed()) return;
+  event.preventDefault();
+  openRecordView(href, link.textContent.trim());
+});
+
+window.addEventListener('message', event => {
+  if (event.origin !== window.location.origin) return;
+  if (!event.data) return;
+  if (event.data.type === 'aprp-close-view') {
+    closeViewModal();
+    return;
+  }
+  if (event.data.type !== 'aprp-part-saved' || !event.data.part) return;
+  applySavedPartToOpenQuote(event.data.part);
+});
+
 if (token) {
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
-  loadDashboard().then(() => openFromHash()).catch(() => {});
+  const start = isEmbed() ? loadRefs() : loadDashboard();
+  start.then(() => openFromHash()).catch(() => {});
 }
 window.addEventListener('hashchange', () => { if (token) openFromHash(); });
