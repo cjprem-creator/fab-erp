@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FAB ERP</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login-screen" class="login-container">
+    <div class="login-box">
+      <h1>FAB ERP</h1>
+      <p>Metal Fabrication System</p>
+      <input type="text" id="username" placeholder="Username" value="admin">
+      <input type="password" id="password" placeholder="Password" value="admin123">
+      <button onclick="login()">Login</button>
+      <p id="login-error" class="error"></p>
+    </div>
+  </div>
+  <div id="app" class="hidden">
+    <nav class="sidebar">
+      <h2>FAB ERP</h2>
+      <ul>
+        <li><a href="#" onclick="showSection('dashboard')">Dashboard</a></li>
+        <li><a href="#" onclick="showSection('customers')">CRM</a></li>
+        <li><a href="#" onclick="showSection('quotes')">Quotes</a></li>
+        <li><a href="#" onclick="showSection('orders')">Orders</a></li>
+        <li><a href="#" onclick="showSection('invoices')">Invoices</a></li>
+        <li><a href="#" onclick="showSection('stock')">Stock</a></li>
+        <li><a href="#" onclick="showSection('procurement')">Procurement</a></li>
+        <li><a href="#" onclick="showSection('production')">Production</a></li>
+        <li><a href="#" onclick="showSection('rates')">Rates</a></li>
+        <li><a href="#" onclick="logout()">Logout</a></li>
+      </ul>
+    </nav>
+    <main class="content">
+      <section id="dashboard" class="section"><h1>Dashboard</h1><div class="cards"><div class="card"><h3>Quotes</h3><p id="open-quotes">-</p></div><div class="card"><h3>Customers</h3><p id="customer-count">-</p></div></div></section>
+      <section id="customers" class="section hidden"><h1>Customers</h1><button onclick="showAddCustomer()">+ Add</button><table id="customers-table"><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Phone</th></tr></thead><tbody></tbody></table><div id="add-customer-form" class="hidden form-box"><input id="c-name" placeholder="Name"><input id="c-company" placeholder="Company"><input id="c-email" placeholder="Email"><input id="c-phone" placeholder="Phone"><button onclick="addCustomer()">Save</button></div></section>
+      <section id="quotes" class="section hidden"><h1>Quotes</h1><button onclick="showNewQuote()">+ New Quote</button><div id="new-quote-form" class="hidden form-box"><select id="q-customer"></select><input id="q-notes" placeholder="Notes"><div id="quote-lines"></div><button onclick="addQuoteLine()">+ Line</button><button onclick="saveQuote()">Save</button></div><table id="quotes-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
+      <section id="orders" class="section hidden"><h1>Orders</h1><button onclick="showAddOrder()">+ New</button><div id="add-order-form" class="hidden form-box"><select id="o-customer"></select><input id="o-total" type="number" placeholder="Total"><input id="o-due" type="date"><button onclick="addOrder()">Save</button></div><table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
+      <section id="invoices" class="section hidden"><h1>Invoices</h1><button onclick="showAddInvoice()">+ New</button><div id="add-invoice-form" class="hidden form-box"><select id="i-customer"></select><input id="i-total" type="number" placeholder="Total"><button onclick="addInvoice()">Save</button></div><table id="invoices-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
+      <section id="stock" class="section hidden"><h1>Stock</h1><button onclick="showAddStock()">+ Add</button><div id="add-stock-form" class="hidden form-box"><input id="s-name" placeholder="Name"><input id="s-sku" placeholder="SKU"><input id="s-qty" type="number" value="0"><button onclick="addStock()">Save</button></div><table id="stock-table"><thead><tr><th>Item</th><th>SKU</th><th>On Hand</th><th>Location</th></tr></thead><tbody></tbody></table></section>
+      <section id="procurement" class="section hidden"><h1>Procurement</h1><button onclick="showAddPO()">+ New PO</button><div id="add-po-form" class="hidden form-box"><input id="po-supplier" placeholder="Supplier"><input id="po-total" type="number" placeholder="Total"><button onclick="addPO()">Save</button></div><table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
+      <section id="production" class="section hidden"><h1>Production</h1><button onclick="showAddMO()">+ New MO</button><div id="add-mo-form" class="hidden form-box"><input id="mo-product" placeholder="Product"><input id="mo-qty" type="number" value="1"><button onclick="addMO()">Save</button></div><table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Status</th></tr></thead><tbody></tbody></table></section>
+      <section id="rates" class="section hidden"><h1>Rates</h1><table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table></section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
