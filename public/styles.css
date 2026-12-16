@@ -53,6 +53,7 @@ label.check { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9re
 .breakdown { display: grid; grid-template-columns: 1fr auto; gap: 0.28rem 1rem; max-width: 440px; margin-top: 0.75rem; }
 .breakdown .right { text-align: right; font-variant-numeric: tabular-nums; }
 .breakdown .emph { font-weight: 700; border-top: 1px solid #e2e8f0; padding-top: 0.35rem; }
+.breakdown .span-2 { grid-column: 1 / -1; }
 .price-row { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; align-items: end; }
 .price-row label { font-size: 0.8rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.2rem; }
 .price-row input { width: 110px; padding: 0.4rem; border: 1px solid #ddd; border-radius: 6px; }
@@ -97,6 +98,17 @@ button.btn-link:hover { background: #e8eef5; }
 #convert-modal { z-index: 70; }
 html.embed .sidebar { display: none; }
 html.embed .content { margin-left: 0; }
+html.embed #stock > h1,
+html.embed #stock > button,
+html.embed #add-stock-form,
+html.embed #stock > h2,
+html.embed #stock .inline-form,
+html.embed #stock .table-scroll,
+html.embed #product-groups { display: none; }
+.supplier-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.55rem; align-items: end; margin: 0 0 0.85rem; padding-bottom: 0.75rem; border-bottom: 1px solid #e2e8f0; }
+.supplier-row label { min-width: 0; font-size: 0.8rem; color: #4a5568; display: flex; flex-direction: column; gap: 0.2rem; }
+.supplier-row .typeahead-host, .supplier-row .typeahead { min-width: 0; }
+.tag.cheapest { background: #c6f6d5; color: #22543d; }
 .record-banner { font-size: 1.15rem; margin-bottom: 0.25rem; }
 .record-links { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; }
 a.record-link { color: #1e3a5f; font-weight: 600; }

@@ -613,16 +613,79 @@ app.post('/api/invoices', authenticate, async (req, res) => {
   });
 });
 
+function presentStock(data, item) {
+  const group = data.product_groups.find(row => row.id === item.product_group_id);
+  const suppliers = (item.suppliers || []).map(row => {
+    const supplier = data.suppliers.find(entry => entry.id === row.supplier_id);
+    return Object.assign({}, row, {
+      supplier_name: supplier ? supplier.name : '',
+      supplier_number: supplier ? supplier.number : '',
+    });
+  });
+  const priced = records.Costing.materialUnitCost(Object.assign({}, item, { suppliers }));
+  const best = records.Costing.cheapestSupplier(Object.assign({}, item, { suppliers }));
+  return Object.assign({}, item, {
+    suppliers,
+    product_group_code: group ? group.code : '',
+    product_group_name: group ? group.name : '',
+    effective_cost: priced.unitCost,
+    cost_source: priced.source,
+    cheapest_supplier_id: best ? best.supplier_id : null,
+  });
+}
+
+function nextNestedId(rows) {
+  return rows.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1;
+}
+
+function applyMaterialSuppliers(data, item, rows) {
+  const seen = new Set();
+  const next = [];
+  let nextId = nextNestedId((data.stock || []).flatMap(row => row.suppliers || []));
+  for (const row of rows) {
+    const supplierId = Number(row.supplier_id);
+    if (!supplierId) continue;
+    if (!data.suppliers.some(entry => entry.id === supplierId)) throw records.httpError(400, 'Supplier not found');
+    if (seen.has(supplierId)) throw records.httpError(400, 'That supplier is already on this material');
+    seen.add(supplierId);
+    const price = Number(row.price);
+    if (!Number.isFinite(price) || price < 0) throw records.httpError(400, 'Supplier price must be a number');
+    let lead = row.lead_time_days === '' || row.lead_time_days == null ? null : Math.round(Number(row.lead_time_days));
+    if (lead != null && (!Number.isFinite(lead) || lead < 0)) throw records.httpError(400, 'Lead time must be a number of days');
+    const moq = row.moq === '' || row.moq == null ? null : Number(row.moq);
+    if (moq != null && (!Number.isFinite(moq) || moq < 0)) throw records.httpError(400, 'Minimum order quantity must be a number');
+    const partNo = String(row.supplier_part_no || '');
+    const previous = (item.suppliers || []).find(old => Number(old.supplier_id) === supplierId);
+    const same = previous
+      && Number(previous.price) === price
+      && String(previous.supplier_part_no || '') === partNo
+      && (previous.lead_time_days == null ? null : Number(previous.lead_time_days)) === lead
+      && (previous.moq == null ? null : Number(previous.moq)) === moq;
+    next.push({
+      id: previous ? previous.id : nextId++,
+      supplier_id: supplierId,
+      price,
+      supplier_part_no: partNo,
+      lead_time_days: lead,
+      moq,
+      updated_at: same ? previous.updated_at : new Date().toISOString(),
+    });
+  }
+  item.suppliers = next;
+}
+
 app.get('/api/stock', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const rows = data.stock.map(item => {
-      const group = data.product_groups.find(row => row.id === item.product_group_id);
-      return Object.assign({}, item, {
-        product_group_code: group ? group.code : '',
-        product_group_name: group ? group.name : '',
-      });
-    });
+    const rows = data.stock.map(item => presentStock(data, item));
     res.json(applySearch(req, rows, row => [row.sku, row.name, row.product_group_code, row.product_group_name]));
+  });
+});
+
+app.get('/api/stock/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const item = data.stock.find(row => row.id === parseInt(req.params.id, 10));
+    if (!item) throw records.httpError(404, 'Stock item not found');
+    res.json(presentStock(data, item));
   });
 });
 
@@ -641,11 +704,14 @@ app.post('/api/stock', authenticate, async (req, res) => {
       location: body.location || 'Main',
       unit: body.unit || 'pcs',
       cost: Number(body.cost) || 0,
+      procured: !!body.procured,
       product_group_id: body.product_group_id ? Number(body.product_group_id) : null,
+      suppliers: [],
       created_at: new Date().toISOString(),
     };
+    if (Array.isArray(body.suppliers)) applyMaterialSuppliers(data, item, body.suppliers);
     data.stock.push(item);
-    res.json(item);
+    res.json(presentStock(data, item));
   });
 });
 
@@ -661,16 +727,83 @@ app.put('/api/stock/:id', authenticate, async (req, res) => {
     if (body.location != null) item.location = String(body.location);
     if (body.unit != null) item.unit = String(body.unit);
     if (body.cost != null) item.cost = Number(body.cost) || 0;
+    if (body.procured != null) item.procured = !!body.procured;
     if (body.product_group_id !== undefined) item.product_group_id = body.product_group_id ? Number(body.product_group_id) : null;
-    res.json(item);
+    if (Array.isArray(body.suppliers)) applyMaterialSuppliers(data, item, body.suppliers);
+    if (!item.suppliers) item.suppliers = [];
+    res.json(presentStock(data, item));
   });
 });
 
+function poCheaperHints(data, lines, supplierId) {
+  const groups = new Map();
+  const cheaper = [];
+  (lines || []).forEach(line => {
+    const stock = data.stock.find(row => row.id === Number(line.stock_id));
+    const best = stock && records.Costing.cheapestSupplier(stock);
+    if (!best) return;
+    if (!groups.has(best.supplier_id)) groups.set(best.supplier_id, []);
+    groups.get(best.supplier_id).push(line.stock_id);
+    if (supplierId && Number(best.supplier_id) !== Number(supplierId)) {
+      const supplier = data.suppliers.find(row => row.id === best.supplier_id);
+      cheaper.push({
+        stock_id: line.stock_id,
+        supplier_id: best.supplier_id,
+        supplier_name: supplier ? supplier.name : '',
+        supplier_number: supplier ? supplier.number : '',
+        price: Number(best.price),
+        lead_time_days: best.lead_time_days,
+      });
+    }
+  });
+  return {
+    groups: Array.from(groups.entries()).map(([id, stockIds]) => {
+      const supplier = data.suppliers.find(row => row.id === id);
+      return {
+        supplier_id: id,
+        supplier_name: supplier ? supplier.name : '',
+        supplier_number: supplier ? supplier.number : '',
+        stock_ids: stockIds,
+      };
+    }),
+    cheaper,
+  };
+}
+
+function buildPurchaseLines(data, bodyLines, supplierId) {
+  let nextId = nextNestedId((data.purchase_orders || []).flatMap(order => order.lines || []));
+  return (bodyLines || []).map(row => {
+    const stock = data.stock.find(item => item.id === Number(row.stock_id));
+    if (!stock) throw records.httpError(400, 'Material not found');
+    const best = records.Costing.cheapestSupplier(stock);
+    const offer = (stock.suppliers || []).find(entry => Number(entry.supplier_id) === Number(supplierId));
+    let unit = row.unit_price;
+    if (unit == null || unit === '') unit = offer ? offer.price : (best ? best.price : stock.cost);
+    unit = Number(unit) || 0;
+    const quantity = Number(row.quantity) > 0 ? Number(row.quantity) : 1;
+    return {
+      id: nextId++,
+      stock_id: stock.id,
+      sku: stock.sku || '',
+      name: stock.name || '',
+      quantity,
+      unit_price: unit,
+      line_total: records.Costing.round2(quantity * unit),
+      supplier_part_no: offer ? (offer.supplier_part_no || '') : '',
+    };
+  });
+}
+
 function presentPurchaseOrder(data, order) {
   const supplier = data.suppliers.find(row => row.id === order.supplier_id);
+  const lines = order.lines || [];
+  const advice = poCheaperHints(data, lines, order.supplier_id);
   return Object.assign({}, order, {
     supplier: supplier ? supplier.name : (order.supplier || ''),
     supplier_number: supplier ? supplier.number : '',
+    lines,
+    groups: advice.groups,
+    cheaper: advice.cheaper,
   });
 }
 
@@ -683,13 +816,28 @@ app.get('/api/purchase-orders', authenticate, async (req, res) => {
 app.post('/api/purchase-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const body = req.body || {};
-    const supplier = data.suppliers.find(row => row.id === Number(body.supplier_id));
+    const requestedLines = Array.isArray(body.lines) ? body.lines : [];
+    let supplier = data.suppliers.find(row => row.id === Number(body.supplier_id));
+    if (!supplier && requestedLines.length) {
+      for (const row of requestedLines) {
+        const stock = data.stock.find(item => item.id === Number(row.stock_id));
+        const best = stock && records.Costing.cheapestSupplier(stock);
+        if (best) {
+          supplier = data.suppliers.find(entry => entry.id === Number(best.supplier_id));
+          if (supplier) break;
+        }
+      }
+    }
     if (!supplier) throw records.httpError(400, 'Choose a supplier, or add one');
+    const lines = buildPurchaseLines(data, requestedLines, supplier.id);
     const id = records.nextId(data.purchase_orders);
     const po_number = 'PO-' + Date.now().toString().slice(-6);
+    const total = lines.length
+      ? records.Costing.round2(lines.reduce((sum, line) => sum + line.line_total, 0))
+      : (Number(body.total) || 0);
     const order = {
       id, po_number, supplier: supplier.name, supplier_id: supplier.id, status: 'draft',
-      total: Number(body.total) || 0, expected_date: body.expected_date || '', notes: body.notes || '',
+      total, expected_date: body.expected_date || '', notes: body.notes || '', lines,
       created_at: new Date().toISOString(),
     };
     data.purchase_orders.push(order);
@@ -697,8 +845,29 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
   });
 });
 
+function materialsForPart(data, partId) {
+  const part = data.parts.find(row => row.id === Number(partId));
+  if (!part) return [];
+  const bom = data.boms.find(row => row.id === part.bom_id);
+  if (!bom) return [];
+  return (bom.lines || []).filter(line => line.stock_id).map(line => {
+    const stock = data.stock.find(row => row.id === line.stock_id);
+    return {
+      stock_id: line.stock_id,
+      sku: stock ? stock.sku : '',
+      name: stock ? stock.name : '',
+      unit: stock ? (stock.unit || '') : '',
+      quantity: line.quantity,
+    };
+  });
+}
+
 app.get('/api/manufacturing-orders', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(data.manufacturing_orders); });
+  await withDb(res, async data => {
+    res.json(data.manufacturing_orders.map(order => Object.assign({}, order, {
+      materials: materialsForPart(data, order.part_id),
+    })));
+  });
 });
 
 app.post('/api/manufacturing-orders', authenticate, async (req, res) => {

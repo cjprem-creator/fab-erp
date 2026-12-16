@@ -178,6 +178,7 @@
           <button type="button" onclick="addProductGroup()">Add group</button>
         </div>
         <div id="product-groups"></div>
+        <div id="stock-record" class="hidden"></div>
         <div class="table-scroll">
           <table id="stock-table"><thead><tr><th>Item</th><th>SKU</th><th>Group</th><th>Unit cost</th><th>On hand</th><th>Location</th><th></th></tr></thead><tbody></tbody></table>
         </div>
@@ -188,6 +189,9 @@
         <div id="add-po-form" class="hidden form-box">
           <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
           <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
+          <div id="po-lines"></div>
+          <button type="button" class="btn-small" onclick="addPoLine()">+ Material</button>
+          <div id="po-hints" class="hint"></div>
           <input id="po-total" type="number" placeholder="Total">
           <button type="button" onclick="addPO()">Save</button>
         </div>
@@ -200,9 +204,10 @@
           <label class="field"><span>Part</span><div id="mo-part-search" class="typeahead-host" data-search="part" data-hidden-id="mo-part"></div></label>
           <input id="mo-product" placeholder="Product">
           <input id="mo-qty" type="number" value="1">
+          <div id="mo-materials"></div>
           <button onclick="addMO()">Save</button>
         </div>
-        <table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Status</th></tr></thead><tbody></tbody></table>
+        <table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Materials</th><th>Status</th></tr></thead><tbody></tbody></table>
       </section>
       <section id="rates" class="section hidden">
         <h1>Rates</h1>
