@@ -1,4 +1,4 @@
--- Relational schema for FAB ERP. Applied once, tracked in schema_migrations.
+-- Relational schema for APRP. Applied once, tracked in schema_migrations.
 
 CREATE TABLE users (
   id integer PRIMARY KEY,
@@ -61,7 +61,7 @@ CREATE TABLE parts (
   name text NOT NULL,
   uom text NOT NULL DEFAULT 'pcs',
   weight numeric,
-  weight_unit text NOT NULL DEFAULT 'lbs',
+  weight_unit text NOT NULL DEFAULT 'kg',
   procured boolean NOT NULL DEFAULT false,
   not_for_sale boolean NOT NULL DEFAULT false,
   quality_control boolean NOT NULL DEFAULT false,
@@ -144,6 +144,7 @@ CREATE TABLE routing_lines (
   time_payment boolean NOT NULL DEFAULT false,
   piece_payment numeric,
   department text NOT NULL DEFAULT '',
+  thickness_mm numeric,
   PRIMARY KEY (routing_id, id)
 );
 

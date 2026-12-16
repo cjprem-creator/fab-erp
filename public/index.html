@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FAB ERP</title>
+  <title>APRP</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="login-screen" class="login-container">
     <form class="login-box" onsubmit="login(); return false;">
-      <h1>FAB ERP</h1>
+      <h1>APRP</h1>
       <p>Metal Fabrication System</p>
       <input type="text" id="username" placeholder="Username" value="admin" autocomplete="username">
       <input type="password" id="password" placeholder="Password" value="admin123" autocomplete="current-password">
@@ -20,7 +20,7 @@
   </div>
   <div id="app" class="hidden">
     <nav class="sidebar">
-      <h2>FAB ERP</h2>
+      <h2>APRP</h2>
       <ul>
         <li><a href="#" onclick="showSection('dashboard'); return false;">Dashboard</a></li>
         <li><a href="#" onclick="showSection('customers'); return false;">CRM</a></li>
@@ -131,7 +131,8 @@
             <option value="pcs">pcs</option>
             <option value="sht">sht</option>
             <option value="kg">kg</option>
-            <option value="m">m</option>
+            <option value="g">g</option>
+            <option value="mm">mm</option>
             <option value="m2">m2</option>
           </select>
           <select id="s-group"></select>
@@ -174,6 +175,14 @@
         <h1>Rates</h1>
         <p class="hint">Laser and material rates feed AP Laser estimates and reference costs. Workstation groups below are the hourly rates used by routings.</p>
         <table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table>
+        <h2>Quote numbers</h2>
+        <p class="hint">New quotes are the prefix plus the next number, with no dash. Quotes that already have a number keep it. The next number is the start, or one past the highest quote that already uses this prefix.</p>
+        <div class="form-box inline-form">
+          <label class="field"><span>Prefix</span><input id="quote-prefix" value="GRQ" autocomplete="off"></label>
+          <label class="field"><span>Start</span><input id="quote-start" type="number" step="1" min="0" value="190000"></label>
+          <button type="button" onclick="saveQuoteNumbers()">Save</button>
+        </div>
+        <p class="hint" id="quote-next"></p>
         <h2>Workstation groups</h2>
         <div id="groups-editor"></div>
       </section>

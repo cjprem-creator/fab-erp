@@ -72,14 +72,23 @@ function sendError(res, err) {
 }
 
 async function withDb(res, fn) {
+  let payload;
+  let statusCode = 200;
+  const sendJson = res.json.bind(res);
+  const sendStatus = res.status.bind(res);
+  res.json = (body) => { payload = body; return res; };
+  res.status = (code) => { statusCode = code; return res; };
+  const restore = () => { res.json = sendJson; res.status = sendStatus; };
   try {
-    await store.withData(async data => {
+    await store.withData(async (data, client) => {
       records.ensureShape(data);
-      await fn(data);
+      await fn(data, client);
     });
+    restore();
+    if (payload !== undefined) sendStatus(statusCode).json(payload);
   } catch (err) {
-    sendError(res, err);
-    return undefined;
+    restore();
+    if (!res.headersSent) sendError(res, err);
   }
 }
 
@@ -423,9 +432,34 @@ app.get('/api/quotes/:id', authenticate, async (req, res) => {
   });
 });
 
+app.get('/api/settings/quote-numbers', authenticate, async (req, res) => {
+  try {
+    const client = await store.getPool().connect();
+    try {
+      const settings = await store.quoteNumberSettings(client);
+      const upcoming = await store.query('SELECT last_value, is_called FROM quote_number_seq');
+      const next = upcoming.rows[0].is_called ? Number(upcoming.rows[0].last_value) + 1 : Number(upcoming.rows[0].last_value);
+      res.json({ prefix: settings.prefix, start: settings.start, next });
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.put('/api/settings/quote-numbers', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const start = Number(req.body && req.body.start);
+    const saved = await store.saveQuoteNumberSettings(client, req.body && req.body.prefix, start);
+    res.json(saved);
+  });
+});
+
 app.post('/api/quotes', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const quote = records.saveQuote(data, null, req.body || {}, req.user.username);
+  await withDb(res, async (data, client) => {
+    const quoteNumber = await store.allocateQuoteNumber(client);
+    const quote = records.saveQuote(data, null, req.body || {}, req.user.username, quoteNumber);
     res.json(records.presentQuote(data, quote));
   });
 });
@@ -612,7 +646,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 
 if (require.main === module) {
   ready.then(() => {
-    app.listen(PORT, '0.0.0.0', () => console.log('FAB ERP running on port ' + PORT));
+    app.listen(PORT, '0.0.0.0', () => console.log('APRP running on port ' + PORT));
   }).catch(err => {
     console.error(err);
     process.exit(1);
