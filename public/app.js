@@ -101,8 +101,8 @@ async function login() {
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('login-error').textContent = '';
     await loadRefs();
-    await loadDashboard();
-    await openFromHash();
+    if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
+    await applyRoute();
   } catch (err) {
     document.getElementById('login-error').textContent = 'Login failed';
   }
@@ -115,29 +115,153 @@ function logout() {
   document.getElementById('login-screen').classList.remove('hidden');
 }
 
-function showSection(id, keepPartEditor) {
-  document.querySelectorAll('.section').forEach(section => section.classList.add('hidden'));
-  document.getElementById(id).classList.remove('hidden');
-  if (id === 'customers') loadCustomers();
-  if (id === 'suppliers') loadSuppliers();
-  if (id === 'quotes') loadQuotes();
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'invoices', 'stock', 'procurement', 'production', 'rates'];
+const scrollMemory = {};
+let routeHash = '';
+
+function revealSection(id) {
+  document.querySelectorAll('.section').forEach(section => section.classList.toggle('hidden', section.id !== id));
+  document.querySelectorAll('.sidebar a').forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + id));
+}
+
+function hideEl(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add('hidden');
+}
+
+function showSection(id, options) {
+  const keep = options && (options.keep || options.keepPartEditor);
+  if (!SECTIONS.includes(id)) id = 'dashboard';
+  revealSection(id);
+  if (id === 'customers') { if (!keep) cancelCustomerForm(); loadCustomers(); }
+  if (id === 'suppliers') { if (!keep) cancelSupplierForm(); loadSuppliers(); }
+  if (id === 'quotes') {
+    if (!keep) { state.quote = null; hideEl('quote-editor'); }
+    loadQuotes();
+  }
   if (id === 'rates') loadRates();
   if (id === 'dashboard') loadDashboard();
   if (id === 'orders') {
-    const editor = document.getElementById('order-editor');
-    if (editor) editor.classList.add('hidden');
+    if (!keep) { state.order = null; hideEl('order-editor'); }
     loadOrders();
   }
-  if (id === 'invoices') loadInvoices();
-  if (id === 'stock') loadStock();
-  if (id === 'procurement') loadPOs();
-  if (id === 'production') loadMOs();
+  if (id === 'invoices') {
+    if (!keep) hideEl('invoice-detail');
+    loadInvoices();
+  }
+  if (id === 'stock') {
+    if (!keep) hideEl('stock-record');
+    loadStock();
+  }
+  if (id === 'procurement') {
+    if (!keep) { hideEl('po-detail'); hideEl('add-po-form'); }
+    loadPOs();
+  }
+  if (id === 'production') {
+    if (!keep) { hideEl('mo-detail'); hideEl('add-mo-form'); }
+    loadMOs();
+  }
   if (id === 'parts') {
-    if (!keepPartEditor) closePart();
+    if (!keep) closePart();
     loadParts();
   }
   if (id === 'boms') loadBoms();
   if (id === 'routings') loadRoutings();
+  restoreScroll(id, false);
+}
+
+function captureScroll() {
+  const section = document.querySelector('.section:not(.hidden)');
+  if (!section) return;
+  const record = /^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice)\/(\d+|new)$/.test(routeHash);
+  scrollMemory[section.id + (record ? ':record' : ':list')] = window.scrollY;
+}
+
+function restoreScroll(sectionId, record) {
+  const y = scrollMemory[sectionId + (record ? ':record' : ':list')] || 0;
+  requestAnimationFrame(() => window.scrollTo(0, y));
+}
+
+function navigate(hash) {
+  const next = hash.startsWith('#') ? hash : '#' + hash;
+  if ((location.hash || '#dashboard') === next) return applyRoute();
+  location.hash = next;
+}
+
+function goBack() {
+  if (window.history.length > 1) history.back();
+  else navigate('#dashboard');
+}
+
+function installBackButtons() {
+  document.querySelectorAll('.section > h1').forEach(heading => {
+    if (heading.closest('.page-head')) return;
+    const bar = document.createElement('div');
+    bar.className = 'page-head';
+    heading.parentNode.insertBefore(bar, heading);
+    bar.appendChild(heading);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn-secondary page-back';
+    button.textContent = 'Back';
+    button.addEventListener('click', goBack);
+    bar.insertBefore(button, heading);
+  });
+}
+
+function listApi() {
+  return {
+    list: moduleName => api('/saved-views?module=' + encodeURIComponent(moduleName)),
+    save: body => api('/saved-views', { method: 'POST', body: JSON.stringify(body) }),
+    update: (id, body) => api('/saved-views/' + id, { method: 'PUT', body: JSON.stringify(body) }),
+    remove: id => api('/saved-views/' + id, { method: 'DELETE' }),
+  };
+}
+
+function formatDateAU(value) {
+  if (!value) return '';
+  const day = String(value).slice(0, 10);
+  const match = day.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) return match[3] + '/' + match[2] + '/' + match[1];
+  return formatDay(value);
+}
+
+function mountRows(table, moduleName, columns, rows, openHash) {
+  if (!table || typeof Lists === 'undefined') return;
+  Lists.mount(table, {
+    module: moduleName,
+    columns,
+    rows,
+    openHash,
+    onOpen: navigate,
+    onStatus: status,
+    api: listApi(),
+  });
+  const section = table.closest('.section');
+  if (section) restoreScroll(section.id, false);
+}
+
+const RECORD_SECTION = {
+  order: 'orders', quote: 'quotes', part: 'parts', bom: 'parts', routing: 'parts',
+  customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices',
+};
+
+async function applyRoute() {
+  if (!token || isEmbed()) return;
+  captureScroll();
+  const hash = location.hash || '#dashboard';
+  routeHash = hash;
+  if (hash === '#quote/new') return openNewQuote();
+  if (hash === '#order/new') return openNewOrder();
+  if (hash === '#part/new') return openNewPart();
+  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice)\/(\d+)$/);
+  if (record) {
+    revealSection(RECORD_SECTION[record[1]]);
+    restoreScroll(RECORD_SECTION[record[1]], true);
+    return openRecordPage(record[1], record[2]);
+  }
+  const section = hash.slice(1);
+  showSection(SECTIONS.includes(section) ? section : 'dashboard');
 }
 
 async function loadRefs() {
@@ -343,16 +467,16 @@ function bindRecordSearches(root) {
 
 async function loadCustomers() {
   const rows = await api('/customers');
-  state.customers = rows.slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || '')));
-  document.querySelector('#customers-table tbody').innerHTML = state.customers.map(row => `<tr>
-    <td>${esc(row.number || '')}</td>
-    <td>${esc(row.name)}</td>
-    <td>${esc(row.contact || '')}</td>
-    <td>${esc(row.company || '')}</td>
-    <td>${esc(row.phone || '')}</td>
-    <td>${driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>'}</td>
-    <td><button type="button" class="btn-small btn-secondary" data-action="edit-customer" data-id="${row.id}">Edit</button></td>
-  </tr>`).join('') || '<tr><td colspan="7">None</td></tr>';
+  state.customers = rows.slice();
+  mountRows(document.getElementById('customers-table'), 'customers', [
+    { key: 'number', label: 'Number', value: row => row.number || '' },
+    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'contact', label: 'Contact', value: row => row.contact || '' },
+    { key: 'company', label: 'Company', value: row => row.company || '' },
+    { key: 'phone', label: 'Phone', value: row => row.phone || '' },
+    { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.drive_path || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], state.customers, row => '#customer/' + row.id);
 }
 
 const PARTY_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address', 'notes'];
@@ -492,13 +616,14 @@ function cancelCustomerForm() {
 
 function editCustomer(id) {
   const row = state.customers.find(item => item.id === Number(id));
-  if (!row) return;
+  if (!row) return false;
   state.editingCustomerId = row.id;
   document.getElementById('add-customer-form').classList.remove('hidden');
   document.getElementById('c-form-title').textContent = 'Edit customer';
   document.getElementById('c-number').textContent = row.number || '';
   fillPartyForm('c', row);
   document.getElementById('c-name').focus();
+  return true;
 }
 
 async function addCustomer() {
@@ -890,17 +1015,22 @@ function bomRoutingHtml(draft, prefix) {
 }
 
 function renderPartsTable() {
-  const body = document.querySelector('#parts-table tbody');
-  if (!body) return;
-  body.innerHTML = state.parts.map(part => `<tr>
-    <td>${recordAnchor('part', part.id, part.number, false)}</td>
-    <td>${recordAnchor('part', part.id, part.name, false)}</td>
-    <td>${esc(part.revision || '')}</td>
-    <td>${part.bom ? recordAnchor('bom', part.id, part.bom.number, false) : ''}</td>
-    <td>${part.routing ? recordAnchor('routing', part.id, part.routing.number, false) : ''} <span class="hint">${part.routing_minutes || 0} min</span></td>
-    <td>${driveFolderHtml(part.drive_url, part.file_location) || '<span class="hint">No folder</span>'}</td>
-    <td>${aud(part.net_cost)}</td>
-  </tr>`).join('') || '<tr><td colspan="7">No parts yet.</td></tr>';
+  mountRows(document.getElementById('parts-table'), 'parts', [
+    { key: 'number', label: 'Number', value: row => row.number || '' },
+    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'revision', label: 'Revision', value: row => row.revision || '' },
+    { key: 'customer', label: 'Customer', value: row => customerLabelById(row.customer_id) },
+    { key: 'bom', label: 'BOM', value: row => row.bom ? row.bom.number : '', html: row => row.bom ? `<a href="#bom/${row.id}">${esc(row.bom.number)}</a>` : '' },
+    { key: 'routing', label: 'Routing', value: row => row.routing ? row.routing.number : '', html: row => row.routing ? `<a href="#routing/${row.id}">${esc(row.routing.number)}</a> <span class="hint">${row.routing_minutes || 0} min</span>` : '' },
+    { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.file_location || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.file_location) || '<span class="hint">No folder</span>' },
+    { key: 'cost', label: 'Net cost', type: 'number', value: row => aud(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], state.parts, row => '#part/' + row.id);
+}
+
+function customerLabelById(id) {
+  const customer = (state.customers || []).find(row => row.id === Number(id));
+  return customer ? customerOptionLabel(customer) : '';
 }
 
 async function loadParts() {
@@ -917,18 +1047,25 @@ function closePart() {
 }
 
 function showPartEditor() {
-  state.partDraft = emptyLine();
-  document.getElementById('part-editor').classList.remove('hidden');
-  renderPartEditor();
-  document.getElementById('part-editor').scrollIntoView({ behavior: 'smooth' });
+  navigate('#part/new');
 }
 
-async function openPart(id) {
-  showSection('parts', true);
+function openNewPart() {
+  revealSection('parts');
+  if (!state.partDraft || state.partDraft.part_id) state.partDraft = emptyLine();
+  document.getElementById('part-editor').classList.remove('hidden');
+  renderPartEditor();
+}
+
+async function openPart(id, focus) {
+  revealSection('parts');
   const part = await api('/parts/' + id);
   state.partDraft = draftFromPart(part);
   document.getElementById('part-editor').classList.remove('hidden');
   renderPartEditor();
+  const headingId = focus === 'bom' ? 'part-bom-heading' : focus === 'routing' ? 'part-routing-heading' : 'part-customer-banner';
+  const heading = document.getElementById(headingId);
+  if (heading) heading.scrollIntoView({ block: 'start' });
 }
 
 function partEditorElement() {
@@ -997,13 +1134,16 @@ async function loadBoms() {
   try {
     await loadRefs();
     const rows = await api('/boms');
-    document.getElementById('boms-list').innerHTML = `<table><thead><tr><th>Number</th><th>Name</th><th>Part</th><th>Lines</th><th>Cost (qty 1)</th><th>Version</th><th></th></tr></thead><tbody>${
-      rows.map(row => {
-        const version = (row.versions || []).slice(-1)[0];
-        const partLabel = ((row.part_number || '') + ' ' + (row.part_name || '')).trim();
-        return `<tr><td>${recordAnchor('bom', row.part_id, row.number, false)}</td><td>${esc(row.name || '')}</td><td>${recordAnchor('part', row.part_id, partLabel, false)}</td><td>${(row.lines || []).length}</td><td>${aud(row.cost)}</td><td>${version ? esc(version.version_no + ' · ' + formatWhen(version.created_at) + ' · ' + (version.user || '')) : ''}</td><td>${recordAnchor('part', row.part_id, 'Open part', false)}</td></tr>`;
-      }).join('') || '<tr><td colspan="7">None</td></tr>'
-    }</tbody></table>`;
+    document.getElementById('boms-list').innerHTML = '<table id="boms-table"></table>';
+    mountRows(document.getElementById('boms-table'), 'boms', [
+      { key: 'number', label: 'Number', value: row => row.number || '' },
+      { key: 'name', label: 'Name', value: row => row.name || '' },
+      { key: 'part', label: 'Part', value: row => ((row.part_number || '') + ' ' + (row.part_name || '')).trim(), html: row => `<a href="#part/${row.part_id}">${esc(((row.part_number || '') + ' ' + (row.part_name || '')).trim())}</a>` },
+      { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
+      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
+      { key: 'version', label: 'Version', value: row => { const version = (row.versions || []).slice(-1)[0]; return version ? (version.version_no + ' ' + formatWhen(version.created_at) + ' ' + (version.user || '')) : ''; } },
+      { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+    ], rows, row => '#bom/' + row.part_id);
   } catch (err) { status(err.message, true); }
 }
 
@@ -1011,12 +1151,16 @@ async function loadRoutings() {
   try {
     await loadRefs();
     const rows = await api('/routings');
-    document.getElementById('routings-list').innerHTML = `<table><thead><tr><th>Number</th><th>Name</th><th>Part</th><th>Operations</th><th>Minutes</th><th>Cost (qty 1)</th><th></th></tr></thead><tbody>${
-      rows.map(row => {
-        const partLabel = ((row.part_number || '') + ' ' + (row.part_name || '')).trim();
-        return `<tr><td>${recordAnchor('routing', row.part_id, row.number, false)}</td><td>${esc(row.name || '')}</td><td>${recordAnchor('part', row.part_id, partLabel, false)}</td><td>${(row.lines || []).length}</td><td>${row.minutes || 0}</td><td>${aud(row.cost)}</td><td>${recordAnchor('part', row.part_id, 'Open part', false)}</td></tr>`;
-      }).join('') || '<tr><td colspan="7">None</td></tr>'
-    }</tbody></table>`;
+    document.getElementById('routings-list').innerHTML = '<table id="routings-table"></table>';
+    mountRows(document.getElementById('routings-table'), 'routings', [
+      { key: 'number', label: 'Number', value: row => row.number || '' },
+      { key: 'name', label: 'Name', value: row => row.name || '' },
+      { key: 'part', label: 'Part', value: row => ((row.part_number || '') + ' ' + (row.part_name || '')).trim(), html: row => `<a href="#part/${row.part_id}">${esc(((row.part_number || '') + ' ' + (row.part_name || '')).trim())}</a>` },
+      { key: 'ops', label: 'Operations', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
+      { key: 'minutes', label: 'Minutes', type: 'number', value: row => row.minutes || 0, sortValue: row => Number(row.minutes) || 0 },
+      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
+      { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+    ], rows, row => '#routing/' + row.part_id);
   } catch (err) { status(err.message, true); }
 }
 
@@ -1046,19 +1190,26 @@ function quoteStateFromServer(saved) {
 async function loadQuotes() {
   try {
     const rows = await api('/quotes');
-    document.querySelector('#quotes-table tbody').innerHTML = rows.map(row => `<tr>
-      <td><button type="button" class="linkish" data-action="open-quote" data-id="${row.id}">${esc(row.quote_number)}</button></td>
-      <td>${esc(row.customer_number ? row.customer_number + ' ' : '')}${esc(row.customer_name || '-')}</td>
-      <td>${esc(row.status || '')}${row.order_number ? ' · <button type="button" class="linkish" data-action="open-order" data-id="' + row.order_id + '">' + esc(row.order_number) + '</button>' : ''}</td>
-      <td>${row.line_count || 0}</td>
-      <td>${aud(row.total || 0)}</td>
-      <td><button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button></td>
-    </tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
+    state.quotes = rows;
+    mountRows(document.getElementById('quotes-table'), 'quotes', [
+      { key: 'number', label: 'Quote', value: row => row.quote_number || '' },
+      { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
+      { key: 'status', label: 'Status', type: 'status', value: row => row.status || '', html: row => esc(row.status || '') + (row.order_number ? ' · <a href="#order/' + row.order_id + '">' + esc(row.order_number) + '</a>' : '') },
+      { key: 'lines', label: 'Lines', type: 'number', value: row => row.line_count || 0, sortValue: row => Number(row.line_count) || 0 },
+      { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+      { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+      { key: 'actions', label: '', value: () => '', html: row => `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` },
+    ], rows, row => '#quote/' + row.id);
   } catch (err) { status(err.message, true); }
 }
 
 async function showNewQuote() {
-  try {
+  navigate('#quote/new');
+}
+
+async function openNewQuote() {
+  revealSection('quotes');
+  if (!state.quote || state.quote.id) {
     await loadRefs();
     state.quote = {
       id: null,
@@ -1067,18 +1218,19 @@ async function showNewQuote() {
       notes: '',
       lines: [emptyLine()],
     };
-    document.getElementById('quote-editor').classList.remove('hidden');
-    renderQuote();
-  } catch (err) { status(err.message, true); }
+  }
+  document.getElementById('quote-editor').classList.remove('hidden');
+  renderQuote();
 }
 
 async function openQuote(id) {
+  revealSection('quotes');
   await loadRefs();
   const saved = await api('/quotes/' + id);
   state.quote = quoteStateFromServer(saved);
   document.getElementById('quote-editor').classList.remove('hidden');
   renderQuote();
-  document.getElementById('quote-editor').scrollIntoView({ behavior: 'smooth' });
+  document.getElementById('quote-editor').scrollIntoView({ block: 'start' });
 }
 
 function renderQuote() {
@@ -1162,7 +1314,9 @@ function closeViewModal() {
   const modal = document.getElementById('view-modal');
   if (modal) modal.classList.add('hidden');
   const frame = document.getElementById('view-frame');
-  if (frame) frame.removeAttribute('src');
+  if (frame) {
+    try { frame.contentWindow.location.replace('about:blank'); } catch (err) { frame.src = 'about:blank'; }
+  }
 }
 
 function openRecordView(hash, label) {
@@ -1172,7 +1326,13 @@ function openRecordView(hash, label) {
   const kind = (String(hash).match(/^#(part|bom|routing|stock)/) || [])[1] || 'part';
   const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material' };
   document.getElementById('view-modal-title').textContent = label || titles[kind];
-  frame.src = '/?embed=1' + hash;
+  const url = '/?embed=1' + hash;
+  try {
+    if (frame.contentWindow && frame.contentWindow.location) frame.contentWindow.location.replace(url);
+    else frame.src = url;
+  } catch (err) {
+    frame.src = url;
+  }
   modal.classList.remove('hidden');
 }
 
@@ -1200,7 +1360,56 @@ async function openRecordEditor(kind, partId) {
   if (heading) heading.scrollIntoView({ block: 'start' });
 }
 
+async function openRecordPage(kind, id) {
+  if (kind === 'order') return openOrder(id);
+  if (kind === 'quote') return openQuote(id);
+  if (kind === 'part') return openPart(id);
+  if (kind === 'bom') return openPart(id, 'bom');
+  if (kind === 'routing') return openPart(id, 'routing');
+  if (kind === 'customer') {
+    await loadCustomers();
+    if (!editCustomer(id)) status('Customer not found', true);
+    return;
+  }
+  if (kind === 'supplier') {
+    await loadSuppliers();
+    if (!editSupplier(id)) status('Supplier not found', true);
+    return;
+  }
+  if (kind === 'stock') {
+    await loadRefs();
+    if (isEmbed()) return renderStockRecord(Number(id));
+    await loadStock();
+    if (!stockOf(id)) { status('Material not found', true); return; }
+    renderStockRecord(Number(id));
+    const host = document.getElementById('stock-record');
+    if (host) host.scrollIntoView({ block: 'start' });
+    return;
+  }
+  if (kind === 'po') {
+    if (!state.purchaseOrders) await loadPOs();
+    const row = (state.purchaseOrders || []).find(item => String(item.id) === String(id));
+    if (!row) { status('Purchase order not found', true); return; }
+    renderPoDetail(row);
+    return;
+  }
+  if (kind === 'mo') {
+    if (!state.manufacturingOrders) await loadMOs();
+    const row = (state.manufacturingOrders || []).find(item => String(item.id) === String(id));
+    if (!row) { status('Manufacturing order not found', true); return; }
+    renderMoDetail(row);
+    return;
+  }
+  if (kind === 'invoice') {
+    if (!state.invoices) await loadInvoices();
+    const row = (state.invoices || []).find(item => String(item.id) === String(id));
+    if (!row) { status('Invoice not found', true); return; }
+    renderInvoiceDetail(row);
+  }
+}
+
 async function openFromHash() {
+  if (!isEmbed()) return applyRoute();
   const match = String(location.hash || '').match(/^#(part|bom|routing|customer|stock)\/(\d+)$/);
   if (!match || !token) return;
   const kind = match[1];
@@ -1208,26 +1417,17 @@ async function openFromHash() {
   closeRecordModal();
   if (kind === 'stock') {
     await loadRefs();
-    if (isEmbed()) {
-      showSection('stock');
-      renderStockRecord(Number(id));
-      return;
-    }
-    showSection('stock');
-    const item = stockOf(id);
-    openRecordView('#stock/' + id, item ? stockLabel(item) : 'Material');
+    showSection('stock', { keep: true });
+    renderStockRecord(Number(id));
     return;
   }
   if (kind === 'customer') {
-    showSection('customers');
+    showSection('customers', { keep: true });
     await loadCustomers();
     editCustomer(id);
     return;
   }
-  await openPart(id);
-  const headingId = kind === 'bom' ? 'part-bom-heading' : kind === 'routing' ? 'part-routing-heading' : 'part-customer-banner';
-  const heading = document.getElementById(headingId);
-  if (heading) heading.scrollIntoView({ block: 'start' });
+  await openPart(id, kind === 'part' ? '' : kind);
 }
 
 function quoteLineHtml(line, index) {
@@ -1850,12 +2050,13 @@ async function onClick(event) {
       }
       return;
     }
-    if (action === 'edit-customer') return editCustomer(button.dataset.id);
-    if (action === 'edit-supplier') return editSupplier(button.dataset.id);
+    if (action === 'edit-customer') return navigate('#customer/' + button.dataset.id);
+    if (action === 'edit-supplier') return navigate('#supplier/' + button.dataset.id);
     if (action === 'edit-part') return openPart(button.dataset.id);
     if (action === 'close-part') {
       if (state.recordModal) return closeRecordModal();
-      return closePart();
+      closePart();
+      return navigate('#parts');
     }
     if (action === 'edit-record') {
       const kind = button.dataset.kind || 'part';
@@ -1873,14 +2074,8 @@ async function onClick(event) {
     }
     if (action === 'save-part') return savePart();
     if (action === 'delete-part') return deleteCurrentPart();
-    if (action === 'open-quote') return openQuote(button.dataset.id);
-    if (action === 'close-quote') {
-      state.quote = null;
-      const editor = document.getElementById('quote-editor');
-      editor.classList.add('hidden');
-      editor.innerHTML = '';
-      return;
-    }
+    if (action === 'open-quote') return navigate('#quote/' + button.dataset.id);
+    if (action === 'close-quote') return navigate('#quotes');
     if (action === 'delete-quote') {
       if (!confirm('Delete this quote? The parts stay in the parts list.')) return;
       await api('/quotes/' + button.dataset.id, { method: 'DELETE' });
@@ -1897,14 +2092,9 @@ async function onClick(event) {
     if (action === 'save-quote') return saveQuote();
     if (action === 'convert-quote') return openConvertModal(button.dataset.another === '1');
     if (action === 'create-order-from-quote') return createOrderFromQuote();
-    if (action === 'open-order') return openOrder(button.dataset.id);
+    if (action === 'open-order') return navigate('#order/' + button.dataset.id);
     if (action === 'save-order') return saveOrderEditor();
-    if (action === 'close-order') {
-      state.order = null;
-      const editor = document.getElementById('order-editor');
-      if (editor) { editor.classList.add('hidden'); editor.innerHTML = ''; }
-      return;
-    }
+    if (action === 'close-order') return navigate('#orders');
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
       state.order.lines.push(emptyOrderLine());
@@ -2028,6 +2218,7 @@ async function loadRates() {
   try {
     await loadRefs();
     document.querySelector('#rates-table tbody').innerHTML = state.rates.map(rate => `<tr><td>${esc(rate.name)}</td><td><input type="number" step="any" value="${esc(rate.value)}" id="rate-${rate.id}" style="width:100px"></td><td>${esc(rate.unit)}</td><td><button type="button" onclick="updateRate(${rate.id})">Save</button></td></tr>`).join('');
+    if (typeof Lists !== 'undefined') Lists.attachStatic(document.getElementById('rates-table'), { module: 'rates', skipLast: 1, api: listApi(), onStatus: status });
     const numbering = await api('/settings/quote-numbers');
     document.getElementById('quote-prefix').value = numbering.prefix;
     document.getElementById('quote-start').value = numbering.start;
@@ -2081,6 +2272,8 @@ function renderGroups() {
     <label class="check"><input id="g-new-laser" type="checkbox"> AP Laser workstation</label>
     <button type="button" data-action="add-group">Add workstation group</button>
   </div>`;
+  const table = root.querySelector('table');
+  if (table && typeof Lists !== 'undefined') Lists.attachStatic(table, { module: 'workstations', skipLast: 1, api: listApi(), onStatus: status });
 }
 
 async function saveGroup(id) {
@@ -2283,19 +2476,23 @@ async function saveMaterialRecord() {
 async function loadStock() {
   try {
     await loadRefs();
-    document.querySelector('#stock-table tbody').innerHTML = state.stock.map(item => {
-      const priced = Costing.materialUnitCost(item);
-      const costNote = priced.source === 'supplier' ? ' <span class="hint">lowest supplier</span>' : '';
-      return `<tr>
-      <td>${recordAnchor('stock', item.id, item.name)}${item.procured ? ' <span class="tag">Procured</span>' : ''}</td>
-      <td>${item.sku ? recordAnchor('stock', item.id, item.sku) : ''}</td>
-      <td>${esc(item.product_group_code ? item.product_group_code + ' ' + (item.product_group_name || '') : '')}</td>
-      <td>${aud(priced.unitCost)}${costNote}</td><td>${esc(item.on_hand)}</td><td>${esc(item.location || '')}</td>
-      <td><button type="button" class="btn-small btn-secondary" onclick="editStock(${item.id})">Edit</button></td>
-    </tr>`;
-    }).join('') || '<tr><td colspan="7">None</td></tr>';
+    mountRows(document.getElementById('stock-table'), 'stock', [
+      { key: 'name', label: 'Item', value: row => row.name || '', html: row => esc(row.name || '') + (row.procured ? ' <span class="tag">Procured</span>' : '') },
+      { key: 'sku', label: 'SKU', value: row => row.sku || '' },
+      { key: 'group', label: 'Group', value: row => row.product_group_code ? row.product_group_code + ' ' + (row.product_group_name || '') : '' },
+      { key: 'cost', label: 'Unit cost', type: 'number', value: row => { const priced = Costing.materialUnitCost(row); return aud(priced.unitCost) + (priced.source === 'supplier' ? ' lowest supplier' : ''); }, sortValue: row => Costing.materialUnitCost(row).unitCost },
+      { key: 'on_hand', label: 'On hand', type: 'number', value: row => row.on_hand, sortValue: row => Number(row.on_hand) || 0 },
+      { key: 'location', label: 'Location', value: row => row.location || '' },
+      { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+    ], state.stock, row => '#stock/' + row.id);
     const groups = document.getElementById('product-groups');
-    if (groups) groups.innerHTML = state.productGroups.length ? `<p>${state.productGroups.map(group => esc(group.code + ' ' + group.name)).join(' · ')}</p>` : '';
+    if (groups) {
+      groups.innerHTML = '<table id="product-groups-table"></table>';
+      mountRows(document.getElementById('product-groups-table'), 'product-groups', [
+        { key: 'code', label: 'Code', value: row => row.code || '' },
+        { key: 'name', label: 'Name', value: row => row.name || '' },
+      ], state.productGroups);
+    }
   } catch (err) { status(err.message, true); }
 }
 
@@ -2308,12 +2505,8 @@ function showAddStock() {
 }
 
 function editStock(id) {
-  const item = stockOf(id);
-  if (isEmbed()) {
-    renderStockRecord(id);
-    return;
-  }
-  openRecordView('#stock/' + id, item ? stockLabel(item) : 'Material');
+  if (isEmbed()) return renderStockRecord(id);
+  navigate('#stock/' + id);
 }
 
 async function addStock() {
@@ -2346,27 +2539,25 @@ async function addProductGroup() {
   } catch (err) { status(err.message, true); }
 }
 
-function orderLineSummary(order) {
-  const lines = order.lines || [];
-  if (!lines.length) {
-    const label = ((order.part_number || '') + ' ' + (order.part_name || '')).trim();
-    return order.part_id ? recordAnchor('part', order.part_id, label) : esc(label);
-  }
-  return lines.map(line => {
-    const label = ((line.part_number || '') + ' ' + (line.part_name || '')).trim() || 'Part';
-    return line.part_id ? recordAnchor('part', line.part_id, label) : esc(label);
-  }).join(', ');
+function orderLineText(order) {
+  const lines = order.lines && order.lines.length ? order.lines : [{ part_number: order.part_number, part_name: order.part_name }];
+  return lines.map(line => ((line.part_number || '') + ' ' + (line.part_name || '')).trim()).filter(Boolean).join(', ');
 }
 
 async function loadOrders() {
   const rows = await api('/orders');
   state.orders = rows;
-  document.querySelector('#orders-table tbody').innerHTML = rows.map(row => {
-    const quoteCell = row.quote_id
-      ? `<button type="button" class="linkish" data-action="open-quote" data-id="${row.quote_id}">${esc(row.quote_number || 'Quote')}</button>`
-      : '';
-    return `<tr><td><button type="button" class="linkish" data-action="open-order" data-id="${row.id}">${esc(row.order_number)}</button></td><td>${esc((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || ''))}</td><td>${orderLineSummary(row)}</td><td>${quoteCell}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`;
-  }).join('') || '<tr><td colspan="6">None</td></tr>';
+  mountRows(document.getElementById('orders-table'), 'orders', [
+    { key: 'number', label: 'Order', value: row => row.order_number || '' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
+    { key: 'customer_po', label: 'Customer PO', value: row => row.customer_po || '' },
+    { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
+    { key: 'lines', label: 'Lines', value: row => orderLineText(row) },
+    { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '' },
+    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+  ], rows, row => '#order/' + row.id);
 }
 
 function emptyOrderLine() {
@@ -2374,7 +2565,14 @@ function emptyOrderLine() {
 }
 
 function showNewOrder() {
-  state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [emptyOrderLine()] };
+  navigate('#order/new');
+}
+
+function openNewOrder() {
+  revealSection('orders');
+  if (!state.order || state.order.id) {
+    state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [emptyOrderLine()] };
+  }
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
 }
@@ -2383,9 +2581,10 @@ async function openOrder(id) {
   const order = await api('/orders/' + id);
   state.order = order;
   if (!state.order.lines || !state.order.lines.length) state.order.lines = [emptyOrderLine()];
-  showSection('orders');
+  revealSection('orders');
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
+  document.getElementById('order-editor').scrollIntoView({ block: 'start' });
 }
 
 function renderOrder() {
@@ -2539,7 +2738,29 @@ async function createOrderFromQuote() {
 
 async function loadInvoices() {
   const rows = await api('/invoices');
-  document.querySelector('#invoices-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.customer_name || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+  state.invoices = rows;
+  mountRows(document.getElementById('invoices-table'), 'invoices', [
+    { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
+    { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
+    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], rows, row => '#invoice/' + row.id);
+}
+
+function renderInvoiceDetail(row) {
+  const root = document.getElementById('invoice-detail');
+  if (!root || !row) return;
+  root.classList.remove('hidden');
+  root.innerHTML = `<div class="record-page"><h2>${esc(row.invoice_number)}</h2>
+    <p>Customer ${esc(((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() || '—')}</p>
+    <p>Status ${esc(row.status || '')}</p>
+    <p>Total ${aud(row.total || 0)}</p>
+    <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
+    <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
+    <p>${esc(row.notes || '')}</p></div>`;
+  root.scrollIntoView({ block: 'start' });
 }
 
 function showAddInvoice() {
@@ -2550,22 +2771,22 @@ function showAddInvoice() {
 }
 
 async function addInvoice() {
-  await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0 }) });
+  await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0, due_date: document.getElementById('i-due').value }) });
   document.getElementById('add-invoice-form').classList.add('hidden');
   loadInvoices();
 }
 
 async function loadSuppliers() {
   const rows = await api('/suppliers');
-  state.suppliers = rows.slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || '')));
-  document.querySelector('#suppliers-table tbody').innerHTML = state.suppliers.map(row => `<tr>
-    <td>${esc(row.number || '')}</td>
-    <td>${esc(row.name)}</td>
-    <td>${esc(row.contact || '')}</td>
-    <td>${esc(row.company || '')}</td>
-    <td>${esc(row.phone || '')}</td>
-    <td><button type="button" class="btn-small btn-secondary" data-action="edit-supplier" data-id="${row.id}">Edit</button></td>
-  </tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
+  state.suppliers = rows.slice();
+  mountRows(document.getElementById('suppliers-table'), 'suppliers', [
+    { key: 'number', label: 'Number', value: row => row.number || '' },
+    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'contact', label: 'Contact', value: row => row.contact || '' },
+    { key: 'company', label: 'Company', value: row => row.company || '' },
+    { key: 'phone', label: 'Phone', value: row => row.phone || '' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], state.suppliers, row => '#supplier/' + row.id);
 }
 
 function showAddSupplier() {
@@ -2584,13 +2805,14 @@ function cancelSupplierForm() {
 
 function editSupplier(id) {
   const row = state.suppliers.find(item => item.id === Number(id));
-  if (!row) return;
+  if (!row) return false;
   state.editingSupplierId = row.id;
   document.getElementById('add-supplier-form').classList.remove('hidden');
   document.getElementById('sup-form-title').textContent = 'Edit supplier';
   document.getElementById('sup-number').textContent = row.number || '';
   fillPartyForm('sup', row);
   document.getElementById('sup-name').focus();
+  return true;
 }
 
 async function addSupplier() {
@@ -2792,10 +3014,31 @@ function addPoLine() {
 
 async function loadPOs() {
   const rows = await api('/purchase-orders');
-  document.querySelector('#po-table tbody').innerHTML = rows.map(row => {
-    const materials = (row.lines || []).map(line => line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)).join('<br>');
-    return `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier_number ? row.supplier_number + ' ' : '')}${esc(row.supplier || '')}${materials ? '<div class="hint">' + materials + '</div>' : ''}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`;
-  }).join('') || '<tr><td colspan="4">None</td></tr>';
+  state.purchaseOrders = rows;
+  mountRows(document.getElementById('po-table'), 'purchase-orders', [
+    { key: 'number', label: 'PO', value: row => row.po_number || '' },
+    { key: 'supplier', label: 'Supplier', value: row => ((row.supplier_number ? row.supplier_number + ' ' : '') + (row.supplier || '')).trim() },
+    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.expected_date), sortValue: row => row.expected_date || '' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+    { key: 'lines', label: 'Materials', value: row => (row.lines || []).map(line => ((line.sku ? line.sku + ' ' : '') + (line.name || '')).trim()).join(', ') },
+  ], rows, row => '#po/' + row.id);
+}
+
+function renderPoDetail(row) {
+  const root = document.getElementById('po-detail');
+  if (!root || !row) return;
+  root.classList.remove('hidden');
+  const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
+  root.innerHTML = `<div class="record-page"><h2>${esc(row.po_number)}</h2>
+    <p>Supplier ${esc(((row.supplier_number ? row.supplier_number + ' ' : '') + (row.supplier || '')).trim())}</p>
+    <p>Status ${esc(row.status || '')}</p>
+    <p>Total ${aud(row.total || 0)}</p>
+    <p>Due ${esc(formatDateAU(row.expected_date) || '—')}</p>
+    <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
+    <ul>${lines || '<li>No material lines</li>'}</ul></div>`;
+  root.scrollIntoView({ block: 'start' });
 }
 
 async function showAddPO() {
@@ -2825,6 +3068,7 @@ async function addPO() {
       body: JSON.stringify({
         supplier_id: supplierId || null,
         total: lines.length ? undefined : (+document.getElementById('po-total').value || 0),
+        expected_date: document.getElementById('po-due') ? document.getElementById('po-due').value : '',
         lines,
       }),
     });
@@ -2836,7 +3080,30 @@ async function addPO() {
 
 async function loadMOs() {
   const rows = await api('/manufacturing-orders');
-  document.querySelector('#mo-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.mo_number)}</td><td>${row.part_id ? recordAnchor('part', row.part_id, row.product || '') : esc(row.product || '')}</td><td>${esc(row.quantity)}</td><td>${poMaterialsHtml(row.materials)}</td><td>${esc(row.status || '')}</td></tr>`).join('') || '<tr><td colspan="5">None</td></tr>';
+  state.manufacturingOrders = rows;
+  mountRows(document.getElementById('mo-table'), 'manufacturing-orders', [
+    { key: 'number', label: 'MO', value: row => row.mo_number || '' },
+    { key: 'product', label: 'Product', value: row => row.product || '' },
+    { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
+    { key: 'materials', label: 'Materials', value: row => (row.materials || []).map(item => ((item.sku ? item.sku + ' ' : '') + (item.name || '')).trim()).join(', ') },
+    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
+    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], rows, row => '#mo/' + row.id);
+}
+
+function renderMoDetail(row) {
+  const root = document.getElementById('mo-detail');
+  if (!root || !row) return;
+  root.classList.remove('hidden');
+  root.innerHTML = `<div class="record-page"><h2>${esc(row.mo_number)}</h2>
+    <p>Product ${row.part_id ? recordAnchor('part', row.part_id, row.product || '') : esc(row.product || '')}</p>
+    <p>Quantity ${esc(row.quantity)}</p>
+    <p>Status ${esc(row.status || '')}</p>
+    <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
+    <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
+    <div>${poMaterialsHtml(row.materials)}</div></div>`;
+  root.scrollIntoView({ block: 'start' });
 }
 
 async function showAddMO() {
@@ -2856,6 +3123,7 @@ async function addMO() {
     body: JSON.stringify({
       product: document.getElementById('mo-product').value,
       quantity: +document.getElementById('mo-qty').value || 1,
+      due_date: document.getElementById('mo-due') ? document.getElementById('mo-due').value : '',
       part_id: partId || null,
     }),
   });
@@ -2894,10 +3162,18 @@ window.addEventListener('message', event => {
   applySavedPartToOpenQuote(event.data.part);
 });
 
+installBackButtons();
 if (token) {
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
-  const start = isEmbed() ? loadRefs() : loadDashboard();
-  start.then(() => openFromHash()).catch(() => {});
+  const start = isEmbed() ? loadRefs().then(() => openFromHash()) : Promise.resolve().then(() => {
+    if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
+    return applyRoute();
+  });
+  start.catch(() => {});
 }
-window.addEventListener('hashchange', () => { if (token) openFromHash(); });
+window.addEventListener('hashchange', () => {
+  if (!token) return;
+  if (isEmbed()) openFromHash();
+  else applyRoute();
+});

@@ -1,0 +1,544 @@
+// Filter, sort and saved-view state for the main lists.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (root) root.Lists = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function cellValue(column, row) {
+    if (column.value) return column.value(row);
+    const raw = row ? row[column.key] : '';
+    return raw == null ? '' : raw;
+  }
+
+  function sortValue(column, row) {
+    if (column.sortValue) return column.sortValue(row);
+    const value = cellValue(column, row);
+    if (column.type === 'number') {
+      const num = Number(String(value).replace(/[^0-9.-]/g, ''));
+      return Number.isFinite(num) ? num : 0;
+    }
+    return value == null ? '' : value;
+  }
+
+  function normalized(settings) {
+    const src = settings || {};
+    return {
+      filters: Object.assign({}, src.filters || {}),
+      sortKey: src.sortKey || '',
+      sortDir: src.sortDir === 'desc' ? 'desc' : 'asc',
+      hidden: Array.isArray(src.hidden) ? src.hidden.filter(key => key).slice() : [],
+    };
+  }
+
+  function columnMatches(column, row, filters) {
+    if (column.type === 'date') {
+      const from = filters[column.key + ':from'] || '';
+      const to = filters[column.key + ':to'] || '';
+      if (!from && !to) return true;
+      const day = String(sortValue(column, row) || '').slice(0, 10);
+      if (!day) return false;
+      if (from && day < from) return false;
+      if (to && day > to) return false;
+      return true;
+    }
+    const filter = String(filters[column.key] == null ? '' : filters[column.key]).trim().toLowerCase();
+    if (!filter) return true;
+    const text = String(cellValue(column, row) == null ? '' : cellValue(column, row)).toLowerCase();
+    if (column.type === 'status') return text === filter;
+    return text.includes(filter);
+  }
+
+  function apply(rows, columns, settings) {
+    const state = normalized(settings);
+    let next = (rows || []).filter(row => (columns || []).every(column => columnMatches(column, row, state.filters)));
+    if (state.sortKey) {
+      const column = (columns || []).find(item => item.key === state.sortKey);
+      if (column) {
+        const dir = state.sortDir === 'desc' ? -1 : 1;
+        next = next.slice().sort((a, b) => {
+          const av = sortValue(column, a);
+          const bv = sortValue(column, b);
+          if (column.type === 'number') return (Number(av) - Number(bv)) * dir;
+          return String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+        });
+      }
+    }
+    return next;
+  }
+
+  function sessionKey(module) {
+    return 'aprp-list:' + module;
+  }
+
+  function readSession(module) {
+    try {
+      if (typeof sessionStorage === 'undefined') return null;
+      const raw = sessionStorage.getItem(sessionKey(module));
+      return raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function writeSession(module, payload) {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      sessionStorage.setItem(sessionKey(module), JSON.stringify(payload));
+    } catch (err) { /* the list still works without session storage */ }
+  }
+
+  function visibleColumns(columns, settings) {
+    const hidden = new Set((settings && settings.hidden) || []);
+    return (columns || []).filter(column => !hidden.has(column.key));
+  }
+
+  let listening = false;
+
+  function remember(table) {
+    const spec = table._list;
+    if (!spec) return;
+    spec.touched = true;
+    writeSession(spec.module, { touched: true, settings: spec.settings, viewId: spec.viewId || '' });
+    const select = table._tools && table._tools.querySelector('.view-pick');
+    if (select && spec.viewId) {
+      const view = (spec.views || []).find(item => String(item.id) === String(spec.viewId));
+      const same = view && JSON.stringify(normalized(view.settings)) === JSON.stringify(normalized(spec.settings));
+      if (!same) {
+        spec.viewId = '';
+        select.value = '';
+      }
+    }
+  }
+
+  function renderBody(table) {
+    const spec = table._list;
+    const columns = visibleColumns(spec.columns, spec.settings);
+    const rows = apply(spec.rows || [], spec.columns, spec.settings);
+    let body = table.querySelector('tbody');
+    if (!body) {
+      body = document.createElement('tbody');
+      table.appendChild(body);
+    }
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="${Math.max(columns.length, 1)}">None</td></tr>`;
+      return;
+    }
+    body.innerHTML = rows.map(row => {
+      const open = spec.openHash ? spec.openHash(row) : '';
+      const cells = columns.map(column => `<td>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`).join('');
+      return `<tr${open ? ` data-open="${esc(open)}"` : ''}>${cells}</tr>`;
+    }).join('');
+  }
+
+  function renderHead(table) {
+    const spec = table._list;
+    const columns = visibleColumns(spec.columns, spec.settings);
+    const filters = spec.settings.filters;
+    let head = table.querySelector('thead');
+    if (!head) {
+      head = document.createElement('thead');
+      table.insertBefore(head, table.firstChild);
+    }
+    head.innerHTML = `<tr>${columns.map(column => {
+      const mark = spec.settings.sortKey === column.key ? (spec.settings.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
+      return `<th class="sortable" data-sort="${esc(column.key)}">${esc(column.label)}${mark}</th>`;
+    }).join('')}</tr><tr class="filters">${columns.map(column => {
+      if (column.type === 'date') {
+        const from = filters[column.key + ':from'] || '';
+        const to = filters[column.key + ':to'] || '';
+        return `<th><div class="date-filter"><input type="date" data-filter="${esc(column.key)}:from" value="${esc(from)}" aria-label="${esc(column.label)} from"><input type="date" data-filter="${esc(column.key)}:to" value="${esc(to)}" aria-label="${esc(column.label)} to"></div></th>`;
+      }
+      if (column.type === 'status') {
+        const current = filters[column.key] || '';
+        const seen = new Set(column.statuses || []);
+        (spec.rows || []).forEach(row => {
+          const value = String(cellValue(column, row) || '');
+          if (value) seen.add(value);
+        });
+        if (current) seen.add(current);
+        const options = Array.from(seen).sort().map(status => `<option value="${esc(status)}"${status === current ? ' selected' : ''}>${esc(status)}</option>`).join('');
+        return `<th><select data-filter="${esc(column.key)}" aria-label="${esc(column.label)}"><option value="">All</option>${options}</select></th>`;
+      }
+      return `<th><input data-filter="${esc(column.key)}" value="${esc(filters[column.key] || '')}" placeholder="Contains" aria-label="${esc(column.label)}"></th>`;
+    }).join('')}</tr>`;
+  }
+
+  function renderToolbar(table) {
+    const spec = table._list;
+    let tools = table._tools;
+    if (!tools) {
+      tools = document.createElement('div');
+      tools.className = 'list-toolbar';
+      table.parentNode.insertBefore(tools, table);
+      table._tools = tools;
+    }
+    const nameFocus = tools.querySelector('.view-name');
+    const nameValue = nameFocus ? nameFocus.value : '';
+    const options = (spec.views || []).map(view => `<option value="${esc(view.id)}"${String(view.id) === String(spec.viewId) ? ' selected' : ''}>${esc(view.name)}${view.is_default ? ' (default)' : ''}</option>`).join('');
+    tools.innerHTML = `<label>View <select class="view-pick" aria-label="Saved views"><option value="">Current filters</option>${options}</select></label>
+      <input class="view-name" placeholder="View name" value="${esc(nameValue)}" aria-label="View name">
+      <button type="button" class="btn-small" data-view="save">Save view</button>
+      <button type="button" class="btn-small btn-secondary" data-view="rename">Rename</button>
+      <button type="button" class="btn-small btn-secondary" data-view="default">Set as default</button>
+      <button type="button" class="btn-small btn-danger" data-view="delete">Delete</button>
+      <button type="button" class="btn-small btn-secondary" data-view="clear">Clear filters</button>
+      <details class="columns-menu"><summary>Columns</summary>${spec.columns.map(column => `<label class="check"><input type="checkbox" data-column="${esc(column.key)}"${spec.settings.hidden.includes(column.key) ? '' : ' checked'}> ${esc(column.label)}</label>`).join('')}</details>`;
+  }
+
+  function note(table, message, isError) {
+    if (table._list && table._list.onStatus) table._list.onStatus(message, isError);
+  }
+
+  async function refreshViews(table) {
+    const spec = table._list;
+    spec.views = await spec.api.list(spec.module);
+    renderToolbar(table);
+  }
+
+  async function onViewClick(event) {
+    const button = event.target.closest('[data-view]');
+    if (!button) return;
+    const tools = button.closest('.list-toolbar');
+    const table = tools && tools.nextElementSibling;
+    if (!table || !table._list) return;
+    const spec = table._list;
+    const action = button.dataset.view;
+    if (action === 'clear') {
+      spec.settings.filters = {};
+      spec.viewId = '';
+      remember(table);
+      repaint(table);
+      renderToolbar(table);
+      return;
+    }
+    if (action === 'save') {
+      const name = tools.querySelector('.view-name').value.trim();
+      if (!name) { note(table, 'Enter a name for this view.', true); return; }
+      try {
+        const saved = await spec.api.save({ module: spec.module, name, settings: spec.settings, is_default: false });
+        spec.viewId = String(saved.id);
+        spec.touched = true;
+        writeSession(spec.module, { touched: true, settings: spec.settings, viewId: spec.viewId });
+        await refreshViews(table);
+        note(table, 'Saved view ' + saved.name);
+      } catch (err) { note(table, err.message, true); }
+      return;
+    }
+    const selected = (spec.views || []).find(view => String(view.id) === String(spec.viewId));
+    if (!selected) { note(table, 'Choose a saved view first.', true); return; }
+    if (action === 'rename') {
+      const name = tools.querySelector('.view-name').value.trim();
+      if (!name) { note(table, 'Enter the new name.', true); return; }
+      try {
+        await spec.api.update(selected.id, { name });
+        await refreshViews(table);
+        note(table, 'Renamed view to ' + name);
+      } catch (err) { note(table, err.message, true); }
+      return;
+    }
+    if (action === 'default') {
+      try {
+        await spec.api.update(selected.id, { is_default: true });
+        await refreshViews(table);
+        note(table, selected.name + ' is the default for this list');
+      } catch (err) { note(table, err.message, true); }
+      return;
+    }
+    if (action === 'delete') {
+      try {
+        await spec.api.remove(selected.id);
+        spec.viewId = '';
+        remember(table);
+        await refreshViews(table);
+        note(table, 'Deleted view ' + selected.name);
+      } catch (err) { note(table, err.message, true); }
+    }
+  }
+
+  function onFilter(event) {
+    const input = event.target.closest && event.target.closest('[data-filter]');
+    if (!input) return;
+    const table = input.closest('table');
+    if (!table || !table._list) return;
+    table._list.settings.filters[input.dataset.filter] = input.value;
+    remember(table);
+    renderBody(table);
+  }
+
+  function onColumnToggle(event) {
+    const input = event.target.closest && event.target.closest('[data-column]');
+    if (!input) return;
+    const tools = input.closest('.list-toolbar');
+    const table = tools && tools.nextElementSibling;
+    if (!table || !table._list) return;
+    const hidden = new Set(table._list.settings.hidden);
+    if (input.checked) hidden.delete(input.dataset.column);
+    else hidden.add(input.dataset.column);
+    if (hidden.size >= table._list.columns.length) {
+      input.checked = true;
+      return;
+    }
+    table._list.settings.hidden = Array.from(hidden);
+    remember(table);
+    repaint(table);
+  }
+
+  function repaint(table) {
+    if (table._static && table._list === table._static) {
+      const filters = table._static.settings.filters || {};
+      table.querySelectorAll('[data-static-filter]').forEach(input => {
+        input.value = filters[input.dataset.staticFilter] || '';
+      });
+      applyStatic(table);
+      return;
+    }
+    renderHead(table);
+    renderBody(table);
+  }
+
+  function onSort(event) {
+    const th = event.target.closest && event.target.closest('th.sortable');
+    if (!th || th.dataset.staticSort || event.target.closest('input, select, button, a')) return;
+    const table = th.closest('table');
+    if (!table || !table._list) return;
+    const key = th.dataset.sort;
+    const settings = table._list.settings;
+    if (settings.sortKey === key) settings.sortDir = settings.sortDir === 'asc' ? 'desc' : 'asc';
+    else { settings.sortKey = key; settings.sortDir = 'asc'; }
+    remember(table);
+    renderHead(table);
+    renderBody(table);
+  }
+
+  function onOpen(event) {
+    if (event.target.closest('a, button, input, select, textarea, label')) return;
+    const row = event.target.closest && event.target.closest('tr[data-open]');
+    if (!row) return;
+    const table = row.closest('table');
+    if (!table || !table._list || !table._list.onOpen) return;
+    table._list.onOpen(row.dataset.open);
+  }
+
+  function onPick(event) {
+    const select = event.target.closest && event.target.closest('.view-pick');
+    if (!select) return;
+    const tools = select.closest('.list-toolbar');
+    const table = tools && tools.nextElementSibling;
+    if (!table || !table._list) return;
+    const spec = table._list;
+    spec.viewId = select.value;
+    if (!spec.viewId) return;
+    const view = (spec.views || []).find(item => String(item.id) === String(spec.viewId));
+    if (!view) return;
+    spec.settings = normalized(view.settings);
+    remember(table);
+    repaint(table);
+    const name = tools.querySelector('.view-name');
+    if (name) name.value = view.name;
+  }
+
+  function listen() {
+    if (listening || typeof document === 'undefined') return;
+    listening = true;
+    document.addEventListener('input', onFilter);
+    document.addEventListener('change', event => {
+      onColumnToggle(event);
+      onPick(event);
+    });
+    document.addEventListener('click', event => {
+      onSort(event);
+      onViewClick(event);
+      onOpen(event);
+    });
+  }
+
+  function mount(table, spec) {
+    if (!table) return null;
+    listen();
+    const session = readSession(spec.module);
+    const touched = !!(session && session.touched);
+    table._static = null;
+    table._list = {
+      module: spec.module,
+      columns: spec.columns,
+      rows: spec.rows || [],
+      openHash: spec.openHash,
+      onOpen: spec.onOpen,
+      onStatus: spec.onStatus,
+      api: spec.api,
+      settings: touched ? normalized(session.settings) : normalized(null),
+      viewId: touched ? (session.viewId || '') : '',
+      views: [],
+      touched,
+    };
+    renderToolbar(table);
+    renderHead(table);
+    renderBody(table);
+    spec.api.list(spec.module).then(views => {
+      if (!table._list || table._list.module !== spec.module) return;
+      table._list.views = views || [];
+if (!table._list.touched) {
+          const def = (views || []).find(view => view.is_default);
+          if (def) {
+            table._list.settings = normalized(def.settings);
+            table._list.viewId = String(def.id);
+            repaint(table);
+          }
+        }
+      renderToolbar(table);
+      const selected = (table._list.views || []).find(view => String(view.id) === String(table._list.viewId));
+      const name = table._tools && table._tools.querySelector('.view-name');
+      if (name && selected && !name.value) name.value = selected.name;
+    }).catch(() => {});
+    return table._list;
+  }
+
+  function staticText(cell) {
+    if (!cell) return '';
+    const field = cell.querySelector('input, select, textarea');
+    if (!field) return cell.textContent || '';
+    if (field.type === 'checkbox') return field.checked ? 'yes' : 'no';
+    return field.value || '';
+  }
+
+  function applyStatic(table) {
+    const spec = table._static;
+    const filters = spec.settings.filters;
+    const rows = Array.from(table.querySelectorAll('tbody tr'));
+    rows.forEach(row => {
+      const cells = Array.from(row.children);
+      const ok = spec.columns.every(column => {
+        const filter = String(filters[column.key] || '').trim().toLowerCase();
+        if (!filter) return true;
+        return staticText(cells[column.index]).toLowerCase().includes(filter);
+      });
+      row.hidden = !ok;
+    });
+    if (spec.settings.sortKey) {
+      const column = spec.columns.find(item => item.key === spec.settings.sortKey);
+      if (column) {
+        const dir = spec.settings.sortDir === 'desc' ? -1 : 1;
+        const body = table.querySelector('tbody');
+        rows.slice().sort((a, b) => staticText(a.children[column.index]).localeCompare(staticText(b.children[column.index]), undefined, { numeric: true, sensitivity: 'base' }) * dir)
+          .forEach(row => body.appendChild(row));
+      }
+    }
+    const titleRow = table.querySelector('thead tr:first-child');
+    const filterRow = table.querySelector('thead tr.filters');
+    spec.columns.forEach(column => {
+      const hide = spec.settings.hidden.includes(column.key);
+      if (titleRow && titleRow.children[column.index]) titleRow.children[column.index].classList.toggle('col-hidden', hide);
+      if (filterRow && filterRow.children[column.index]) filterRow.children[column.index].classList.toggle('col-hidden', hide);
+      rows.forEach(row => {
+        if (row.children[column.index]) row.children[column.index].classList.toggle('col-hidden', hide);
+      });
+    });
+  }
+
+  function attachStatic(table, spec) {
+    if (!table) return;
+    listen();
+    const session = readSession(spec.module);
+    const touched = !!(session && session.touched);
+    const headers = Array.from(table.querySelectorAll('thead tr:first-child th')).slice(0, spec.skipLast ? -spec.skipLast : undefined);
+    const columns = headers.map((th, index) => ({ key: 'c' + index, label: th.textContent.trim() || ('Column ' + (index + 1)), index }));
+    table._static = {
+      module: spec.module,
+      columns,
+      settings: touched ? normalized(session.settings) : normalized(null),
+      viewId: touched ? (session.viewId || '') : '',
+      views: [],
+      touched,
+      api: spec.api,
+      onStatus: spec.onStatus,
+    };
+    table._list = null;
+    let head = table.querySelector('thead');
+    let filterRow = head.querySelector('tr.filters');
+    if (!filterRow) {
+      filterRow = document.createElement('tr');
+      filterRow.className = 'filters';
+      head.appendChild(filterRow);
+    }
+    const filters = table._static.settings.filters;
+    filterRow.innerHTML = columns.map(column => `<th><input data-static-filter="${esc(column.key)}" value="${esc(filters[column.key] || '')}" placeholder="Contains" aria-label="${esc(column.label)}"></th>`).join('') + (spec.skipLast ? '<th></th>' : '');
+    headers.forEach((th, index) => {
+      th.classList.add('sortable');
+      th.dataset.staticSort = columns[index].key;
+      th.dataset.tableId = spec.module;
+    });
+    let tools = table._tools;
+    if (!tools || !table.parentNode.contains(tools)) {
+      tools = document.createElement('div');
+      tools.className = 'list-toolbar';
+      table.parentNode.insertBefore(tools, table);
+      table._tools = tools;
+    }
+    table._list = table._static;
+    table._list.rows = [];
+    table._list.openHash = null;
+    renderToolbar(table);
+    applyStatic(table);
+    spec.api.list(spec.module).then(views => {
+      if (!table._static) return;
+      table._static.views = views || [];
+      table._list = table._static;
+      if (!table._static.touched) {
+        const def = (views || []).find(view => view.is_default);
+        if (def) {
+          table._static.settings = normalized(def.settings);
+          table._static.viewId = String(def.id);
+          table._list = table._static;
+          repaint(table);
+        }
+      }
+      renderToolbar(table);
+    }).catch(() => {});
+  }
+
+  const originalOnFilter = onFilter;
+  function onAnyFilter(event) {
+    const input = event.target.closest && event.target.closest('[data-static-filter]');
+    if (input) {
+      const table = input.closest('table');
+      if (!table || !table._static) return;
+      table._static.settings.filters[input.dataset.staticFilter] = input.value;
+      table._list = table._static;
+      remember(table);
+      applyStatic(table);
+      return;
+    }
+    originalOnFilter(event);
+  }
+
+  function onStaticSort(event) {
+    const th = event.target.closest && event.target.closest('th[data-static-sort]');
+    if (!th) return;
+    const table = th.closest('table');
+    if (!table || !table._static) return;
+    const key = th.dataset.staticSort;
+    const settings = table._static.settings;
+    if (settings.sortKey === key) settings.sortDir = settings.sortDir === 'asc' ? 'desc' : 'asc';
+    else { settings.sortKey = key; settings.sortDir = 'asc'; }
+    table._list = table._static;
+    remember(table);
+    applyStatic(table);
+  }
+
+  // Replace the filter listener with one that also handles static tables.
+  function listenBoth() {
+    if (listening || typeof document === 'undefined') return;
+    listening = true;
+    document.addEventListener('input', onAnyFilter);
+    document.addEventListener('change', event => { onColumnToggle(event); onPick(event); });
+    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onOpen(event); });
+  }
+  // listen() was used above; point it at the combined listener.
+  function listen() { listenBoth(); }
+
+  return { esc, apply, normalized, readSession, writeSession, mount, attachStatic };
+});
