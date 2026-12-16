@@ -479,4 +479,39 @@ test('suppliers are numbered and a purchase order links to one', async () => {
   assert.equal(badPart.status, 400);
 });
 
+test('a part shows the customer from its quote, unless the quotes disagree', async () => {
+  const gate = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04656');
+  const heidelberg = (await api('GET', '/api/customers')).data.find(row => row.name === 'Heidelberg');
+  assert.ok(gate && heidelberg);
+  assert.equal(gate.customer_id, heidelberg.id);
+  const other = await api('POST', '/api/customers', { name: 'Other Yard' });
+  const moved = await api('PUT', '/api/parts/' + gate.id, { name: gate.name, customer_id: other.data.id });
+  assert.equal(moved.status, 200, JSON.stringify(moved.data));
+  assert.equal(moved.data.customer_id, other.data.id);
+  const kept = await api('PUT', '/api/parts/' + gate.id, { name: gate.name });
+  assert.equal(kept.data.customer_id, other.data.id);
+
+  const { store } = require('../server');
+  await store.query(`INSERT INTO parts (id, number, name) VALUES
+    (9301, 'AP9301', 'Shared part'),
+    (9302, 'AP9302', 'Single part')
+    ON CONFLICT (id) DO UPDATE SET customer_id = NULL, name = EXCLUDED.name`);
+  await store.query(`INSERT INTO quotes (id, quote_number, customer_id, status, total) VALUES
+    (9301, 'Q-CUST-1', $1, 'draft', 0),
+    (9302, 'Q-CUST-2', $2, 'draft', 0)
+    ON CONFLICT (id) DO UPDATE SET customer_id = EXCLUDED.customer_id`, [heidelberg.id, other.data.id]);
+  await store.query(`INSERT INTO quote_items (id, quote_id, line_no, part_id, quantity) VALUES
+    (9301, 9301, 0, 9301, 1),
+    (9302, 9302, 0, 9301, 1),
+    (9303, 9301, 1, 9302, 1)
+    ON CONFLICT (id) DO UPDATE SET part_id = EXCLUDED.part_id, quote_id = EXCLUDED.quote_id`);
+  await store.applyPartCustomers();
+  const rows = await store.query(`SELECT id, customer_id FROM parts WHERE id IN (9301, 9302) ORDER BY id`);
+  assert.equal(rows.rows[0].customer_id, null);
+  assert.equal(Number(rows.rows[1].customer_id), heidelberg.id);
+  await store.applyPartCustomers();
+  const again = await store.query(`SELECT customer_id FROM parts WHERE id = 9302`);
+  assert.equal(Number(again.rows[0].customer_id), heidelberg.id);
+});
+
 });

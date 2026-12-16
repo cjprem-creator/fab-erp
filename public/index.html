@@ -246,6 +246,17 @@
         </div>
       </div>
     </div>
+  <div id="record-modal" class="modal hidden">
+      <div class="modal-backdrop" onclick="closeRecordModal()"></div>
+      <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
+        <div class="row-actions">
+          <h2 id="record-modal-title">Edit part</h2>
+          <button type="button" class="btn-secondary" onclick="closeRecordModal()">Close</button>
+        </div>
+        <p class="hint">Saving changes this part, its BOM and its routing for every quote and order that uses it.</p>
+        <div id="record-editor"></div>
+      </div>
+    </div>
   <div id="supplier-modal" class="modal hidden">
       <div class="modal-backdrop" onclick="closeSupplierModal()"></div>
       <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
