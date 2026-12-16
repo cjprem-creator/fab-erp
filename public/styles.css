@@ -32,6 +32,12 @@ tr.filters input, tr.filters select, .list-toolbar input, .list-toolbar select {
 .columns-menu label { display: block; margin: 0.2rem 0; }
 .col-hidden { display: none; }
 .record-page { background: white; padding: 1rem 1.25rem; border-radius: 10px; margin-top: 1rem; }
+.section.record-mode > .table-scroll,
+.section.record-mode > button,
+.section.record-mode > .hint,
+.section.record-mode > h2,
+.section.record-mode > .inline-form,
+.section.record-mode > #product-groups { display: none !important; }
 .hidden { display: none !important; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }

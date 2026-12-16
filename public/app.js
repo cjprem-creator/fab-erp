@@ -124,6 +124,11 @@ function revealSection(id) {
   document.querySelectorAll('.sidebar a').forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + id));
 }
 
+function setRecordMode(id, on) {
+  const section = document.getElementById(id);
+  if (section) section.classList.toggle('record-mode', !!on);
+}
+
 function hideEl(id) {
   const el = document.getElementById(id);
   if (el) el.classList.add('hidden');
@@ -133,6 +138,7 @@ function showSection(id, options) {
   const keep = options && (options.keep || options.keepPartEditor);
   if (!SECTIONS.includes(id)) id = 'dashboard';
   revealSection(id);
+  setRecordMode(id, false);
   if (id === 'customers') { if (!keep) cancelCustomerForm(); loadCustomers(); }
   if (id === 'suppliers') { if (!keep) cancelSupplierForm(); loadSuppliers(); }
   if (id === 'quotes') {
@@ -600,6 +606,7 @@ function fillPartyForm(prefix, row) {
 }
 
 function showAddCustomer() {
+  setRecordMode('customers', true);
   state.editingCustomerId = null;
   const form = document.getElementById('add-customer-form');
   form.classList.remove('hidden');
@@ -612,16 +619,30 @@ function showAddCustomer() {
 function cancelCustomerForm() {
   state.editingCustomerId = null;
   document.getElementById('add-customer-form').classList.add('hidden');
+  if (!isEmbed() && /^#customer\//.test(location.hash)) navigate('#customers');
 }
 
 function editCustomer(id) {
   const row = state.customers.find(item => item.id === Number(id));
   if (!row) return false;
+  setRecordMode('customers', true);
   state.editingCustomerId = row.id;
   document.getElementById('add-customer-form').classList.remove('hidden');
   document.getElementById('c-form-title').textContent = 'Edit customer';
   document.getElementById('c-number').textContent = row.number || '';
   fillPartyForm('c', row);
+  const orders = document.getElementById('c-orders');
+  if (orders) orders.innerHTML = '<span class="hint">Loading orders…</span>';
+  api('/orders').then(rows => {
+    state.orders = rows;
+    const slot = document.getElementById('c-orders');
+    if (!slot || String(state.editingCustomerId) !== String(row.id)) return;
+    const links = rows.filter(item => Number(item.customer_id) === Number(row.id));
+    slot.innerHTML = links.length ? links.map(item => recordAnchor('order', item.id, item.order_number)).join(', ') : '<span class="hint">No orders yet</span>';
+  }).catch(() => {
+    const slot = document.getElementById('c-orders');
+    if (slot) slot.innerHTML = '';
+  });
   document.getElementById('c-name').focus();
   return true;
 }
@@ -1019,7 +1040,8 @@ function renderPartsTable() {
     { key: 'number', label: 'Number', value: row => row.number || '' },
     { key: 'name', label: 'Name', value: row => row.name || '' },
     { key: 'revision', label: 'Revision', value: row => row.revision || '' },
-    { key: 'customer', label: 'Customer', value: row => customerLabelById(row.customer_id) },
+    { key: 'customer_number', label: 'Customer number', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.number || '') : ''; } },
+    { key: 'customer_name', label: 'Customer name', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.name || '') : ''; } },
     { key: 'bom', label: 'BOM', value: row => row.bom ? row.bom.number : '', html: row => row.bom ? `<a href="#bom/${row.id}">${esc(row.bom.number)}</a>` : '' },
     { key: 'routing', label: 'Routing', value: row => row.routing ? row.routing.number : '', html: row => row.routing ? `<a href="#routing/${row.id}">${esc(row.routing.number)}</a> <span class="hint">${row.routing_minutes || 0} min</span>` : '' },
     { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.file_location || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.file_location) || '<span class="hint">No folder</span>' },
@@ -1052,6 +1074,7 @@ function showPartEditor() {
 
 function openNewPart() {
   revealSection('parts');
+  setRecordMode('parts', true);
   if (!state.partDraft || state.partDraft.part_id) state.partDraft = emptyLine();
   document.getElementById('part-editor').classList.remove('hidden');
   renderPartEditor();
@@ -1059,6 +1082,7 @@ function openNewPart() {
 
 async function openPart(id, focus) {
   revealSection('parts');
+  setRecordMode('parts', true);
   const part = await api('/parts/' + id);
   state.partDraft = draftFromPart(part);
   document.getElementById('part-editor').classList.remove('hidden');
@@ -1193,8 +1217,10 @@ async function loadQuotes() {
     state.quotes = rows;
     mountRows(document.getElementById('quotes-table'), 'quotes', [
       { key: 'number', label: 'Quote', value: row => row.quote_number || '' },
-      { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
-      { key: 'status', label: 'Status', type: 'status', value: row => row.status || '', html: row => esc(row.status || '') + (row.order_number ? ' · <a href="#order/' + row.order_id + '">' + esc(row.order_number) + '</a>' : '') },
+      { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
+      { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+      { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+      { key: 'order', label: 'Order', value: row => row.order_number || '', html: row => row.order_id ? `<a href="#order/${row.order_id}">${esc(row.order_number)}</a>` : '' },
       { key: 'lines', label: 'Lines', type: 'number', value: row => row.line_count || 0, sortValue: row => Number(row.line_count) || 0 },
       { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -1209,6 +1235,7 @@ async function showNewQuote() {
 
 async function openNewQuote() {
   revealSection('quotes');
+  setRecordMode('quotes', true);
   if (!state.quote || state.quote.id) {
     await loadRefs();
     state.quote = {
@@ -1225,6 +1252,7 @@ async function openNewQuote() {
 
 async function openQuote(id) {
   revealSection('quotes');
+  setRecordMode('quotes', true);
   await loadRefs();
   const saved = await api('/quotes/' + id);
   state.quote = quoteStateFromServer(saved);
@@ -1238,7 +1266,7 @@ function renderQuote() {
   if (!quote) return;
   const root = document.getElementById('quote-editor');
   const orderBit = quote.order_id
-    ? `<button type="button" class="linkish" data-action="open-order" data-id="${quote.order_id}">${esc(quote.order_number)}</button>`
+    ? recordAnchor('order', quote.order_id, quote.order_number || 'Order')
     : '';
   const convertBit = quote.id
     ? (quote.order_id
@@ -1319,12 +1347,14 @@ function closeViewModal() {
   }
 }
 
+const POPUP_KINDS = 'part|bom|routing|stock|customer|supplier|order|quote|po|mo|invoice';
+
 function openRecordView(hash, label) {
   const modal = document.getElementById('view-modal');
   const frame = document.getElementById('view-frame');
   if (!modal || !frame) return;
-  const kind = (String(hash).match(/^#(part|bom|routing|stock)/) || [])[1] || 'part';
-  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material' };
+  const kind = (String(hash).match(new RegExp('^#(' + POPUP_KINDS + ')')) || [])[1] || 'part';
+  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material', customer: 'Customer', supplier: 'Supplier', order: 'Order', quote: 'Quote', po: 'Purchase order', mo: 'Manufacturing order', invoice: 'Invoice' };
   document.getElementById('view-modal-title').textContent = label || titles[kind];
   const url = '/?embed=1' + hash;
   try {
@@ -1361,6 +1391,11 @@ async function openRecordEditor(kind, partId) {
 }
 
 async function openRecordPage(kind, id) {
+  const section = RECORD_SECTION[kind];
+  if (section) {
+    revealSection(section);
+    setRecordMode(section, true);
+  }
   if (kind === 'order') return openOrder(id);
   if (kind === 'quote') return openQuote(id);
   if (kind === 'part') return openPart(id);
@@ -1410,24 +1445,10 @@ async function openRecordPage(kind, id) {
 
 async function openFromHash() {
   if (!isEmbed()) return applyRoute();
-  const match = String(location.hash || '').match(/^#(part|bom|routing|customer|stock)\/(\d+)$/);
+  const match = String(location.hash || '').match(new RegExp('^#(' + POPUP_KINDS + ')/(\\d+)$'));
   if (!match || !token) return;
-  const kind = match[1];
-  const id = match[2];
   closeRecordModal();
-  if (kind === 'stock') {
-    await loadRefs();
-    showSection('stock', { keep: true });
-    renderStockRecord(Number(id));
-    return;
-  }
-  if (kind === 'customer') {
-    showSection('customers', { keep: true });
-    await loadCustomers();
-    editCustomer(id);
-    return;
-  }
-  await openPart(id, kind === 'part' ? '' : kind);
+  await openRecordPage(match[1], match[2]);
 }
 
 function quoteLineHtml(line, index) {
@@ -2351,6 +2372,8 @@ function renderStockRecord(id) {
       updated_at: row.updated_at || '',
     })),
   };
+  setRecordMode('stock', true);
+  hideEl('add-stock-form');
   host.classList.remove('hidden');
   paintStockRecord();
 }
@@ -2365,6 +2388,8 @@ function paintStockRecord() {
     const cheapest = best && Number(best.supplier_id) === Number(row.supplier_id) && row.price !== '' && row.price != null;
     const supplier = supplierById(row.supplier_id);
     return `<div class="supplier-row">
+      <label>Supplier number<div>${supplier && supplier.number ? recordAnchor('supplier', supplier.id, supplier.number) : '—'}</div></label>
+      <label>Supplier name<div>${supplier && supplier.name ? recordAnchor('supplier', supplier.id, supplier.name) : '—'}</div></label>
       <label>Supplier<div class="typeahead-host" id="mat-sup-${index}" data-search="supplier" data-row="${index}" data-field="material-supplier" data-value="${esc(row.supplier_id || '')}"></div></label>
       <label>AUD / ${esc(draft.unit || 'unit')}<input id="mat-price-${index}" data-row="${index}" data-bind="price" type="number" step="0.001" value="${esc(row.price)}"></label>
       <label>Supplier part no<input id="mat-part-${index}" data-row="${index}" data-bind="supplier_part_no" value="${esc(row.supplier_part_no || '')}"></label>
@@ -2552,7 +2577,8 @@ async function loadOrders() {
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'customer_po', label: 'Customer PO', value: row => row.customer_po || '' },
-    { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
     { key: 'lines', label: 'Lines', value: row => orderLineText(row) },
     { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '' },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
@@ -2570,6 +2596,7 @@ function showNewOrder() {
 
 function openNewOrder() {
   revealSection('orders');
+  setRecordMode('orders', true);
   if (!state.order || state.order.id) {
     state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [emptyOrderLine()] };
   }
@@ -2582,6 +2609,7 @@ async function openOrder(id) {
   state.order = order;
   if (!state.order.lines || !state.order.lines.length) state.order.lines = [emptyOrderLine()];
   revealSection('orders');
+  setRecordMode('orders', true);
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
   document.getElementById('order-editor').scrollIntoView({ block: 'start' });
@@ -2605,7 +2633,7 @@ function renderOrder() {
     </tr>`;
   }).join('');
   const quoteLink = order.quote_id
-    ? `<p class="hint">Quote <button type="button" class="linkish" data-action="open-quote" data-id="${order.quote_id}">${esc(order.quote_number || 'Open quote')}</button></p>`
+    ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
   root.innerHTML = `<div class="editor">
     <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
@@ -2741,7 +2769,8 @@ async function loadInvoices() {
   state.invoices = rows;
   mountRows(document.getElementById('invoices-table'), 'invoices', [
     { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
-    { key: 'customer', label: 'Customer', value: row => ((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
@@ -2752,9 +2781,12 @@ async function loadInvoices() {
 function renderInvoiceDetail(row) {
   const root = document.getElementById('invoice-detail');
   if (!root || !row) return;
+  setRecordMode('invoices', true);
+  hideEl('add-invoice-form');
   root.classList.remove('hidden');
   root.innerHTML = `<div class="record-page"><h2>${esc(row.invoice_number)}</h2>
-    <p>Customer ${esc(((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || '')).trim() || '—')}</p>
+    <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
+    <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
     <p>Status ${esc(row.status || '')}</p>
     <p>Total ${aud(row.total || 0)}</p>
     <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
@@ -2764,6 +2796,8 @@ function renderInvoiceDetail(row) {
 }
 
 function showAddInvoice() {
+  setRecordMode('invoices', true);
+  hideEl('invoice-detail');
   document.getElementById('add-invoice-form').classList.remove('hidden');
   const host = document.getElementById('i-customer-search');
   if (host) host.dataset.value = '';
@@ -2773,6 +2807,7 @@ function showAddInvoice() {
 async function addInvoice() {
   await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0, due_date: document.getElementById('i-due').value }) });
   document.getElementById('add-invoice-form').classList.add('hidden');
+  setRecordMode('invoices', false);
   loadInvoices();
 }
 
@@ -2790,6 +2825,7 @@ async function loadSuppliers() {
 }
 
 function showAddSupplier() {
+  setRecordMode('suppliers', true);
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.remove('hidden');
   document.getElementById('sup-form-title').textContent = 'New supplier';
@@ -2801,11 +2837,13 @@ function showAddSupplier() {
 function cancelSupplierForm() {
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.add('hidden');
+  if (!isEmbed() && /^#supplier\//.test(location.hash)) navigate('#suppliers');
 }
 
 function editSupplier(id) {
   const row = state.suppliers.find(item => item.id === Number(id));
   if (!row) return false;
+  setRecordMode('suppliers', true);
   state.editingSupplierId = row.id;
   document.getElementById('add-supplier-form').classList.remove('hidden');
   document.getElementById('sup-form-title').textContent = 'Edit supplier';
@@ -3017,7 +3055,8 @@ async function loadPOs() {
   state.purchaseOrders = rows;
   mountRows(document.getElementById('po-table'), 'purchase-orders', [
     { key: 'number', label: 'PO', value: row => row.po_number || '' },
-    { key: 'supplier', label: 'Supplier', value: row => ((row.supplier_number ? row.supplier_number + ' ' : '') + (row.supplier || '')).trim() },
+    { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '' },
+    { key: 'supplier_name', label: 'Supplier name', value: row => row.supplier || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.expected_date), sortValue: row => row.expected_date || '' },
@@ -3029,10 +3068,13 @@ async function loadPOs() {
 function renderPoDetail(row) {
   const root = document.getElementById('po-detail');
   if (!root || !row) return;
+  setRecordMode('procurement', true);
+  hideEl('add-po-form');
   root.classList.remove('hidden');
   const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
   root.innerHTML = `<div class="record-page"><h2>${esc(row.po_number)}</h2>
-    <p>Supplier ${esc(((row.supplier_number ? row.supplier_number + ' ' : '') + (row.supplier || '')).trim())}</p>
+    <p>Supplier number ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
+    <p>Supplier name ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(row.status || '')}</p>
     <p>Total ${aud(row.total || 0)}</p>
     <p>Due ${esc(formatDateAU(row.expected_date) || '—')}</p>
@@ -3042,6 +3084,8 @@ function renderPoDetail(row) {
 }
 
 async function showAddPO() {
+  setRecordMode('procurement', true);
+  hideEl('po-detail');
   state.poDraft = { supplier_id: '', lines: [] };
   document.getElementById('add-po-form').classList.remove('hidden');
   const total = document.getElementById('po-total');
@@ -3074,6 +3118,7 @@ async function addPO() {
     });
     document.getElementById('add-po-form').classList.add('hidden');
     state.poDraft = null;
+    setRecordMode('procurement', false);
     loadPOs();
   } catch (err) { status(err.message, true); }
 }
@@ -3095,6 +3140,8 @@ async function loadMOs() {
 function renderMoDetail(row) {
   const root = document.getElementById('mo-detail');
   if (!root || !row) return;
+  setRecordMode('production', true);
+  hideEl('add-mo-form');
   root.classList.remove('hidden');
   root.innerHTML = `<div class="record-page"><h2>${esc(row.mo_number)}</h2>
     <p>Product ${row.part_id ? recordAnchor('part', row.part_id, row.product || '') : esc(row.product || '')}</p>
@@ -3107,6 +3154,8 @@ function renderMoDetail(row) {
 }
 
 async function showAddMO() {
+  setRecordMode('production', true);
+  hideEl('mo-detail');
   document.getElementById('add-mo-form').classList.remove('hidden');
   const materials = document.getElementById('mo-materials');
   if (materials) materials.innerHTML = '';
@@ -3128,6 +3177,7 @@ async function addMO() {
     }),
   });
   document.getElementById('add-mo-form').classList.add('hidden');
+  setRecordMode('production', false);
   loadMOs();
 }
 
@@ -3135,7 +3185,7 @@ document.addEventListener('click', event => {
   const link = event.target.closest && event.target.closest('a.record-link');
   if (!link) return;
   const href = link.getAttribute('href') || '';
-  if (!/^#(part|bom|routing|stock)\/\d+$/.test(href)) return;
+  if (!new RegExp('^#(' + POPUP_KINDS + ')/\\d+$').test(href)) return;
   if (isEmbed()) return;
   event.preventDefault();
   openRecordView(href, link.textContent.trim());

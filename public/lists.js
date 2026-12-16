@@ -24,6 +24,48 @@
     return value == null ? '' : value;
   }
 
+  function adaptSettings(settings, columns) {
+    const state = normalized(settings);
+    const keys = new Set((columns || []).map(column => column.key));
+    function mapKey(key) {
+      if (!key) return '';
+      if (keys.has(key)) return key;
+      if (key === 'customer' && keys.has('customer_name')) return 'customer_name';
+      if (key === 'supplier' && keys.has('supplier_name')) return 'supplier_name';
+      return '';
+    }
+    state.sortKey = mapKey(state.sortKey);
+    const filters = {};
+    Object.keys(state.filters).forEach(key => {
+      const suffix = key.match(/:(from|to)$/);
+      const base = suffix ? key.slice(0, -suffix[0].length) : key;
+      if (keys.has(base)) {
+        filters[key] = state.filters[key];
+        return;
+      }
+      const value = String(state.filters[key] || '');
+      if (base === 'customer' || base === 'supplier') {
+        const numberKey = base === 'customer' ? 'customer_number' : 'supplier_number';
+        const nameKey = base === 'customer' ? 'customer_name' : 'supplier_name';
+        const dest = /^(cn|v)\d/i.test(value.trim()) && keys.has(numberKey) ? numberKey : (keys.has(nameKey) ? nameKey : '');
+        if (dest) filters[suffix ? dest + suffix[0] : dest] = state.filters[key];
+      }
+    });
+    state.filters = filters;
+    const hidden = [];
+    state.hidden.forEach(key => {
+      if (keys.has(key)) hidden.push(key);
+      else if (key === 'customer' || key === 'supplier') {
+        const numberKey = key === 'customer' ? 'customer_number' : 'supplier_number';
+        const nameKey = key === 'customer' ? 'customer_name' : 'supplier_name';
+        if (keys.has(numberKey)) hidden.push(numberKey);
+        if (keys.has(nameKey)) hidden.push(nameKey);
+      }
+    });
+    state.hidden = hidden;
+    return state;
+  }
+
   function normalized(settings) {
     const src = settings || {};
     return {
@@ -334,7 +376,7 @@
     if (!spec.viewId) return;
     const view = (spec.views || []).find(item => String(item.id) === String(spec.viewId));
     if (!view) return;
-    spec.settings = normalized(view.settings);
+    spec.settings = adaptSettings(view.settings, spec.columns);
     remember(table);
     repaint(table);
     const name = tools.querySelector('.view-name');
@@ -370,7 +412,7 @@
       onOpen: spec.onOpen,
       onStatus: spec.onStatus,
       api: spec.api,
-      settings: touched ? normalized(session.settings) : normalized(null),
+      settings: adaptSettings(touched ? session.settings : null, spec.columns),
       viewId: touched ? (session.viewId || '') : '',
       views: [],
       touched,
@@ -384,7 +426,7 @@
 if (!table._list.touched) {
           const def = (views || []).find(view => view.is_default);
           if (def) {
-            table._list.settings = normalized(def.settings);
+            table._list.settings = adaptSettings(def.settings, table._list.columns);
             table._list.viewId = String(def.id);
             repaint(table);
           }
@@ -540,5 +582,5 @@ if (!table._list.touched) {
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
 
-  return { esc, apply, normalized, readSession, writeSession, mount, attachStatic };
+  return { esc, apply, normalized, adaptSettings, readSession, writeSession, mount, attachStatic };
 });
