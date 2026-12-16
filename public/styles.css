@@ -29,5 +29,24 @@ th, td { padding: 0.85rem 1rem; text-align: left; border-bottom: 1px solid #edf2
 th { background: #edf2f7; font-weight: 600; color: #4a5568; }
 button { background: #1e3a5f; color: white; border: none; padding: 0.6rem 1.2rem; border-radius: 6px; cursor: pointer; font-size: 0.95rem; }
 button:hover { background: #2c5282; }
-.form-box { background: white; padding: 1.5rem; border-radius: 8px; margin-top: 1rem; display: grid; gap: 0.6rem; max-width: 500px; }
-.form-box input, .form-box select { padding: 0.6rem; border: 1px solid #ddd; border-radius: 6px; }
+.form-box { background: white; padding: 1.5rem; border-radius: 8px; margin-top: 1rem; display: grid; gap: 0.6rem; max-width: 640px; }
+.form-box input, .form-box select, .modal-panel input { padding: 0.6rem; border: 1px solid #ddd; border-radius: 6px; font: inherit; }
+.field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: #4a5568; font-weight: 600; }
+.field-label { display: block; }
+.field input { font-weight: 400; color: #1a1a1a; }
+.req { color: #c53030; }
+.field-error { color: #c53030; font-size: 0.8rem; font-weight: 500; }
+.field-error:empty { display: none; }
+input.invalid { border-color: #c53030; background: #fff5f5; }
+.inline-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.inline-row select { flex: 1 1 180px; min-width: 0; }
+button.btn-link { background: white; color: #1e3a5f; border: 1px solid #1e3a5f; white-space: nowrap; }
+button.btn-link:hover { background: #e8eef5; color: #1e3a5f; }
+button.btn-secondary { background: white; color: #1e3a5f; border: 1px solid #cbd5e0; }
+button.btn-secondary:hover { background: #edf2f7; color: #1e3a5f; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+.modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.45); }
+.modal-panel { position: relative; z-index: 1; background: white; width: min(440px, 100%); max-height: calc(100vh - 2rem); overflow: auto; padding: 1.5rem; border-radius: 12px; box-shadow: 0 10px 40px rgba(0,0,0,0.2); display: grid; gap: 0.65rem; }
+.modal-panel h2 { color: #1e3a5f; font-size: 1.25rem; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.25rem; }
