@@ -34,6 +34,7 @@ async function main() {
     process.exit(1);
   }
   await store.saveDirect(raw);
+  await store.applyCustomersSuppliers();
   console.log('Imported ' + file);
   console.log('Parts: ' + (raw.parts || []).length + ', customers: ' + (raw.customers || []).length + ', quotes: ' + (raw.quotes || []).length);
   await store.getPool().end();

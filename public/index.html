@@ -24,6 +24,7 @@
       <ul>
         <li><a href="#" onclick="showSection('dashboard'); return false;">Dashboard</a></li>
         <li><a href="#" onclick="showSection('customers'); return false;">CRM</a></li>
+        <li><a href="#" onclick="showSection('suppliers'); return false;">Suppliers</a></li>
         <li><a href="#" onclick="showSection('parts'); return false;">Parts</a></li>
         <li><a href="#" onclick="showSection('boms'); return false;">BOMs</a></li>
         <li><a href="#" onclick="showSection('routings'); return false;">Routings</a></li>
@@ -52,16 +53,51 @@
       <section id="customers" class="section hidden">
         <h1>Customers</h1>
         <button type="button" onclick="showAddCustomer()">+ Add</button>
-        <table id="customers-table"><thead><tr><th>Name</th><th>Contact</th><th>Company</th><th>Email</th><th>Phone</th><th>Address</th></tr></thead><tbody></tbody></table>
+        <div class="table-scroll">
+          <table id="customers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Folder</th><th></th></tr></thead><tbody></tbody></table>
+        </div>
         <div id="add-customer-form" class="hidden form-box">
+          <h2 id="c-form-title">New customer</h2>
+          <p id="c-number" class="hint"></p>
           <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="c-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="c-name-error"></span></label>
           <label class="field"><span class="field-label">Contact</span><input id="c-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="c-contact-error"></span></label>
           <label class="field"><span class="field-label">Company</span><input id="c-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="c-company-error"></span></label>
           <label class="field"><span class="field-label">Email</span><input id="c-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="c-email-error"></span></label>
           <label class="field"><span class="field-label">Phone</span><input id="c-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="c-phone-error"></span></label>
           <label class="field"><span class="field-label">Address</span><input id="c-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="c-address-error"></span></label>
+          <label class="field"><span class="field-label">Notes</span><input id="c-notes" placeholder="Notes"><span class="field-error" id="c-notes-error"></span></label>
+          <label class="field"><span class="field-label">Google Drive folder</span><input id="c-drive_url" placeholder="https://drive.google.com/drive/folders/..."><span class="field-error" id="c-drive_url-error"></span></label>
+          <label class="field"><span class="field-label">Drive path</span><input id="c-drive_path" placeholder="G:\My Drive\..."><span class="field-error" id="c-drive_path-error"></span></label>
+          <div id="c-drive-preview" class="drive-row"></div>
+          <p class="hint">The folder link opens in Google Drive. The G:\ path is kept as a reference and can be copied. A browser cannot open a G:\ path.</p>
           <p id="c-form-error" class="error" role="alert"></p>
-          <button type="button" onclick="addCustomer()">Save</button>
+          <div class="row-actions">
+            <button type="button" id="c-save" onclick="addCustomer()">Save</button>
+            <button type="button" class="btn-secondary" onclick="cancelCustomerForm()">Cancel</button>
+          </div>
+        </div>
+      </section>
+      <section id="suppliers" class="section hidden">
+        <h1>Suppliers</h1>
+        <button type="button" onclick="showAddSupplier()">+ Add</button>
+        <div class="table-scroll">
+          <table id="suppliers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th></th></tr></thead><tbody></tbody></table>
+        </div>
+        <div id="add-supplier-form" class="hidden form-box">
+          <h2 id="sup-form-title">New supplier</h2>
+          <p id="sup-number" class="hint"></p>
+          <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="sup-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="sup-name-error"></span></label>
+          <label class="field"><span class="field-label">Contact</span><input id="sup-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="sup-contact-error"></span></label>
+          <label class="field"><span class="field-label">Company</span><input id="sup-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="sup-company-error"></span></label>
+          <label class="field"><span class="field-label">Email</span><input id="sup-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="sup-email-error"></span></label>
+          <label class="field"><span class="field-label">Phone</span><input id="sup-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="sup-phone-error"></span></label>
+          <label class="field"><span class="field-label">Address</span><input id="sup-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="sup-address-error"></span></label>
+          <label class="field"><span class="field-label">Notes</span><input id="sup-notes" placeholder="Notes"><span class="field-error" id="sup-notes-error"></span></label>
+          <p id="sup-form-error" class="error" role="alert"></p>
+          <div class="row-actions">
+            <button type="button" id="sup-save" onclick="addSupplier()">Save</button>
+            <button type="button" class="btn-secondary" onclick="cancelSupplierForm()">Cancel</button>
+          </div>
         </div>
       </section>
       <section id="parts" class="section hidden">
@@ -70,7 +106,7 @@
         <div id="part-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="parts-table">
-            <thead><tr><th>Number</th><th>Name</th><th>Revision</th><th>BOM</th><th>Routing</th><th>Net cost</th></tr></thead>
+            <thead><tr><th>Number</th><th>Name</th><th>Revision</th><th>BOM</th><th>Routing</th><th>Folder</th><th>Net cost</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -154,9 +190,10 @@
         <h1>Procurement</h1>
         <button onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden form-box">
-          <input id="po-supplier" placeholder="Supplier">
+          <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
+          <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
           <input id="po-total" type="number" placeholder="Total">
-          <button onclick="addPO()">Save</button>
+          <button type="button" onclick="addPO()">Save</button>
         </div>
         <table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
       </section>
@@ -198,10 +235,32 @@
         <label class="field"><span class="field-label">Email</span><input id="qc-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="qc-email-error"></span></label>
         <label class="field"><span class="field-label">Phone</span><input id="qc-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="qc-phone-error"></span></label>
         <label class="field"><span class="field-label">Address</span><input id="qc-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="qc-address-error"></span></label>
+        <label class="field"><span class="field-label">Notes</span><input id="qc-notes" placeholder="Notes"><span class="field-error" id="qc-notes-error"></span></label>
+        <label class="field"><span class="field-label">Google Drive folder</span><input id="qc-drive_url" placeholder="https://drive.google.com/drive/folders/..."><span class="field-error" id="qc-drive_url-error"></span></label>
+        <label class="field"><span class="field-label">Drive path</span><input id="qc-drive_path" placeholder="G:\My Drive\..."><span class="field-error" id="qc-drive_path-error"></span></label>
+        <div id="qc-drive-preview" class="drive-row"></div>
         <p id="qc-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Cancel</button>
           <button type="button" id="qc-save" onclick="saveCustomerFromModal()">Save customer</button>
+        </div>
+      </div>
+    </div>
+  <div id="supplier-modal" class="modal hidden">
+      <div class="modal-backdrop" onclick="closeSupplierModal()"></div>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
+        <h2 id="supplier-modal-title">New supplier</h2>
+        <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="ns-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="ns-name-error"></span></label>
+        <label class="field"><span class="field-label">Contact</span><input id="ns-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="ns-contact-error"></span></label>
+        <label class="field"><span class="field-label">Company</span><input id="ns-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="ns-company-error"></span></label>
+        <label class="field"><span class="field-label">Email</span><input id="ns-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="ns-email-error"></span></label>
+        <label class="field"><span class="field-label">Phone</span><input id="ns-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="ns-phone-error"></span></label>
+        <label class="field"><span class="field-label">Address</span><input id="ns-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="ns-address-error"></span></label>
+        <label class="field"><span class="field-label">Notes</span><input id="ns-notes" placeholder="Notes"><span class="field-error" id="ns-notes-error"></span></label>
+        <p id="ns-form-error" class="error" role="alert"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeSupplierModal()">Cancel</button>
+          <button type="button" id="ns-save" onclick="saveSupplierFromModal()">Save supplier</button>
         </div>
       </div>
     </div>

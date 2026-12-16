@@ -35,3 +35,14 @@ test('short phone numbers are rejected', () => {
   const errors = customerFieldErrors(normalizeCustomer({ name: 'Acme', phone: '12345' }));
   assert.equal(errors.phone, 'Enter a valid phone number');
 });
+
+test('a drive folder link must be a web address', () => {
+  const bad = customerFieldErrors(normalizeCustomer({ name: 'Acme', drive_url: 'G:\\My Drive\\Acme' }));
+  assert.equal(bad.drive_url, 'Enter a Google Drive link starting with http:// or https://');
+  const good = customerFieldErrors(normalizeCustomer({
+    name: 'Acme',
+    drive_url: 'https://drive.google.com/drive/folders/abc',
+    drive_path: 'G:\\My Drive\\Acme',
+  }));
+  assert.equal(good.drive_url, undefined);
+});

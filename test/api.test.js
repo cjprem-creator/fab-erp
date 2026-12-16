@@ -138,6 +138,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
 
   const customer = await api('POST', '/api/customers', { name: 'Heidelberg', company: 'Bayswater', email: 'cj@example.com' });
   assert.equal(customer.status, 200);
+  assert.equal(customer.data.number, 'CN00486');
   const customerHit = await api('GET', '/api/customers?q=bays');
   assert.equal(customerHit.data.length, 1);
   assert.equal(customerHit.data[0].id, customer.data.id);
@@ -383,6 +384,99 @@ test('changing a part number keeps its BOM and routing in step', async () => {
   assert.equal(found.data[0].id, created.data.id);
   const clash = await api('PUT', '/api/parts/' + created.data.id, { name: 'Numbered plate', number: 'AP04655' });
   assert.equal(clash.status, 400);
+});
+
+test('customers can be edited, numbered, and linked to a Drive folder', async () => {
+  const before = await api('GET', '/api/customers');
+  const nums = before.data.map(row => Number(String(row.number || '').replace(/\D/g, ''))).filter(n => n > 0);
+  const next = Math.max(485, ...nums) + 1;
+  const created = await api('POST', '/api/customers', {
+    name: 'Folder Co',
+    company: 'Folder Co',
+    notes: 'dock',
+    drive_url: 'https://drive.google.com/drive/folders/abc',
+    drive_path: 'G:\\My Drive\\Customers\\Folder',
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.number, 'CN' + String(next).padStart(5, '0'));
+  const updated = await api('PUT', '/api/customers/' + created.data.id, {
+    name: 'Folder Co Pty',
+    company: 'Folder Co',
+    notes: 'updated',
+    email: 'folder@example.com',
+    drive_url: 'https://drive.google.com/drive/folders/abc',
+    drive_path: 'G:\\My Drive\\Customers\\Folder',
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  assert.equal(updated.data.name, 'Folder Co Pty');
+  assert.equal(updated.data.notes, 'updated');
+  assert.equal(updated.data.number, created.data.number);
+  assert.equal(updated.data.drive_url, 'https://drive.google.com/drive/folders/abc');
+  const bad = await api('PUT', '/api/customers/' + created.data.id, { name: 'Folder Co Pty', drive_url: 'not-a-url' });
+  assert.equal(bad.status, 400);
+  const found = await api('GET', '/api/customers?q=' + created.data.number);
+  assert.equal(found.data[0].id, created.data.id);
+
+  const { store } = require('../server');
+  await store.query(`INSERT INTO customers (id, name, created_at, number) VALUES
+    (8801, 'Older yard', '2020-01-01', NULL),
+    (8802, 'Newer yard', '2021-01-01', NULL)
+    ON CONFLICT (id) DO UPDATE SET number = NULL, created_at = EXCLUDED.created_at, name = EXCLUDED.name`);
+  await store.applyCustomersSuppliers();
+  const filled = await store.query(`SELECT name, number FROM customers WHERE id IN (8801, 8802) ORDER BY created_at, id`);
+  assert.match(filled.rows[0].number, /^CN\d{5}$/);
+  assert.ok(Number(filled.rows[0].number.slice(2)) < Number(filled.rows[1].number.slice(2)));
+  const kept = await store.query(`SELECT number FROM customers WHERE id = $1`, [created.data.id]);
+  assert.equal(kept.rows[0].number, created.data.number);
+  await store.applyCustomersSuppliers();
+  const again = await store.query(`SELECT number FROM customers WHERE id = 8801`);
+  assert.equal(again.rows[0].number, filled.rows[0].number);
+});
+
+test('suppliers are numbered and a purchase order links to one', async () => {
+  const created = await api('POST', '/api/suppliers', { name: 'United Fasteners', company: 'United', phone: '0399990000' });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.number, 'V00001');
+  const edited = await api('PUT', '/api/suppliers/' + created.data.id, { name: 'United Fasteners', company: 'United', phone: '0399991111', notes: 'nuts' });
+  assert.equal(edited.status, 200, JSON.stringify(edited.data));
+  assert.equal(edited.data.number, 'V00001');
+  assert.equal(edited.data.notes, 'nuts');
+  const found = await api('GET', '/api/suppliers?q=v00001');
+  assert.equal(found.data[0].id, created.data.id);
+  const po = await api('POST', '/api/purchase-orders', { supplier_id: created.data.id, total: 12.5 });
+  assert.equal(po.status, 200, JSON.stringify(po.data));
+  assert.equal(po.data.supplier, 'United Fasteners');
+  assert.equal(po.data.supplier_number, 'V00001');
+  const missing = await api('POST', '/api/purchase-orders', { total: 1 });
+  assert.equal(missing.status, 400);
+
+  const { store } = require('../server');
+  await store.query(`INSERT INTO purchase_orders (id, po_number, supplier, total) VALUES
+    (8801, 'PO-LEGACY-1', 'United Fasteners', 1),
+    (8802, 'PO-LEGACY-2', 'Acme Plate', 2)
+    ON CONFLICT (id) DO UPDATE SET supplier = EXCLUDED.supplier, supplier_id = NULL`);
+  await store.applyCustomersSuppliers();
+  const linked = await store.query(`SELECT po.po_number, s.number, s.name
+    FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
+    WHERE po.id IN (8801, 8802) ORDER BY po.id`);
+  assert.equal(linked.rows[0].number, 'V00001');
+  assert.equal(linked.rows[0].name, 'United Fasteners');
+  assert.equal(linked.rows[1].number, 'V00002');
+  assert.equal(linked.rows[1].name, 'Acme Plate');
+  await store.applyCustomersSuppliers();
+  const count = await store.query(`SELECT count(*)::int AS n FROM suppliers WHERE lower(name) = 'acme plate'`);
+  assert.equal(count.rows[0].n, 1);
+
+  const part = await api('POST', '/api/parts', {
+    name: 'Drive bracket',
+    drive_url: 'https://drive.google.com/drive/folders/part1',
+    file_location: 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\Drive bracket',
+  });
+  assert.equal(part.status, 200, JSON.stringify(part.data));
+  assert.equal(part.data.drive_url, 'https://drive.google.com/drive/folders/part1');
+  assert.equal(part.data.file_location, 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\Drive bracket');
+  const badPart = await api('POST', '/api/parts', { name: 'Bad link', drive_url: 'G:\\not-a-url' });
+  assert.equal(badPart.status, 400);
 });
 
 });
