@@ -30,6 +30,31 @@ test('numeric sort is not alphabetical', () => {
   assert.deepEqual(matched.map(row => row.total), [10, 15, 200]);
 });
 
+test('an old combined customer column becomes number or name', () => {
+  const columns = [
+    { key: 'customer_number' },
+    { key: 'customer_name' },
+    { key: 'total' },
+  ];
+  const numberView = Lists.adaptSettings({
+    filters: { customer: 'CN00486' },
+    sortKey: 'customer',
+    sortDir: 'desc',
+    hidden: ['customer'],
+  }, columns);
+  assert.equal(numberView.filters.customer_number, 'CN00486');
+  assert.equal(numberView.filters.customer, undefined);
+  assert.equal(numberView.sortKey, 'customer_name');
+  assert.equal(numberView.sortDir, 'desc');
+  assert.deepEqual(numberView.hidden, ['customer_number', 'customer_name']);
+  const nameView = Lists.adaptSettings({ filters: { supplier: 'Plate Co' }, sortKey: 'supplier' }, [
+    { key: 'supplier_number' },
+    { key: 'supplier_name' },
+  ]);
+  assert.equal(nameView.filters.supplier_name, 'Plate Co');
+  assert.equal(nameView.sortKey, 'supplier_name');
+});
+
 test('a second click of the same key is described as descending', () => {
   const matched = Lists.apply(rows, columns, { sortKey: 'number', sortDir: 'desc' });
   assert.equal(matched[0].number, 'SO04000');
