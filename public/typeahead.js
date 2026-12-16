@@ -53,16 +53,21 @@
       return items.length + (hasCreate() ? 1 : 0);
     }
 
+    function itemOffset() {
+      return hasCreate() ? 1 : 0;
+    }
+
     function render() {
       const rows = [];
-      if (!items.length) rows.push('<li class="typeahead-empty">No matches</li>');
-      items.forEach((item, index) => {
-        rows.push(`<li role="option" data-index="${index}" class="${index === active ? 'active' : ''}" aria-selected="${index === active ? 'true' : 'false'}">${esc(item.label)}</li>`);
-      });
       if (hasCreate()) {
         const text = opts.createLabel(lastQuery);
-        rows.push(`<li role="option" data-create="1" class="typeahead-create${active === items.length ? ' active' : ''}" aria-selected="${active === items.length ? 'true' : 'false'}">${esc(text)}</li>`);
+        rows.push(`<li role="option" data-create="1" class="typeahead-create${active === 0 ? ' active' : ''}" aria-selected="${active === 0 ? 'true' : 'false'}">${esc(text)}</li>`);
       }
+      if (!items.length) rows.push('<li class="typeahead-empty">No matches</li>');
+      items.forEach((item, index) => {
+        const selected = active === index + itemOffset();
+        rows.push(`<li role="option" data-index="${index}" class="${selected ? 'active' : ''}" aria-selected="${selected ? 'true' : 'false'}">${esc(item.label)}</li>`);
+      });
       menu.innerHTML = rows.join('');
       setExpanded(true);
     }
@@ -103,7 +108,8 @@
       if (token !== requestToken) return;
       lastQuery = String(q || '').trim();
       items = Array.isArray(rows) ? rows : [];
-      active = items.length ? 0 : (hasCreate() ? items.length : -1);
+      if (hasCreate()) active = items.length ? 1 : 0;
+      else active = items.length ? 0 : -1;
       render();
     }
 
@@ -129,12 +135,12 @@
         active = active <= 0 ? count - 1 : active - 1;
         render();
       } else if (event.key === 'Enter') {
-        if (open && active === items.length && hasCreate()) {
+        if (open && active === 0 && hasCreate()) {
           event.preventDefault();
           chooseCreate();
-        } else if (open && active >= 0 && items[active]) {
+        } else if (open && active >= itemOffset() && items[active - itemOffset()]) {
           event.preventDefault();
-          commit(items[active]);
+          commit(items[active - itemOffset()]);
         }
       } else if (event.key === 'Escape') {
         event.preventDefault();
