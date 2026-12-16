@@ -4,47 +4,179 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FAB ERP</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="login-screen" class="login-container">
-    <div class="login-box">
+    <form class="login-box" onsubmit="login(); return false;">
       <h1>FAB ERP</h1>
       <p>Metal Fabrication System</p>
-      <input type="text" id="username" placeholder="Username" value="admin">
-      <input type="password" id="password" placeholder="Password" value="admin123">
-      <button onclick="login()">Login</button>
+      <input type="text" id="username" placeholder="Username" value="admin" autocomplete="username">
+      <input type="password" id="password" placeholder="Password" value="admin123" autocomplete="current-password">
+      <button type="submit">Login</button>
       <p id="login-error" class="error"></p>
-    </div>
+    </form>
   </div>
   <div id="app" class="hidden">
     <nav class="sidebar">
       <h2>FAB ERP</h2>
       <ul>
-        <li><a href="#" onclick="showSection('dashboard')">Dashboard</a></li>
-        <li><a href="#" onclick="showSection('customers')">CRM</a></li>
-        <li><a href="#" onclick="showSection('quotes')">Quotes</a></li>
-        <li><a href="#" onclick="showSection('orders')">Orders</a></li>
-        <li><a href="#" onclick="showSection('invoices')">Invoices</a></li>
-        <li><a href="#" onclick="showSection('stock')">Stock</a></li>
-        <li><a href="#" onclick="showSection('procurement')">Procurement</a></li>
-        <li><a href="#" onclick="showSection('production')">Production</a></li>
-        <li><a href="#" onclick="showSection('rates')">Rates</a></li>
-        <li><a href="#" onclick="logout()">Logout</a></li>
+        <li><a href="#" onclick="showSection('dashboard'); return false;">Dashboard</a></li>
+        <li><a href="#" onclick="showSection('customers'); return false;">CRM</a></li>
+        <li><a href="#" onclick="showSection('parts'); return false;">Parts</a></li>
+        <li><a href="#" onclick="showSection('boms'); return false;">BOMs</a></li>
+        <li><a href="#" onclick="showSection('routings'); return false;">Routings</a></li>
+        <li><a href="#" onclick="showSection('quotes'); return false;">Quotes</a></li>
+        <li><a href="#" onclick="showSection('orders'); return false;">Orders</a></li>
+        <li><a href="#" onclick="showSection('invoices'); return false;">Invoices</a></li>
+        <li><a href="#" onclick="showSection('stock'); return false;">Stock</a></li>
+        <li><a href="#" onclick="showSection('procurement'); return false;">Procurement</a></li>
+        <li><a href="#" onclick="showSection('production'); return false;">Production</a></li>
+        <li><a href="#" onclick="showSection('rates'); return false;">Rates</a></li>
+        <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
     </nav>
     <main class="content">
-      <section id="dashboard" class="section"><h1>Dashboard</h1><div class="cards"><div class="card"><h3>Quotes</h3><p id="open-quotes">-</p></div><div class="card"><h3>Customers</h3><p id="customer-count">-</p></div></div></section>
-      <section id="customers" class="section hidden"><h1>Customers</h1><button onclick="showAddCustomer()">+ Add</button><table id="customers-table"><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Phone</th></tr></thead><tbody></tbody></table><div id="add-customer-form" class="hidden form-box"><input id="c-name" placeholder="Name"><input id="c-company" placeholder="Company"><input id="c-email" placeholder="Email"><input id="c-phone" placeholder="Phone"><button onclick="addCustomer()">Save</button></div></section>
-      <section id="quotes" class="section hidden"><h1>Quotes</h1><button onclick="showNewQuote()">+ New Quote</button><div id="new-quote-form" class="hidden form-box"><select id="q-customer"></select><input id="q-notes" placeholder="Notes"><div id="quote-lines"></div><button onclick="addQuoteLine()">+ Line</button><button onclick="saveQuote()">Save</button></div><table id="quotes-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
-      <section id="orders" class="section hidden"><h1>Orders</h1><button onclick="showAddOrder()">+ New</button><div id="add-order-form" class="hidden form-box"><select id="o-customer"></select><input id="o-total" type="number" placeholder="Total"><input id="o-due" type="date"><button onclick="addOrder()">Save</button></div><table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
-      <section id="invoices" class="section hidden"><h1>Invoices</h1><button onclick="showAddInvoice()">+ New</button><div id="add-invoice-form" class="hidden form-box"><select id="i-customer"></select><input id="i-total" type="number" placeholder="Total"><button onclick="addInvoice()">Save</button></div><table id="invoices-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
-      <section id="stock" class="section hidden"><h1>Stock</h1><button onclick="showAddStock()">+ Add</button><div id="add-stock-form" class="hidden form-box"><input id="s-name" placeholder="Name"><input id="s-sku" placeholder="SKU"><input id="s-qty" type="number" value="0"><button onclick="addStock()">Save</button></div><table id="stock-table"><thead><tr><th>Item</th><th>SKU</th><th>On Hand</th><th>Location</th></tr></thead><tbody></tbody></table></section>
-      <section id="procurement" class="section hidden"><h1>Procurement</h1><button onclick="showAddPO()">+ New PO</button><div id="add-po-form" class="hidden form-box"><input id="po-supplier" placeholder="Supplier"><input id="po-total" type="number" placeholder="Total"><button onclick="addPO()">Save</button></div><table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table></section>
-      <section id="production" class="section hidden"><h1>Production</h1><button onclick="showAddMO()">+ New MO</button><div id="add-mo-form" class="hidden form-box"><input id="mo-product" placeholder="Product"><input id="mo-qty" type="number" value="1"><button onclick="addMO()">Save</button></div><table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Status</th></tr></thead><tbody></tbody></table></section>
-      <section id="rates" class="section hidden"><h1>Rates</h1><table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table></section>
+      <p id="status" class="status"></p>
+      <section id="dashboard" class="section">
+        <h1>Dashboard</h1>
+        <div class="cards">
+          <div class="card"><h3>Quotes</h3><p id="open-quotes">-</p></div>
+          <div class="card"><h3>Customers</h3><p id="customer-count">-</p></div>
+          <div class="card"><h3>Parts</h3><p id="part-count">-</p></div>
+          <div class="card"><h3>AP04655 net cost</h3><p id="example-cost">-</p></div>
+        </div>
+        <p class="hint lead">A quote line is a part. The part's net cost is its BOM (material) plus its routing (labour, subcontract and setup).</p>
+      </section>
+      <section id="customers" class="section hidden">
+        <h1>Customers</h1>
+        <button onclick="showAddCustomer()">+ Add</button>
+        <table id="customers-table"><thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Phone</th></tr></thead><tbody></tbody></table>
+        <div id="add-customer-form" class="hidden form-box">
+          <input id="c-name" placeholder="Name">
+          <input id="c-company" placeholder="Company">
+          <input id="c-email" placeholder="Email">
+          <input id="c-phone" placeholder="Phone">
+          <button onclick="addCustomer()">Save</button>
+        </div>
+      </section>
+      <section id="parts" class="section hidden">
+        <h1>Parts</h1>
+        <button type="button" onclick="showPartEditor()">+ New part</button>
+        <div id="part-editor" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="parts-table">
+            <thead><tr><th>Number</th><th>Name</th><th>Revision</th><th>BOM</th><th>Routing</th><th>Net cost</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="boms" class="section hidden">
+        <h1>BOMs</h1>
+        <p class="hint">Bill of materials for each part. Cost is the sum of component quantity times the stock item cost. Open the part to edit lines.</p>
+        <div id="boms-list" class="table-scroll"></div>
+      </section>
+      <section id="routings" class="section hidden">
+        <h1>Routings</h1>
+        <p class="hint">Operations for each part. In-house cost follows the workstation group's hourly rate. Subcontract cost is entered directly. The cost shown is for quantity 1.</p>
+        <div id="routings-list" class="table-scroll"></div>
+      </section>
+      <section id="quotes" class="section hidden">
+        <h1>Quotes</h1>
+        <button type="button" id="new-quote-btn" onclick="showNewQuote()">+ New Quote</button>
+        <div id="quote-editor" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="quotes-table">
+            <thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Lines</th><th>Total</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="orders" class="section hidden">
+        <h1>Orders</h1>
+        <button onclick="showAddOrder()">+ New</button>
+        <div id="add-order-form" class="hidden form-box">
+          <select id="o-customer"></select>
+          <select id="o-part"></select>
+          <input id="o-qty" type="number" value="1" min="1" step="any" placeholder="Qty">
+          <input id="o-total" type="number" step="0.01" placeholder="Total">
+          <input id="o-due" type="date">
+          <button onclick="addOrder()">Save</button>
+        </div>
+        <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Part</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section id="invoices" class="section hidden">
+        <h1>Invoices</h1>
+        <button onclick="showAddInvoice()">+ New</button>
+        <div id="add-invoice-form" class="hidden form-box">
+          <select id="i-customer"></select>
+          <input id="i-total" type="number" placeholder="Total">
+          <button onclick="addInvoice()">Save</button>
+        </div>
+        <table id="invoices-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section id="stock" class="section hidden">
+        <h1>Stock</h1>
+        <button onclick="showAddStock()">+ Add</button>
+        <div id="add-stock-form" class="hidden form-box">
+          <input id="s-name" placeholder="Name">
+          <input id="s-sku" placeholder="SKU">
+          <input id="s-qty" type="number" value="0" placeholder="On hand">
+          <input id="s-cost" type="number" step="0.001" placeholder="Unit cost">
+          <select id="s-unit">
+            <option value="pcs">pcs</option>
+            <option value="sht">sht</option>
+            <option value="kg">kg</option>
+            <option value="m">m</option>
+            <option value="m2">m2</option>
+          </select>
+          <select id="s-group"></select>
+          <input id="s-location" placeholder="Location" value="Main">
+          <button type="button" onclick="addStock()">Save</button>
+        </div>
+        <h2>Product groups</h2>
+        <div class="form-box inline-form">
+          <input id="pg-code" placeholder="Code (blank = next PG)">
+          <input id="pg-name" placeholder="Name">
+          <button type="button" onclick="addProductGroup()">Add group</button>
+        </div>
+        <div id="product-groups"></div>
+        <div class="table-scroll">
+          <table id="stock-table"><thead><tr><th>Item</th><th>SKU</th><th>Group</th><th>Unit cost</th><th>On hand</th><th>Location</th><th></th></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
+      <section id="procurement" class="section hidden">
+        <h1>Procurement</h1>
+        <button onclick="showAddPO()">+ New PO</button>
+        <div id="add-po-form" class="hidden form-box">
+          <input id="po-supplier" placeholder="Supplier">
+          <input id="po-total" type="number" placeholder="Total">
+          <button onclick="addPO()">Save</button>
+        </div>
+        <table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section id="production" class="section hidden">
+        <h1>Production</h1>
+        <button onclick="showAddMO()">+ New MO</button>
+        <div id="add-mo-form" class="hidden form-box">
+          <select id="mo-part"></select>
+          <input id="mo-product" placeholder="Product">
+          <input id="mo-qty" type="number" value="1">
+          <button onclick="addMO()">Save</button>
+        </div>
+        <table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Status</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section id="rates" class="section hidden">
+        <h1>Rates</h1>
+        <p class="hint">Laser and material rates feed AP Laser estimates and reference costs. Workstation groups below are the hourly rates used by routings.</p>
+        <table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table>
+        <h2>Workstation groups</h2>
+        <div id="groups-editor"></div>
+      </section>
     </main>
   </div>
+  <script src="costing.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

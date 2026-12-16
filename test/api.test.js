@@ -1,0 +1,235 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fab-erp-'));
+process.env.DB_PATH = path.join(tmp, 'db.json');
+process.env.JWT_SECRET = 'test-secret';
+process.env.NODE_ENV = 'test';
+
+const { app, ready } = require('../server');
+
+let base;
+let server;
+let token;
+
+async function api(method, urlPath, body, auth) {
+  const res = await fetch(base + urlPath, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(auth === false ? {} : { Authorization: 'Bearer ' + token }),
+    },
+    body: body == null ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { status: res.status, data };
+}
+
+test.before(async () => {
+  await ready;
+  server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  base = 'http://127.0.0.1:' + server.address().port;
+  const login = await api('POST', '/api/login', { username: 'admin', password: 'admin123' }, false);
+  assert.equal(login.status, 200);
+  token = login.data.token;
+});
+
+test.after(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+});
+
+test.describe('http api', { concurrency: false }, () => {
+
+test('parts require a token', async () => {
+  const res = await api('GET', '/api/parts', null, false);
+  assert.equal(res.status, 401);
+});
+
+test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
+  const list = await api('GET', '/api/parts');
+  assert.equal(list.status, 200);
+  const part = list.data.find(row => row.number === 'AP04655');
+  assert.ok(part, 'seeded part missing');
+  assert.equal(part.name, 'DM2D_1250H_1200W_350D_Q23865 AWM');
+  assert.equal(part.revision, 'B0');
+  assert.equal(part.file_location, 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\CN00043\\AP04655');
+  assert.equal(part.procured, false);
+  assert.equal(part.not_for_sale, false);
+  assert.equal(part.net_cost, 1912.93);
+  assert.equal(part.bom_cost, 268.26);
+  assert.equal(part.routing_cost, 1644.67);
+  assert.equal(part.routing_minutes, 867);
+  assert.equal(part.cost_breakdown.material, 268.26);
+  assert.equal(part.cost_breakdown.labour, 1041.67);
+  assert.equal(part.cost_breakdown.subcontract, 110);
+  assert.equal(part.cost_breakdown.setup, 493);
+  assert.equal(part.bom.number, 'BOM03982');
+  assert.equal(part.routing.number, 'R03988');
+  assert.equal(part.bom.lines.length, 1);
+  assert.equal(part.bom.lines[0].quantity, 2.5);
+  assert.equal(part.bom.versions[0].user, 'Sales');
+  assert.equal(part.files[0].name.includes('Heidelberg'), true);
+
+  const groups = await api('GET', '/api/workstation-groups');
+  const folding = groups.data.find(row => row.code === 'WCT00005');
+  assert.equal(folding.hourly_rate, 120);
+  assert.equal(folding.type, 'in-house');
+  const laser = groups.data.find(row => row.code === 'V00052');
+  assert.equal(laser.type, 'subcontract');
+  assert.equal(laser.laser, true);
+
+  const stock = await api('GET', '/api/stock');
+  const sheet = stock.data.find(row => row.sku === 'SHT-ZAN-1.6-1500-3000');
+  assert.equal(sheet.cost, 107.304);
+  assert.equal(sheet.product_group_code, 'PG00026');
+
+  const preview = await api('POST', '/api/costing/preview', {
+    part_id: part.id,
+    qty: 2,
+    pricing_mode: 'markup',
+    markup_pct: 0,
+  });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.setup, 246.5);
+  assert.equal(preview.data.unitCost, 1666.43);
+});
+
+test('a quote can create a part, then a second quote reuses it', async () => {
+  const stock = await api('GET', '/api/stock');
+  const groups = await api('GET', '/api/workstation-groups');
+  const sheet = stock.data.find(row => row.sku === 'SHT-ZAN-1.6-1500-3000');
+  const folding = groups.data.find(row => row.code === 'WCT00005');
+  const fasteners = groups.data.find(row => row.code === 'V00009');
+
+  const customer = await api('POST', '/api/customers', { name: 'Heidelberg', company: 'Bayswater', email: 'cj@example.com' });
+  assert.equal(customer.status, 200);
+
+  const created = await api('POST', '/api/quotes', {
+    customer_id: customer.data.id,
+    notes: 'Gate bracket',
+    lines: [{
+      quantity: 2,
+      pricing_mode: 'markup',
+      markup_pct: 25,
+      part: {
+        name: 'Gate bracket',
+        uom: 'pcs',
+        revision: 'A',
+        file_location: 'G:\\drawings\\gate',
+        weight_unit: 'lbs',
+        selling_prices: [{ min_qty: 0, price: null }],
+        bom: { lines: [{ stock_id: sheet.id, quantity: 1, fixed_quantity: 0, notes: 'zinc' }] },
+        routing: {
+          lines: [
+            { workstation_group_id: folding.id, description: 'fold', setup_min: 60, cycle_min: 30, fixed_override: false, variable_override: false, capacity: 1 },
+            { workstation_group_id: fasteners.id, description: 'nuts', setup_min: 0, cycle_min: 0, fixed_cost: 0, variable_cost: 25, fixed_override: false, variable_override: true, capacity: 1 },
+          ],
+        },
+      },
+    }],
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const line = created.data.items[0];
+  // Per unit at qty 2: material 107.30, labour 60 (30 min at $120), subcontract 25, setup 120/2 = 60.
+  assert.equal(line.material, 107.3);
+  assert.equal(line.labour, 60);
+  assert.equal(line.subcontract, 25);
+  assert.equal(line.setup, 60);
+  assert.equal(line.unit_cost, 252.3);
+  assert.equal(line.unit_price, 315.38);
+  assert.equal(line.total, 630.76);
+  assert.equal(created.data.total, 630.76);
+  assert.equal(line.part.number, 'AP04656');
+  assert.equal(line.part.bom.number, 'BOM03983');
+  assert.equal(line.part.routing.number, 'R03989');
+
+  const reopened = await api('GET', '/api/quotes/' + created.data.id);
+  assert.equal(reopened.status, 200);
+  assert.equal(reopened.data.items[0].part.name, 'Gate bracket');
+  assert.equal(reopened.data.items[0].part.bom.lines[0].notes, 'zinc');
+  assert.equal(reopened.data.items[0].live.unit_cost, 252.3);
+  assert.equal(reopened.data.total, 630.76);
+
+  const reused = await api('POST', '/api/quotes', {
+    customer_id: customer.data.id,
+    notes: 'Reuse',
+    lines: [{ part_id: line.part.id, quantity: 1, pricing_mode: 'markup', markup_pct: 0 }],
+  });
+  assert.equal(reused.status, 200, JSON.stringify(reused.data));
+  // Qty 1 keeps the full setup on the unit: material 107.30, labour 60, subcontract 25, setup 120.
+  assert.equal(reused.data.items[0].material, 107.3);
+  assert.equal(reused.data.items[0].labour, 60);
+  assert.equal(reused.data.items[0].subcontract, 25);
+  assert.equal(reused.data.items[0].setup, 120);
+  assert.equal(reused.data.items[0].unit_cost, 312.3);
+  assert.equal(reused.data.items[0].part.number, 'AP04656');
+
+  const parts = await api('GET', '/api/parts');
+  const copies = parts.data.filter(row => row.number === 'AP04656');
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].bom.lines.length, 1);
+});
+
+test('changing a workstation rate reprices in-house operations that are not overridden', async () => {
+  const groups = await api('GET', '/api/workstation-groups');
+  const folding = groups.data.find(row => row.code === 'WCT00005');
+  const updated = await api('PUT', '/api/workstation-groups/' + folding.id, { hourly_rate: 60, type: 'in-house', name: folding.name, code: folding.code });
+  assert.equal(updated.status, 200);
+  const parts = await api('GET', '/api/parts');
+  const part = parts.data.find(row => row.number === 'AP04655');
+  const fold = part.routing.lines.find(row => row.workstation_group_id === folding.id);
+  assert.equal(fold.fixed_override, false);
+  // 220 min at $60/h = 220, 85 min = 85. Previous fixed 440 and variable 170 no longer apply.
+  const preview = await api('POST', '/api/costing/preview', { part_id: part.id, qty: 1, pricing_mode: 'markup', markup_pct: 0 });
+  const foldCost = preview.data.operations.find(row => row.workstation_group_id === folding.id);
+  assert.equal(foldCost.fixed, 220);
+  assert.equal(foldCost.variable, 85);
+  await api('PUT', '/api/workstation-groups/' + folding.id, { hourly_rate: 120, type: 'in-house', name: folding.name, code: folding.code });
+  const restored = await api('POST', '/api/costing/preview', { part_id: part.id, qty: 1, pricing_mode: 'markup', markup_pct: 0 });
+  assert.equal(restored.data.unitCost, 1912.93);
+});
+
+test('inline part edits on a quote are stored on the part', async () => {
+  const parts = await api('GET', '/api/parts');
+  const part = parts.data.find(row => row.number === 'AP04656');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const saved = await api('PUT', '/api/parts/' + part.id, {
+    name: 'Gate bracket revised',
+    uom: 'pcs',
+    revision: 'B',
+    file_location: part.file_location,
+    weight_unit: 'lbs',
+    bom: { lines: part.bom.lines.concat([{ stock_id: part.bom.lines[0].stock_id, quantity: 0.5, notes: 'offcut' }]) },
+    routing: { lines: part.routing.lines, other_fixed_cost: 10, other_variable_cost: 0 },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.name, 'Gate bracket revised');
+  assert.equal(saved.data.revision, 'B');
+  assert.equal(saved.data.bom.lines.length, 2);
+  assert.ok(saved.data.routing.versions.length >= 2);
+
+  const quote = await api('POST', '/api/quotes', {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 1, pricing_mode: 'markup', markup_pct: 0 }],
+  });
+  assert.equal(quote.status, 200, JSON.stringify(quote.data));
+  assert.equal(quote.data.items[0].part.revision, 'B');
+  assert.equal(quote.data.items[0].part.name, 'Gate bracket revised');
+});
+
+test('an order can reuse a saved part and pick up its cost', async () => {
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const order = await api('POST', '/api/orders', { customer_id: customer.id, part_id: part.id, quantity: 1 });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  assert.equal(order.data.part_number, 'AP04655');
+  assert.equal(order.data.total, 1912.93);
+});
+
+});

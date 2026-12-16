@@ -1,23 +1,103 @@
 let token = localStorage.getItem('token');
-async function api(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...options.headers };
-  if (token) headers['Authorization'] = 'Bearer ' + token;
-  const res = await fetch('/api' + path, { ...options, headers });
-  if (res.status === 401) { logout(); throw new Error('Unauthorized'); }
-  return res.json();
+const state = {
+  parts: [],
+  stock: [],
+  groups: [],
+  productGroups: [],
+  rates: [],
+  customers: [],
+  quote: null,
+  partDraft: null,
+  editingStockId: null,
+};
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
+
+function aud(value) {
+  const n = Costing.round2(value);
+  return 'AUD ' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function byId(list) {
+  const map = {};
+  (list || []).forEach(row => { map[row.id] = row; map[String(row.id)] = row; });
+  return map;
+}
+
+function groupOf(id) {
+  return state.groups.find(row => row.id === Number(id)) || null;
+}
+
+function stockOf(id) {
+  return state.stock.find(row => row.id === Number(id)) || null;
+}
+
+function rateValue(name) {
+  const rate = state.rates.find(row => row.name === name);
+  return rate ? Number(rate.value) : null;
+}
+
+function formatWhen(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-AU', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC',
+  }).format(date);
+}
+
+function status(message, isError) {
+  const el = document.getElementById('status');
+  if (!el) return;
+  el.textContent = message || '';
+  el.className = isError ? 'status error' : 'status';
+}
+
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers);
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (!isForm && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const res = await fetch('/api' + path, Object.assign({}, options, { headers }));
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/login') { logout(); throw new Error('Unauthorized'); }
+  if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+  return data;
+}
+
 async function login() {
   try {
-    const data = await api('/login', { method: 'POST', body: JSON.stringify({ username: document.getElementById('username').value, password: document.getElementById('password').value }) });
-    token = data.token; localStorage.setItem('token', token);
+    const data = await api('/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: document.getElementById('username').value,
+        password: document.getElementById('password').value,
+      }),
+    });
+    token = data.token;
+    localStorage.setItem('token', token);
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
+    document.getElementById('login-error').textContent = '';
+    await loadRefs();
     loadDashboard();
-  } catch { document.getElementById('login-error').textContent = 'Login failed'; }
+  } catch (err) {
+    document.getElementById('login-error').textContent = 'Login failed';
+  }
 }
-function logout() { token = null; localStorage.removeItem('token'); document.getElementById('app').classList.add('hidden'); document.getElementById('login-screen').classList.remove('hidden'); }
-function showSection(id) {
-  document.querySelectorAll('.section').forEach(s => s.classList.add('hidden'));
+
+function logout() {
+  token = null;
+  localStorage.removeItem('token');
+  document.getElementById('app').classList.add('hidden');
+  document.getElementById('login-screen').classList.remove('hidden');
+}
+
+function showSection(id, keepPartEditor) {
+  document.querySelectorAll('.section').forEach(section => section.classList.add('hidden'));
   document.getElementById(id).classList.remove('hidden');
   if (id === 'customers') loadCustomers();
   if (id === 'quotes') loadQuotes();
@@ -28,32 +108,1316 @@ function showSection(id) {
   if (id === 'stock') loadStock();
   if (id === 'procurement') loadPOs();
   if (id === 'production') loadMOs();
+  if (id === 'parts') {
+    if (!keepPartEditor) closePart();
+    loadParts();
+  }
+  if (id === 'boms') loadBoms();
+  if (id === 'routings') loadRoutings();
 }
-async function loadDashboard() { try { const q = await api('/quotes'); const c = await api('/customers'); document.getElementById('open-quotes').textContent = q.length; document.getElementById('customer-count').textContent = c.length; } catch {} }
-async function loadCustomers() { const rows = await api('/customers'); document.querySelector('#customers-table tbody').innerHTML = rows.map(c => `<tr><td>${c.name}</td><td>${c.company||''}</td><td>${c.email||''}</td><td>${c.phone||''}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
+
+async function loadRefs() {
+  const [parts, stock, groups, productGroups, rates, customers] = await Promise.all([
+    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'),
+  ]);
+  state.parts = parts;
+  state.stock = stock;
+  state.groups = groups;
+  state.productGroups = productGroups;
+  state.rates = rates;
+  state.customers = customers;
+}
+
+async function loadDashboard() {
+  try {
+    await loadRefs();
+    const quotes = await api('/quotes');
+    document.getElementById('open-quotes').textContent = quotes.length;
+    document.getElementById('customer-count').textContent = state.customers.length;
+    document.getElementById('part-count').textContent = state.parts.length;
+    const example = state.parts.find(part => part.number === 'AP04655');
+    document.getElementById('example-cost').textContent = example ? aud(example.net_cost) : '-';
+  } catch (err) { /* login handles auth */ }
+}
+
+function customerOptions(selected) {
+  if (!state.customers.length) return '<option value="">No customers yet</option>';
+  return state.customers.map(row => `<option value="${row.id}" ${Number(selected) === row.id ? 'selected' : ''}>${esc(row.name)}${row.company ? ' — ' + esc(row.company) : ''}</option>`).join('');
+}
+
+function partOptions(selected, blankLabel) {
+  const chosen = selected ? Number(selected) : 0;
+  const blank = `<option value="" ${chosen ? '' : 'selected'}>${esc(blankLabel || 'None')}</option>`;
+  return blank + state.parts.map(part => `<option value="${part.id}" ${chosen === part.id ? 'selected' : ''}>${esc(part.number + ' ' + part.name)}</option>`).join('');
+}
+
+function stockOptions(selected) {
+  const blank = '<option value="">Stock item</option>';
+  return blank + state.stock.map(item => `<option value="${item.id}" ${Number(selected) === item.id ? 'selected' : ''}>${esc(item.name)} (${aud(item.cost)})</option>`).join('');
+}
+
+function productGroupOptions(selected, blankLabel) {
+  const blank = `<option value="">${esc(blankLabel || 'Product group')}</option>`;
+  return blank + state.productGroups.map(group => `<option value="${group.id}" ${Number(selected) === group.id ? 'selected' : ''}>${esc(group.code + ' ' + group.name)}</option>`).join('');
+}
+
+function workstationOptions(selected) {
+  const blank = '<option value="">Workstation group</option>';
+  return blank + state.groups.map(group => `<option value="${group.id}" ${Number(selected) === group.id ? 'selected' : ''}>${esc(group.code + ' ' + group.name)}</option>`).join('');
+}
+
+async function loadCustomers() {
+  const rows = await api('/customers');
+  state.customers = rows;
+  document.querySelector('#customers-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.company || '')}</td><td>${esc(row.email || '')}</td><td>${esc(row.phone || '')}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+}
+
 function showAddCustomer() { document.getElementById('add-customer-form').classList.remove('hidden'); }
-async function addCustomer() { await api('/customers', { method: 'POST', body: JSON.stringify({ name: document.getElementById('c-name').value, company: document.getElementById('c-company').value, email: document.getElementById('c-email').value, phone: document.getElementById('c-phone').value }) }); document.getElementById('add-customer-form').classList.add('hidden'); loadCustomers(); }
-async function loadQuotes() { const rows = await api('/quotes'); document.querySelector('#quotes-table tbody').innerHTML = rows.map(q => `<tr><td>${q.quote_number}</td><td>${q.customer_name||'-'}</td><td>${q.status}</td><td>$${(q.total||0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
-async function loadRates() { const rows = await api('/rates'); document.querySelector('#rates-table tbody').innerHTML = rows.map(r => `<tr><td>${r.name}</td><td><input type="number" value="${r.value}" id="rate-${r.id}" style="width:80px"></td><td>${r.unit}</td><td><button onclick="updateRate(${r.id})">Save</button></td></tr>`).join(''); }
-async function updateRate(id) { await api('/rates/' + id, { method: 'PUT', body: JSON.stringify({ value: parseFloat(document.getElementById('rate-' + id).value) }) }); alert('Updated'); }
-let quoteLines = [];
-function showNewQuote() { document.getElementById('new-quote-form').classList.remove('hidden'); quoteLines = []; document.getElementById('quote-lines').innerHTML = ''; loadCustomerSelect('q-customer'); addQuoteLine(); }
-function addQuoteLine() { const i = quoteLines.length; quoteLines.push({ description: '', qty: 1, unit_price: 0, total: 0 }); const d = document.createElement('div'); d.innerHTML = `<input placeholder="Desc" onchange="quoteLines[${i}].description=this.value"><input type="number" placeholder="Qty" value="1" style="width:60px" onchange="quoteLines[${i}].qty=+this.value"><input type="number" placeholder="Price" step="0.01" style="width:80px" onchange="quoteLines[${i}].unit_price=+this.value; quoteLines[${i}].total=quoteLines[${i}].qty*quoteLines[${i}].unit_price">`; document.getElementById('quote-lines').appendChild(d); }
-async function saveQuote() { const items = quoteLines.filter(l => l.description); const total = items.reduce((s, l) => s + (l.total||0), 0); await api('/quotes', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('q-customer').value, notes: document.getElementById('q-notes').value, items, total }) }); document.getElementById('new-quote-form').classList.add('hidden'); loadQuotes(); }
-async function loadCustomerSelect(id) { const c = await api('/customers'); document.getElementById(id).innerHTML = c.map(x => `<option value="${x.id}">${x.name}</option>`).join(''); }
-async function loadOrders() { const rows = await api('/orders'); document.querySelector('#orders-table tbody').innerHTML = rows.map(o => `<tr><td>${o.order_number}</td><td>${o.customer_name}</td><td>${o.status}</td><td>$${(o.total||0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
-function showAddOrder() { document.getElementById('add-order-form').classList.remove('hidden'); loadCustomerSelect('o-customer'); }
-async function addOrder() { await api('/orders', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('o-customer').value, total: +document.getElementById('o-total').value||0, due_date: document.getElementById('o-due').value }) }); document.getElementById('add-order-form').classList.add('hidden'); loadOrders(); }
-async function loadInvoices() { const rows = await api('/invoices'); document.querySelector('#invoices-table tbody').innerHTML = rows.map(i => `<tr><td>${i.invoice_number}</td><td>${i.customer_name}</td><td>${i.status}</td><td>$${(i.total||0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
+
+async function addCustomer() {
+  try {
+    await api('/customers', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('c-name').value,
+        company: document.getElementById('c-company').value,
+        email: document.getElementById('c-email').value,
+        phone: document.getElementById('c-phone').value,
+      }),
+    });
+    document.getElementById('add-customer-form').classList.add('hidden');
+    loadCustomers();
+  } catch (err) { status(err.message, true); }
+}
+
+async function loadCustomerSelect(id) {
+  await loadRefs();
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = customerOptions(el.value);
+}
+
+function emptyBom() {
+  return { stock_id: '', product_group_id: '', notes: '', uom: '', quantity: 1, fixed_quantity: '' };
+}
+
+function emptyRouting() {
+  return {
+    workstation_group_id: '', description: '', setup_min: 0, cycle_min: 0,
+    fixed_cost: 0, variable_cost: 0, fixed_override: false, variable_override: false,
+    capacity: 1, time_payment: false, piece_payment: '', department: '',
+    laser_open: false, _cut: '', _pierces: '', _feed: '', _pierce: '',
+  };
+}
+
+function emptyLine() {
+  return {
+    part_id: null,
+    number: '',
+    name: '',
+    uom: 'pcs',
+    weight: '',
+    weight_unit: 'lbs',
+    procured: false,
+    not_for_sale: false,
+    quality_control: false,
+    serial_numbers: false,
+    show_parts: false,
+    standalone_mo: false,
+    revision: '',
+    file_location: '',
+    selling_prices: [{ min_qty: 0, price: '' }],
+    files: [],
+    bomLines: [emptyBom()],
+    routingLines: [emptyRouting()],
+    other_fixed_cost: '',
+    other_variable_cost: '',
+    bomNumber: '',
+    routingNumber: '',
+    bomVersions: [],
+    routingVersions: [],
+    quantity: 1,
+    pricing_mode: 'markup',
+    markup_pct: 0,
+    margin_pct: 0,
+    unit_price: 0,
+    expanded: true,
+    creating: true,
+  };
+}
+
+function draftFromPart(part) {
+  const bom = part.bom || { lines: [], versions: [], number: '' };
+  const routing = part.routing || { lines: [], versions: [], number: '', other_fixed_cost: null, other_variable_cost: null };
+  return {
+    part_id: part.id,
+    number: part.number || '',
+    name: part.name || '',
+    uom: part.uom || 'pcs',
+    weight: part.weight == null ? '' : part.weight,
+    weight_unit: part.weight_unit || 'lbs',
+    procured: !!part.procured,
+    not_for_sale: !!part.not_for_sale,
+    quality_control: !!part.quality_control,
+    serial_numbers: !!part.serial_numbers,
+    show_parts: !!part.show_parts,
+    standalone_mo: !!part.standalone_mo,
+    revision: part.revision || '',
+    file_location: part.file_location || '',
+    selling_prices: (part.selling_prices && part.selling_prices.length)
+      ? part.selling_prices.map(row => ({ min_qty: row.min_qty == null ? '' : row.min_qty, price: row.price == null ? '' : row.price }))
+      : [{ min_qty: 0, price: '' }],
+    files: part.files || [],
+    bomLines: (bom.lines || []).map(line => Object.assign({}, line, { fixed_quantity: line.fixed_quantity == null ? '' : line.fixed_quantity })),
+    routingLines: (routing.lines || []).map(line => Object.assign({}, line, {
+      piece_payment: line.piece_payment == null ? '' : line.piece_payment,
+      laser_open: false, _cut: '', _pierces: '', _feed: '', _pierce: '',
+    })),
+    other_fixed_cost: routing.other_fixed_cost == null ? '' : routing.other_fixed_cost,
+    other_variable_cost: routing.other_variable_cost == null ? '' : routing.other_variable_cost,
+    bomNumber: bom.number || '',
+    routingNumber: routing.number || '',
+    bomVersions: bom.versions || [],
+    routingVersions: routing.versions || [],
+    quantity: 1,
+    pricing_mode: 'markup',
+    markup_pct: 0,
+    margin_pct: 0,
+    unit_price: part.net_cost || 0,
+    expanded: true,
+    creating: false,
+  };
+}
+
+function lineCost(draft) {
+  const qty = Number(draft.quantity);
+  return Costing.quoteLineCost({
+    bomLines: draft.bomLines || [],
+    routingLines: draft.routingLines || [],
+    stockById: byId(state.stock),
+    groupsById: byId(state.groups),
+    qty: Number.isFinite(qty) && qty > 0 ? qty : 0,
+    otherFixed: draft.other_fixed_cost === '' ? 0 : draft.other_fixed_cost,
+    otherVariable: draft.other_variable_cost === '' ? 0 : draft.other_variable_cost,
+    pricing: {
+      pricing_mode: draft.pricing_mode || 'markup',
+      markup_pct: draft.markup_pct,
+      margin_pct: draft.margin_pct,
+      unit_price: draft.unit_price,
+    },
+  });
+}
+
+function partPayload(draft) {
+  return {
+    name: String(draft.name || '').trim(),
+    uom: draft.uom || '',
+    weight: draft.weight === '' || draft.weight == null ? null : Number(draft.weight),
+    weight_unit: draft.weight_unit || 'lbs',
+    procured: !!draft.procured,
+    not_for_sale: !!draft.not_for_sale,
+    quality_control: !!draft.quality_control,
+    serial_numbers: !!draft.serial_numbers,
+    show_parts: !!draft.show_parts,
+    standalone_mo: !!draft.standalone_mo,
+    revision: draft.revision || '',
+    file_location: draft.file_location || '',
+    selling_prices: (draft.selling_prices || []).map(row => ({
+      min_qty: row.min_qty === '' || row.min_qty == null ? null : Number(row.min_qty),
+      price: row.price === '' || row.price == null ? null : Number(row.price),
+    })),
+    bom: {
+      lines: (draft.bomLines || []).filter(row => row.stock_id).map(row => ({
+        id: row.id,
+        product_group_id: row.product_group_id || null,
+        stock_id: Number(row.stock_id),
+        notes: row.notes || '',
+        uom: row.uom || '',
+        quantity: row.quantity === '' || row.quantity == null ? 0 : Number(row.quantity),
+        fixed_quantity: row.fixed_quantity === '' || row.fixed_quantity == null ? null : Number(row.fixed_quantity),
+      })),
+    },
+    routing: {
+      other_fixed_cost: draft.other_fixed_cost === '' || draft.other_fixed_cost == null ? null : Number(draft.other_fixed_cost),
+      other_variable_cost: draft.other_variable_cost === '' || draft.other_variable_cost == null ? null : Number(draft.other_variable_cost),
+      lines: (draft.routingLines || []).filter(row => row.workstation_group_id || String(row.description || '').trim() || Number(row.setup_min) || Number(row.cycle_min) || Number(row.fixed_cost) || Number(row.variable_cost) || Number(row.piece_payment)).map(row => ({
+        id: row.id,
+        workstation_group_id: row.workstation_group_id ? Number(row.workstation_group_id) : null,
+        description: row.description || '',
+        setup_min: Number(row.setup_min) || 0,
+        cycle_min: Number(row.cycle_min) || 0,
+        fixed_cost: Number(row.fixed_cost) || 0,
+        variable_cost: Number(row.variable_cost) || 0,
+        fixed_override: !!row.fixed_override,
+        variable_override: !!row.variable_override,
+        capacity: row.capacity === '' || row.capacity == null ? 1 : (Number(row.capacity) || 1),
+        time_payment: !!row.time_payment,
+        piece_payment: row.piece_payment === '' || row.piece_payment == null ? null : Number(row.piece_payment),
+        department: row.department || '',
+      })),
+    },
+  };
+}
+
+function draftFor(prefix) {
+  if (prefix === 'part') return state.partDraft;
+  if (prefix && prefix.indexOf('ql-') === 0 && state.quote) return state.quote.lines[Number(prefix.slice(3))];
+  return null;
+}
+
+function inputHtml(prefix, bind, value, extra) {
+  const opts = extra || {};
+  const kind = opts.kind || 'text';
+  const type = opts.type || (kind === 'number' || kind === 'money' ? 'number' : 'text');
+  const step = type === 'number' ? ' step="any"' : '';
+  return `<input id="${esc(opts.id || (prefix + '-' + bind))}" data-prefix="${esc(prefix)}" data-bind="${esc(bind)}" data-kind="${esc(kind)}" type="${type}"${step} value="${esc(value)}"${opts.placeholder ? ` placeholder="${esc(opts.placeholder)}"` : ''}>`;
+}
+
+function checkHtml(prefix, bind, label, checked) {
+  return `<label class="check"><input type="checkbox" data-prefix="${esc(prefix)}" data-bind="${esc(bind)}" ${checked ? 'checked' : ''}> ${esc(label)}</label>`;
+}
+
+function versionsHtml(versions) {
+  if (!versions || !versions.length) return '<p class="hint">No versions yet. A version is stored each time the lines change.</p>';
+  return `<table class="dense"><thead><tr><th>Version</th><th>Created</th><th>User</th><th>Notes</th></tr></thead><tbody>${
+    versions.slice().reverse().map(row => `<tr><td>${esc(row.version_no)}</td><td>${esc(formatWhen(row.created_at))}</td><td>${esc(row.user || '')}</td><td>${esc(row.notes || 'Current version')}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+
+function filesHtml(files) {
+  if (!files || !files.length) return '<p class="hint">No drawings attached.</p>';
+  return files.map(file => `<div>${esc(file.name)}${file.stored_path ? ` <button type="button" class="btn-small btn-secondary" data-action="download-file" data-part-id="${file.part_id || ''}" data-file-id="${file.id}" data-name="${esc(file.name)}">Download</button>` : ' <span class="hint">file name reference</span>'}</div>`).join('');
+}
+
+function partFieldsHtml(draft, prefix) {
+  const uoms = ['', 'pcs', 'sht', 'kg', 'm', 'm2', 'hr'];
+  return `<div class="grid-2">
+    ${fieldWrap('Unit of measurement', `<select data-prefix="${prefix}" data-bind="uom">${uoms.map(uom => `<option value="${uom}" ${draft.uom === uom ? 'selected' : ''}>${uom || '—'}</option>`).join('')}</select>`)}
+    ${fieldWrap('Weight', inputHtml(prefix, 'weight', draft.weight, { kind: 'number', placeholder: 'Weight' }))}
+    ${fieldWrap('Weight unit', `<select data-prefix="${prefix}" data-bind="weight_unit"><option value="lbs" ${draft.weight_unit === 'lbs' ? 'selected' : ''}>lbs</option><option value="kg" ${draft.weight_unit === 'kg' ? 'selected' : ''}>kg</option></select>`)}
+    ${fieldWrap('Revision', inputHtml(prefix, 'revision', draft.revision, { placeholder: 'B0' }))}
+    ${fieldWrap('File location', inputHtml(prefix, 'file_location', draft.file_location, { placeholder: 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\...' }), 'span-2')}
+  </div>
+  <div class="checks">
+    ${checkHtml(prefix, 'procured', 'This is a procured item', draft.procured)}
+    ${checkHtml(prefix, 'not_for_sale', 'Not for sale', draft.not_for_sale)}
+    ${checkHtml(prefix, 'quality_control', 'Quality control', draft.quality_control)}
+    ${checkHtml(prefix, 'serial_numbers', 'Serial numbers', draft.serial_numbers)}
+    ${checkHtml(prefix, 'show_parts', 'Show parts', draft.show_parts)}
+    ${checkHtml(prefix, 'standalone_mo', 'Standalone MO', draft.standalone_mo)}
+  </div>
+  <h2>Selling prices</h2>
+  <p class="hint">Optional price tiers (minimum quantity to unit price, AUD). Use tier on a quote line to sell at that price instead of cost plus markup.</p>
+  <div id="${prefix}-tiers">${tiersHtml(draft, prefix)}</div>
+  <button type="button" class="btn-small" data-action="add-tier" data-prefix="${prefix}">+ Price tier</button>
+  <h2>Files</h2>
+  <div id="${prefix}-files">${filesHtml((draft.files || []).map(file => Object.assign({ part_id: draft.part_id }, file)))}</div>
+  ${draft.part_id ? `<div class="price-row">
+      <label>Upload drawing<input type="file" data-file="part" data-prefix="${prefix}" accept=".pdf,.png,.jpg,.jpeg,.webp,.dxf"></label>
+      <label>Or record a file name<input id="${prefix}-file-link" placeholder="Drawing.pdf"></label>
+      <button type="button" class="btn-small btn-secondary" data-action="link-file" data-prefix="${prefix}">Add file name</button>
+    </div>` : '<p class="hint">Save the part, then attach the drawing. The file location can point at a Drive path either way.</p>'}`;
+}
+
+function fieldWrap(label, inner, className) {
+  return `<label class="field${className ? ' ' + className : ''}"><span>${label}</span>${inner}</label>`;
+}
+
+function tiersHtml(draft, prefix) {
+  return (draft.selling_prices || []).map((row, index) => `<div class="tier">
+    <input data-prefix="${prefix}" data-list="selling_prices" data-row="${index}" data-bind="min_qty" data-kind="number" type="number" step="any" value="${esc(row.min_qty)}" placeholder="Min qty">
+    <input data-prefix="${prefix}" data-list="selling_prices" data-row="${index}" data-bind="price" data-kind="number" type="number" step="any" value="${esc(row.price)}" placeholder="Price AUD">
+    <button type="button" class="btn-small btn-secondary" data-action="remove-tier" data-prefix="${prefix}" data-row="${index}">Remove</button>
+  </div>`).join('');
+}
+
+function bomTableHtml(draft, prefix) {
+  const parentQty = Number(draft.quantity) > 0 ? Number(draft.quantity) : 1;
+  const rows = (draft.bomLines || []).map((line, index) => {
+    const item = stockOf(line.stock_id);
+    const extended = ((Number(line.quantity) || 0) * parentQty + (Number(line.fixed_quantity) || 0)) * (item ? Number(item.cost) || 0 : 0);
+    return `<tr>
+      <td><select class="wide" id="${prefix}-bom-${index}-group" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="product_group_id">${productGroupOptions(line.product_group_id)}</select></td>
+      <td><select class="wide" id="${prefix}-bom-${index}-stock" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="stock_id">${stockOptions(line.stock_id)}</select></td>
+      <td><input class="desc" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="notes" value="${esc(line.notes || '')}" placeholder="Notes"></td>
+      <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="uom" value="${esc(line.uom || '')}" placeholder="UoM"></td>
+      <td><input id="${prefix}-bom-${index}-qty" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="quantity" data-kind="number" type="number" step="any" value="${esc(line.quantity)}"></td>
+      <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="fixed_quantity" data-kind="number" type="number" step="any" value="${esc(line.fixed_quantity)}"></td>
+      <td class="right" id="${prefix}-bom-${index}-ext">${aud(extended)}</td>
+      <td><button type="button" class="btn-small btn-danger" data-action="remove-bom" data-prefix="${prefix}" data-row="${index}">×</button></td>
+    </tr>`;
+  }).join('');
+  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Product group</th><th>Part</th><th>Notes</th><th>UoM</th><th>Quantity</th><th>Fixed qty</th><th>Cost</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8">No components yet.</td></tr>'}</tbody></table></div>
+    <button type="button" class="btn-small" data-action="add-bom" data-prefix="${prefix}">+ Component</button>`;
+}
+
+function routingTableHtml(draft, prefix) {
+  const cost = lineCost(Object.assign({}, draft, { quantity: Number(draft.quantity) > 0 ? Number(draft.quantity) : 1 }));
+  const rows = (draft.routingLines || []).map((line, index) => {
+    const group = groupOf(line.workstation_group_id);
+    const op = cost.operations[index] || Costing.operationCost(line, group);
+    const overridden = line.fixed_override || line.variable_override;
+    const laser = group && group.laser ? laserPanel(line, prefix, index) : '';
+    return `<tr>
+      <td><select class="wide" id="${prefix}-rt-${index}-group" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="workstation_group_id" data-rerender="1">${workstationOptions(line.workstation_group_id)}</select>
+        ${group ? `<div class="tag ${group.type === 'subcontract' ? 'subcontract' : 'in-house'}">${esc(group.type)}</div>` : ''}</td>
+      <td><input class="desc" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="description" value="${esc(line.description || '')}" placeholder="Operation"></td>
+      <td><input id="${prefix}-rt-${index}-setup" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="setup_min" data-kind="number" type="number" step="any" value="${esc(line.setup_min)}"></td>
+      <td><input id="${prefix}-rt-${index}-cycle" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="cycle_min" data-kind="number" type="number" step="any" value="${esc(line.cycle_min)}"></td>
+      <td><input id="${prefix}-rt-${index}-fixed" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="fixed_cost" data-kind="money" type="number" step="0.01" value="${op.fixed.toFixed(2)}"></td>
+      <td><input id="${prefix}-rt-${index}-variable" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="variable_cost" data-kind="money" type="number" step="0.01" value="${op.variable.toFixed(2)}"></td>
+      <td><span class="hint" id="${prefix}-rt-${index}-hint">${overridden ? 'Override' : (op.hourlyRate ? ('Rate ' + aud(op.hourlyRate) + '/h') : 'Enter a cost')}</span>
+        <button type="button" class="btn-small btn-secondary" data-action="use-rate" data-prefix="${prefix}" data-row="${index}">Use rate</button>
+        ${group && group.laser ? `<button type="button" class="btn-small" data-action="toggle-laser" data-prefix="${prefix}" data-row="${index}">AP Laser</button>` : ''}</td>
+      <td><input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="department" value="${esc(line.department || '')}" placeholder="Department / worker"></td>
+      <td><button type="button" class="btn-small btn-danger" data-action="remove-routing" data-prefix="${prefix}" data-row="${index}">×</button></td>
+    </tr>${laser ? `<tr><td colspan="9">${laser}</td></tr>` : ''}`;
+  }).join('');
+  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Workstation group</th><th>Operation</th><th>Setup min</th><th>Cycle min</th><th>Fixed cost</th><th>Variable cost</th><th></th><th>Department / worker</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="9">No operations yet.</td></tr>'}</tbody></table></div>
+    <div class="grid-2">
+      ${fieldWrap('Other fixed cost', inputHtml(prefix, 'other_fixed_cost', draft.other_fixed_cost, { kind: 'number', placeholder: 'AUD' }))}
+      ${fieldWrap('Other variable cost', inputHtml(prefix, 'other_variable_cost', draft.other_variable_cost, { kind: 'number', placeholder: 'AUD per unit' }))}
+    </div>
+    <button type="button" class="btn-small" data-action="add-routing" data-prefix="${prefix}">+ Operation</button>
+    <p class="hint">Fixed cost = setup minutes ÷ 60 × hourly rate. Variable cost = cycle minutes ÷ 60 × hourly rate, per unit. Type over a cost to override it. Subcontract lines usually have no time and a direct variable cost. Routing cost at quantity Q = fixed + variable × Q.</p>`;
+}
+
+function laserPanel(line, prefix, index) {
+  if (!line.laser_open) return '';
+  const feed = line._feed === '' || line._feed == null ? (rateValue('Laser Feed') || 3000) : line._feed;
+  const pierce = line._pierce === '' || line._pierce == null ? (rateValue('Pierce Time') || 1) : line._pierce;
+  return `<div class="laser-box">
+    <strong>AP Laser estimate</strong>
+    <p class="hint">Cut length is treated as millimetres. Minutes = (length ÷ feed) ÷ utilisation + pierces × pierce seconds ÷ 60. Variable cost = minutes × laser rate. Fixed cost = setup fee. Apply writes those costs onto this operation; you can still edit them.</p>
+    <div class="price-row">
+      <label>Cut length mm<input id="${prefix}-rt-${index}-cut" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_cut" data-kind="number" type="number" step="any" value="${esc(line._cut)}"></label>
+      <label>Pierces<input id="${prefix}-rt-${index}-pierces" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_pierces" data-kind="number" type="number" step="any" value="${esc(line._pierces)}"></label>
+      <label>Feed mm/min<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_feed" data-kind="number" type="number" step="any" value="${esc(feed)}"></label>
+      <label>Pierce sec<input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="_pierce" data-kind="number" type="number" step="any" value="${esc(pierce)}"></label>
+      <label>DXF<input type="file" data-file="dxf" data-prefix="${prefix}" data-row="${index}" accept=".dxf"></label>
+      <button type="button" class="btn-small" data-action="apply-laser" data-prefix="${prefix}" data-row="${index}">Apply to operation</button>
+    </div>
+    <p class="hint" id="${prefix}-rt-${index}-laser-est"></p>
+  </div>`;
+}
+
+function breakdownHtml(prefix, cost, withSell) {
+  const test = name => prefix.indexOf('ql-') === 0 ? ` data-testid="${prefix}-${name}"` : '';
+  return `<div class="breakdown" id="${prefix}-costs">
+    <span>Material</span><span class="right" id="${prefix}-material"${test('material')}>${aud(cost.material)}</span>
+    <span>Labour / ops</span><span class="right" id="${prefix}-labour"${test('labour')}>${aud(cost.labour)}</span>
+    <span>Subcontract</span><span class="right" id="${prefix}-subcontract"${test('subcontract')}>${aud(cost.subcontract)}</span>
+    <span>Setup amortised</span><span class="right" id="${prefix}-setup"${test('setup')}>${aud(cost.setup)}</span>
+    <span class="emph">Unit cost</span><span class="right emph" id="${prefix}-unit-cost"${test('unit-cost')}>${aud(cost.unitCost)}</span>
+    ${withSell ? `<span class="emph">Line total</span><span class="right emph" id="${prefix}-line-total"${test('line-total')}>${aud(cost.lineTotal)}</span>` : ''}
+  </div>`;
+}
+
+function bomRoutingHtml(draft, prefix) {
+  const cost = lineCost(draft);
+  const bomLabel = draft.bomNumber ? esc(draft.bomNumber) : 'New BOM';
+  const routingLabel = draft.routingNumber ? esc(draft.routingNumber) : 'New routing';
+  return `<h2>BOM <span class="hint">${bomLabel}</span> <span id="${prefix}-bom-cost">${aud(cost.bomCost)}</span></h2>
+    ${bomTableHtml(draft, prefix)}
+    <details><summary>Version history</summary>${versionsHtml(draft.bomVersions)}</details>
+    <h2>Routing <span class="hint">${routingLabel}</span> <span id="${prefix}-routing-cost">${aud(cost.routingCost)}</span> <span class="hint" id="${prefix}-minutes">${cost.routingMinutes} min</span></h2>
+    ${routingTableHtml(draft, prefix)}
+    <details><summary>Version history</summary>${versionsHtml(draft.routingVersions)}</details>`;
+}
+
+function renderPartsTable() {
+  const body = document.querySelector('#parts-table tbody');
+  if (!body) return;
+  body.innerHTML = state.parts.map(part => `<tr>
+    <td><button type="button" class="linkish" data-action="edit-part" data-id="${part.id}">${esc(part.number)}</button></td>
+    <td>${esc(part.name)}</td>
+    <td>${esc(part.revision || '')}</td>
+    <td>${esc(part.bom ? part.bom.number : '')}</td>
+    <td>${esc(part.routing ? part.routing.number : '')} <span class="hint">${part.routing_minutes || 0} min</span></td>
+    <td>${aud(part.net_cost)}</td>
+  </tr>`).join('') || '<tr><td colspan="6">No parts yet.</td></tr>';
+}
+
+async function loadParts() {
+  try {
+    await loadRefs();
+    renderPartsTable();
+  } catch (err) { status(err.message, true); }
+}
+
+function closePart() {
+  state.partDraft = null;
+  const editor = document.getElementById('part-editor');
+  if (editor) { editor.classList.add('hidden'); editor.innerHTML = ''; }
+}
+
+function showPartEditor() {
+  state.partDraft = emptyLine();
+  document.getElementById('part-editor').classList.remove('hidden');
+  renderPartEditor();
+  document.getElementById('part-editor').scrollIntoView({ behavior: 'smooth' });
+}
+
+async function openPart(id) {
+  showSection('parts', true);
+  const part = await api('/parts/' + id);
+  state.partDraft = draftFromPart(part);
+  document.getElementById('part-editor').classList.remove('hidden');
+  renderPartEditor();
+}
+
+function renderPartEditor() {
+  const draft = state.partDraft;
+  if (!draft) return;
+  const net = lineCost(Object.assign({}, draft, { quantity: 1, pricing_mode: 'markup', markup_pct: 0 }));
+  document.getElementById('part-editor').innerHTML = `<div class="editor">
+    <div class="row-actions">
+      <h2 style="margin:0">${draft.number ? esc(draft.number) : 'New part'}</h2>
+      <button type="button" data-action="save-part">Save part</button>
+      <button type="button" class="btn-secondary" data-action="close-part">Close</button>
+      ${draft.part_id ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
+    </div>
+    <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
+    ${fieldWrap('Name', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Part name' }))}
+    ${partFieldsHtml(draft, 'part')}
+    ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
+    ${breakdownHtml('part', net, false)}
+  </div>`;
+  refreshCosts('part');
+}
+
+async function savePart() {
+  const draft = state.partDraft;
+  if (!draft || !String(draft.name).trim()) { status('Part name is required.', true); return; }
+  const payload = partPayload(draft);
+  const saved = draft.part_id
+    ? await api('/parts/' + draft.part_id, { method: 'PUT', body: JSON.stringify(payload) })
+    : await api('/parts', { method: 'POST', body: JSON.stringify(payload) });
+  state.partDraft = draftFromPart(saved);
+  await loadRefs();
+  renderPartEditor();
+  renderPartsTable();
+  status('Saved ' + saved.number + ' · net ' + aud(saved.net_cost));
+}
+
+async function deleteCurrentPart() {
+  const draft = state.partDraft;
+  if (!draft || !draft.part_id) return;
+  if (!confirm('Delete this part and its BOM and routing?')) return;
+  await api('/parts/' + draft.part_id, { method: 'DELETE' });
+  status('Part deleted. Quotes that used it are unchanged until you remove those lines.');
+  closePart();
+  loadParts();
+}
+
+async function loadBoms() {
+  try {
+    await loadRefs();
+    const rows = await api('/boms');
+    document.getElementById('boms-list').innerHTML = `<table><thead><tr><th>Number</th><th>Name</th><th>Part</th><th>Lines</th><th>Cost (qty 1)</th><th>Version</th><th></th></tr></thead><tbody>${
+      rows.map(row => {
+        const version = (row.versions || []).slice(-1)[0];
+        return `<tr><td>${esc(row.number)}</td><td>${esc(row.name || '')}</td><td>${esc((row.part_number || '') + ' ' + (row.part_name || ''))}</td><td>${(row.lines || []).length}</td><td>${aud(row.cost)}</td><td>${version ? esc(version.version_no + ' · ' + formatWhen(version.created_at) + ' · ' + (version.user || '')) : ''}</td><td><button type="button" class="btn-small" data-action="edit-part" data-id="${row.part_id}">Open part</button></td></tr>`;
+      }).join('') || '<tr><td colspan="7">None</td></tr>'
+    }</tbody></table>`;
+  } catch (err) { status(err.message, true); }
+}
+
+async function loadRoutings() {
+  try {
+    await loadRefs();
+    const rows = await api('/routings');
+    document.getElementById('routings-list').innerHTML = `<table><thead><tr><th>Number</th><th>Name</th><th>Part</th><th>Operations</th><th>Minutes</th><th>Cost (qty 1)</th><th></th></tr></thead><tbody>${
+      rows.map(row => `<tr><td>${esc(row.number)}</td><td>${esc(row.name || '')}</td><td>${esc((row.part_number || '') + ' ' + (row.part_name || ''))}</td><td>${(row.lines || []).length}</td><td>${row.minutes || 0}</td><td>${aud(row.cost)}</td><td><button type="button" class="btn-small" data-action="edit-part" data-id="${row.part_id}">Open part</button></td></tr>`).join('') || '<tr><td colspan="7">None</td></tr>'
+    }</tbody></table>`;
+  } catch (err) { status(err.message, true); }
+}
+
+function quoteStateFromServer(saved) {
+  return {
+    id: saved.id,
+    quote_number: saved.quote_number,
+    customer_id: saved.customer_id,
+    notes: saved.notes || '',
+    lines: (saved.items || []).map(item => {
+      const draft = item.part ? draftFromPart(item.part) : emptyLine();
+      draft.quantity = item.quantity;
+      draft.pricing_mode = item.pricing_mode || 'markup';
+      draft.markup_pct = item.markup_pct;
+      draft.margin_pct = item.margin_pct;
+      draft.unit_price = item.unit_price;
+      draft.expanded = true;
+      return draft;
+    }),
+  };
+}
+
+async function loadQuotes() {
+  try {
+    const rows = await api('/quotes');
+    document.querySelector('#quotes-table tbody').innerHTML = rows.map(row => `<tr>
+      <td><button type="button" class="linkish" data-action="open-quote" data-id="${row.id}">${esc(row.quote_number)}</button></td>
+      <td>${esc(row.customer_name || '-')}</td>
+      <td>${esc(row.status || '')}</td>
+      <td>${row.line_count || 0}</td>
+      <td>${aud(row.total || 0)}</td>
+      <td><button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button></td>
+    </tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
+  } catch (err) { status(err.message, true); }
+}
+
+async function showNewQuote() {
+  try {
+    await loadRefs();
+    state.quote = {
+      id: null,
+      quote_number: '',
+      customer_id: state.customers[0] ? state.customers[0].id : '',
+      notes: '',
+      lines: [emptyLine()],
+    };
+    document.getElementById('quote-editor').classList.remove('hidden');
+    renderQuote();
+  } catch (err) { status(err.message, true); }
+}
+
+async function openQuote(id) {
+  await loadRefs();
+  const saved = await api('/quotes/' + id);
+  state.quote = quoteStateFromServer(saved);
+  document.getElementById('quote-editor').classList.remove('hidden');
+  renderQuote();
+  document.getElementById('quote-editor').scrollIntoView({ behavior: 'smooth' });
+}
+
+function renderQuote() {
+  const quote = state.quote;
+  if (!quote) return;
+  const root = document.getElementById('quote-editor');
+  root.innerHTML = `<div class="editor">
+    <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2></div>
+    <div class="inline-customer">
+      <label class="field"><span>Customer</span><select id="q-customer" data-bind="customer">${customerOptions(quote.customer_id)}</select></label>
+      <label class="field"><span>New customer</span><input id="qc-name" placeholder="Name"></label>
+      <label class="field"><span>Company</span><input id="qc-company" placeholder="Company"></label>
+      <label class="field"><span>Email</span><input id="qc-email" placeholder="Email"></label>
+      <label class="field"><span>Phone</span><input id="qc-phone" placeholder="Phone"></label>
+      <button type="button" data-action="add-inline-customer" data-testid="add-customer">Add customer</button>
+    </div>
+    <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
+    <div id="quote-lines-root"></div>
+    <p class="quote-total">Quote total <span id="quote-total" data-testid="quote-total">AUD 0.00</span></p>
+    <div class="row-actions">
+      <button type="button" class="btn-secondary" data-action="add-quote-line">+ Part line</button>
+      <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
+      <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
+    </div>
+    <p class="hint">Saving stores the part, its BOM and its routing, so the next quote or order can pick the same part. Setup on the routing is spread across this line's quantity.</p>
+  </div>`;
+  renderQuoteLines();
+}
+
+function renderQuoteLines() {
+  const root = document.getElementById('quote-lines-root');
+  if (!root || !state.quote) return;
+  root.innerHTML = state.quote.lines.map((line, index) => quoteLineHtml(line, index)).join('');
+  state.quote.lines.forEach((line, index) => {
+    const select = document.querySelector(`[data-prefix="ql-${index}"][data-pick="part"]`);
+    if (select) select.value = line.part_id ? String(line.part_id) : '';
+    refreshCosts('ql-' + index);
+  });
+  const total = document.getElementById('quote-total');
+  if (total) total.textContent = aud(state.quote.lines.reduce((sum, line) => sum + lineCost(line).lineTotal, 0));
+}
+
+function quoteLineHtml(line, index) {
+  const prefix = 'ql-' + index;
+  const cost = lineCost(line);
+  const tier = Costing.sellingPriceForQty(line.selling_prices, Number(line.quantity) || 0);
+  return `<article class="line-card" data-testid="quote-line-${index}">
+    <div class="row-actions">
+      <strong>Line ${index + 1}</strong>
+      <label class="field"><span>Part</span><select data-prefix="${prefix}" data-pick="part">${partOptions(line.part_id, 'Create new part')}</select></label>
+      <label class="field"><span>Quantity</span>${inputHtml(prefix, 'quantity', line.quantity, { kind: 'number', id: prefix + '-qty' })}</label>
+      <button type="button" class="btn-small btn-secondary" data-action="toggle-line" data-prefix="${prefix}">${line.expanded ? 'Hide BOM & routing' : 'Show BOM & routing'}</button>
+      <button type="button" class="btn-small btn-danger" data-action="remove-quote-line" data-prefix="${prefix}">Remove line</button>
+    </div>
+    <div class="grid-2">
+      ${fieldWrap('Part name', inputHtml(prefix, 'name', line.name, { id: prefix + '-name', placeholder: line.part_id ? '' : 'Name for the new part' }))}
+      <p class="hint">${line.number ? esc(line.number) : 'A number is assigned when you save.'}${line.revision ? ' · Rev ' + esc(line.revision) : ''}</p>
+    </div>
+    <div class="${line.expanded ? '' : 'hidden'}" id="${prefix}-body">
+      ${partFieldsHtml(line, prefix)}
+      ${bomRoutingHtml(line, prefix)}
+    </div>
+    <p class="hint">Cost at quantity ${cost.qty || 0}. Material is the BOM. Labour is in-house variable cost. Subcontract is the vendor cost. Setup is fixed cost ÷ quantity.</p>
+    ${breakdownHtml(prefix, cost, true)}
+    <div class="price-row">
+      <label>Markup %<input id="${prefix}-markup" data-prefix="${prefix}" data-bind="markup_pct" data-kind="number" type="number" step="0.01" value="${esc(line.markup_pct)}"></label>
+      <label>Margin %<input id="${prefix}-margin" data-prefix="${prefix}" data-bind="margin_pct" data-kind="number" type="number" step="0.01" value="${esc(line.margin_pct)}"></label>
+      <label>Unit sell AUD<input id="${prefix}-price" data-prefix="${prefix}" data-bind="unit_price" data-kind="number" type="number" step="0.01" value="${esc(cost.unitPrice)}"></label>
+      ${tier != null ? `<button type="button" class="btn-small btn-secondary" data-action="use-tier" data-prefix="${prefix}">Use selling price ${aud(tier)}</button>` : ''}
+    </div>
+  </article>`;
+}
+
+function refreshCosts(prefix) {
+  const draft = draftFor(prefix);
+  if (!draft) return;
+  const viewingQty = prefix === 'part' ? 1 : draft.quantity;
+  const cost = lineCost(Object.assign({}, draft, prefix === 'part' ? { quantity: 1, pricing_mode: 'markup', markup_pct: 0 } : {}));
+  const set = (suffix, text) => {
+    const el = document.getElementById(prefix + '-' + suffix);
+    if (el) el.textContent = text;
+  };
+  set('material', aud(cost.material));
+  set('labour', aud(cost.labour));
+  set('subcontract', aud(cost.subcontract));
+  set('setup', aud(cost.setup));
+  set('unit-cost', aud(cost.unitCost));
+  set('line-total', aud(cost.lineTotal));
+  set('bom-cost', aud(cost.bomCost));
+  set('routing-cost', aud(cost.routingCost));
+  set('minutes', cost.routingMinutes + ' min');
+  const banner = document.getElementById('part-net-banner');
+  if (prefix === 'part' && banner) {
+    banner.innerHTML = `Net cost at qty 1 <strong data-testid="part-net-cost">${aud(cost.unitCost)}</strong> = BOM ${aud(cost.bomCost)} + routing ${aud(cost.routingCost)} <span class="hint">(${cost.routingMinutes} min)</span>`;
+  }
+  (draft.bomLines || []).forEach((line, index) => {
+    const cell = document.getElementById(`${prefix}-bom-${index}-ext`);
+    const mat = (cost.materials || []).find(row => row.index === index);
+    if (cell && mat) cell.textContent = aud(mat.lineTotal);
+  });
+  (draft.routingLines || []).forEach((line, index) => {
+    const op = (cost.operations || [])[index];
+    if (!op) return;
+    const fixedEl = document.getElementById(`${prefix}-rt-${index}-fixed`);
+    const varEl = document.getElementById(`${prefix}-rt-${index}-variable`);
+    if (fixedEl && document.activeElement !== fixedEl) fixedEl.value = op.fixed.toFixed(2);
+    if (varEl && document.activeElement !== varEl) varEl.value = op.variable.toFixed(2);
+    const hint = document.getElementById(`${prefix}-rt-${index}-hint`);
+    if (hint) hint.textContent = (line.fixed_override || line.variable_override) ? 'Override' : (op.hourlyRate ? ('Rate ' + aud(op.hourlyRate) + '/h') : 'Enter a cost');
+    const estEl = document.getElementById(`${prefix}-rt-${index}-laser-est`);
+    if (estEl && line.laser_open) {
+      const estimate = laserEstimate(line);
+      estEl.textContent = `Estimate: cycle ${estimate.cycleMin} min, fixed ${aud(estimate.fixed)}, variable ${aud(estimate.variable)}.`;
+    }
+  });
+  if (prefix !== 'part') {
+    if (draft.pricing_mode !== 'markup') draft.markup_pct = cost.markup_pct;
+    if (draft.pricing_mode !== 'margin') draft.margin_pct = cost.margin_pct;
+    if (draft.pricing_mode !== 'manual') draft.unit_price = cost.unitPrice;
+    const markup = document.getElementById(prefix + '-markup');
+    const margin = document.getElementById(prefix + '-margin');
+    const price = document.getElementById(prefix + '-price');
+    if (markup && document.activeElement !== markup) markup.value = draft.markup_pct;
+    if (margin && document.activeElement !== margin) margin.value = draft.margin_pct;
+    if (price && document.activeElement !== price) price.value = cost.unitPrice;
+    const total = document.getElementById('quote-total');
+    if (total && state.quote) total.textContent = aud(state.quote.lines.reduce((sum, line) => sum + lineCost(line).lineTotal, 0));
+  }
+  return { cost, viewingQty };
+}
+
+function laserEstimate(line) {
+  return Costing.apLaserEstimate({
+    cutLengthMm: line._cut,
+    pierces: line._pierces,
+    feedMmPerMin: line._feed === '' || line._feed == null ? rateValue('Laser Feed') : line._feed,
+    pierceSeconds: line._pierce === '' || line._pierce == null ? rateValue('Pierce Time') : line._pierce,
+    rates: {
+      laserRate: rateValue('Laser Rate'),
+      setupFee: rateValue('Setup Fee'),
+      utilisation: rateValue('Utilisation Default'),
+      laserFeed: rateValue('Laser Feed'),
+      pierceSeconds: rateValue('Pierce Time'),
+    },
+  });
+}
+
+function readControl(el, draft) {
+  const listName = el.dataset.list;
+  const bind = el.dataset.bind;
+  const kind = el.dataset.kind;
+  let value;
+  if (el.type === 'checkbox') value = el.checked;
+  else if (kind === 'number' || kind === 'money') value = el.value === '' ? '' : Number(el.value);
+  else value = el.value;
+  if (listName) {
+    const row = draft[listName][Number(el.dataset.row)];
+    if (!row) return;
+    if (bind === 'stock_id' || bind === 'product_group_id' || bind === 'workstation_group_id') row[bind] = value === '' ? '' : Number(value);
+    else row[bind] = value;
+    if (bind === 'fixed_cost') row.fixed_override = true;
+    if (bind === 'variable_cost') row.variable_override = true;
+    if (bind === 'stock_id') {
+      const item = stockOf(row.stock_id);
+      if (item) {
+        row.product_group_id = item.product_group_id || '';
+        row.uom = item.unit || row.uom || '';
+        const groupEl = document.getElementById(`${el.dataset.prefix}-bom-${el.dataset.row}-group`);
+        const uomEl = document.querySelector(`[data-prefix="${el.dataset.prefix}"][data-list="bomLines"][data-row="${el.dataset.row}"][data-bind="uom"]`);
+        if (groupEl) groupEl.value = row.product_group_id || '';
+        if (uomEl && document.activeElement !== uomEl) uomEl.value = row.uom;
+      }
+    }
+  } else if (bind === 'markup_pct') {
+    draft.pricing_mode = 'markup';
+    draft.markup_pct = value === '' ? 0 : Number(value);
+  } else if (bind === 'margin_pct') {
+    draft.pricing_mode = 'margin';
+    draft.margin_pct = value === '' ? 0 : Number(value);
+  } else if (bind === 'unit_price') {
+    draft.pricing_mode = 'manual';
+    draft.unit_price = value === '' ? 0 : Number(value);
+  } else if (el.type === 'checkbox') {
+    draft[bind] = value;
+  } else {
+    draft[bind] = value;
+  }
+}
+
+function onField(event) {
+  const el = event.target;
+  if (!el || !el.dataset) return;
+  if (el.dataset.file) {
+    if (event.type !== 'change') return;
+    handleFile(el);
+    return;
+  }
+  if (el.id === 'q-customer') {
+    if (event.type !== 'change' || !state.quote) return;
+    state.quote.customer_id = el.value;
+    return;
+  }
+  if (el.id === 'q-notes') {
+    if (!state.quote) return;
+    state.quote.notes = el.value;
+    return;
+  }
+  if (el.id === 'o-part' || el.id === 'o-qty') {
+    if (event.type === 'input' && el.id === 'o-qty') fillOrderTotal();
+    if (event.type === 'change' && el.id === 'o-part') fillOrderTotal();
+    return;
+  }
+  if (el.id === 'mo-part' && event.type === 'change') {
+    const part = state.parts.find(row => row.id === Number(el.value));
+    if (part) document.getElementById('mo-product').value = part.number + ' ' + part.name;
+    return;
+  }
+  if (!el.dataset.prefix || !el.dataset.bind && !el.dataset.pick) return;
+  if (el.dataset.pick === 'part') {
+    if (event.type !== 'change') return;
+    pickPart(el.dataset.prefix, el.value);
+    return;
+  }
+  const isChoice = el.tagName === 'SELECT' || el.type === 'checkbox';
+  if (event.type === 'change' && !isChoice) return;
+  if (event.type === 'input' && isChoice) return;
+  const draft = draftFor(el.dataset.prefix);
+  if (!draft) return;
+  readControl(el, draft);
+  if (el.dataset.rerender === '1') {
+    rerender(el.dataset.prefix);
+    return;
+  }
+  refreshCosts(el.dataset.prefix);
+}
+
+function rerender(prefix) {
+  if (prefix === 'part') renderPartEditor();
+  else renderQuoteLines();
+}
+
+async function pickPart(prefix, partId) {
+  if (!state.quote) return;
+  const index = Number(prefix.slice(3));
+  const current = state.quote.lines[index];
+  if (!partId) {
+    const fresh = emptyLine();
+    fresh.quantity = current.quantity || 1;
+    fresh.pricing_mode = current.pricing_mode;
+    fresh.markup_pct = current.markup_pct;
+    state.quote.lines[index] = fresh;
+  } else {
+    let part = state.parts.find(row => row.id === Number(partId));
+    if (!part || !part.bom) part = await api('/parts/' + partId);
+    const draft = draftFromPart(part);
+    draft.quantity = current.quantity || 1;
+    draft.pricing_mode = current.pricing_mode || 'markup';
+    draft.markup_pct = current.markup_pct || 0;
+    draft.margin_pct = current.margin_pct || 0;
+    if (current.pricing_mode === 'manual') {
+      draft.pricing_mode = 'manual';
+      draft.unit_price = current.unit_price;
+    }
+    state.quote.lines[index] = draft;
+  }
+  renderQuoteLines();
+}
+
+async function handleFile(el) {
+  const file = el.files && el.files[0];
+  if (!file) return;
+  try {
+    if (el.dataset.file === 'part') {
+      const draft = draftFor(el.dataset.prefix);
+      if (!draft || !draft.part_id) { status('Save the part before attaching a file.', true); return; }
+      const body = new FormData();
+      body.append('file', file);
+      await api('/parts/' + draft.part_id + '/files', { method: 'POST', body });
+      const fresh = await api('/parts/' + draft.part_id);
+      draft.files = fresh.files || [];
+      const list = document.getElementById(el.dataset.prefix + '-files');
+      if (list) list.innerHTML = filesHtml(draft.files.map(row => Object.assign({ part_id: draft.part_id }, row)));
+      status('Attached ' + file.name);
+    } else if (el.dataset.file === 'dxf') {
+      const draft = draftFor(el.dataset.prefix);
+      const row = draft && draft.routingLines[Number(el.dataset.row)];
+      if (!row) return;
+      const body = new FormData();
+      body.append('dxf', file);
+      const parsed = await api('/ap-laser/parse-dxf', { method: 'POST', body });
+      row._cut = parsed.cutLength;
+      row._pierces = parsed.pierces;
+      row.laser_open = true;
+      rerender(el.dataset.prefix);
+      status('DXF parsed: ' + parsed.cutLength + ' length units, ' + parsed.pierces + ' pierces. Apply the estimate if this operation should use it.');
+    }
+  } catch (err) { status(err.message, true); }
+  el.value = '';
+}
+
+async function addInlineCustomer() {
+  const name = document.getElementById('qc-name').value.trim();
+  if (!name) { status('Customer name is required.', true); return; }
+  const customer = await api('/customers', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      company: document.getElementById('qc-company').value,
+      email: document.getElementById('qc-email').value,
+      phone: document.getElementById('qc-phone').value,
+    }),
+  });
+  state.customers.push(customer);
+  if (state.quote) state.quote.customer_id = customer.id;
+  const select = document.getElementById('q-customer');
+  if (select) select.innerHTML = customerOptions(customer.id);
+  document.getElementById('qc-name').value = '';
+  document.getElementById('qc-company').value = '';
+  document.getElementById('qc-email').value = '';
+  document.getElementById('qc-phone').value = '';
+  status('Added customer ' + customer.name);
+}
+
+async function saveQuote() {
+  const quote = state.quote;
+  if (!quote) return;
+  if (!quote.customer_id) { status('Choose a customer, or add one inline.', true); return; }
+  for (const line of quote.lines) {
+    if (!String(line.name || '').trim()) { status('Each part line needs a name.', true); return; }
+    if (!(Number(line.quantity) > 0)) { status('Each line needs a quantity greater than zero.', true); return; }
+  }
+  const payload = {
+    customer_id: Number(quote.customer_id),
+    notes: quote.notes || '',
+    lines: quote.lines.map(line => ({
+      part_id: line.part_id || undefined,
+      quantity: Number(line.quantity),
+      pricing_mode: line.pricing_mode,
+      markup_pct: line.markup_pct,
+      margin_pct: line.margin_pct,
+      unit_price: line.unit_price,
+      part: partPayload(line),
+    })),
+  };
+  const saved = quote.id
+    ? await api('/quotes/' + quote.id, { method: 'PUT', body: JSON.stringify(payload) })
+    : await api('/quotes', { method: 'POST', body: JSON.stringify(payload) });
+  await loadRefs();
+  state.quote = quoteStateFromServer(saved);
+  renderQuote();
+  loadQuotes();
+  status('Saved ' + saved.quote_number + ' · ' + aud(saved.total) + '. Parts, BOMs and routings are stored for the next quote.');
+}
+
+async function onClick(event) {
+  const button = event.target.closest('[data-action]');
+  if (!button) return;
+  const action = button.dataset.action;
+  const prefix = button.dataset.prefix;
+  const draft = prefix ? draftFor(prefix) : null;
+  try {
+    if (action === 'edit-part') return openPart(button.dataset.id);
+    if (action === 'close-part') return closePart();
+    if (action === 'save-part') return savePart();
+    if (action === 'delete-part') return deleteCurrentPart();
+    if (action === 'open-quote') return openQuote(button.dataset.id);
+    if (action === 'close-quote') {
+      state.quote = null;
+      const editor = document.getElementById('quote-editor');
+      editor.classList.add('hidden');
+      editor.innerHTML = '';
+      return;
+    }
+    if (action === 'delete-quote') {
+      if (!confirm('Delete this quote? The parts stay in the parts list.')) return;
+      await api('/quotes/' + button.dataset.id, { method: 'DELETE' });
+      if (state.quote && String(state.quote.id) === String(button.dataset.id)) {
+        state.quote = null;
+        const editor = document.getElementById('quote-editor');
+        editor.classList.add('hidden');
+        editor.innerHTML = '';
+      }
+      status('Quote deleted');
+      return loadQuotes();
+    }
+    if (action === 'add-inline-customer') return addInlineCustomer();
+    if (action === 'save-quote') return saveQuote();
+    if (action === 'add-quote-line') {
+      state.quote.lines.push(emptyLine());
+      return renderQuoteLines();
+    }
+    if (action === 'remove-quote-line') {
+      const index = Number(prefix.slice(3));
+      state.quote.lines.splice(index, 1);
+      if (!state.quote.lines.length) state.quote.lines.push(emptyLine());
+      return renderQuoteLines();
+    }
+    if (action === 'toggle-line' && draft) {
+      draft.expanded = !draft.expanded;
+      return renderQuoteLines();
+    }
+    if (action === 'add-bom' && draft) {
+      draft.bomLines.push(emptyBom());
+      return rerender(prefix);
+    }
+    if (action === 'remove-bom' && draft) {
+      draft.bomLines.splice(Number(button.dataset.row), 1);
+      return rerender(prefix);
+    }
+    if (action === 'add-routing' && draft) {
+      draft.routingLines.push(emptyRouting());
+      return rerender(prefix);
+    }
+    if (action === 'remove-routing' && draft) {
+      draft.routingLines.splice(Number(button.dataset.row), 1);
+      return rerender(prefix);
+    }
+    if (action === 'add-tier' && draft) {
+      draft.selling_prices.push({ min_qty: '', price: '' });
+      return rerender(prefix);
+    }
+    if (action === 'remove-tier' && draft) {
+      draft.selling_prices.splice(Number(button.dataset.row), 1);
+      if (!draft.selling_prices.length) draft.selling_prices.push({ min_qty: 0, price: '' });
+      return rerender(prefix);
+    }
+    if (action === 'use-rate' && draft) {
+      const row = draft.routingLines[Number(button.dataset.row)];
+      if (!row) return;
+      row.fixed_override = false;
+      row.variable_override = false;
+      refreshCosts(prefix);
+      status('Cost is back on the workstation rate.');
+      return;
+    }
+    if (action === 'toggle-laser' && draft) {
+      const row = draft.routingLines[Number(button.dataset.row)];
+      if (!row) return;
+      row.laser_open = !row.laser_open;
+      return rerender(prefix);
+    }
+    if (action === 'apply-laser' && draft) {
+      const row = draft.routingLines[Number(button.dataset.row)];
+      if (!row) return;
+      const estimate = laserEstimate(row);
+      row.cycle_min = estimate.cycleMin;
+      row.fixed_cost = estimate.fixed;
+      row.variable_cost = estimate.variable;
+      row.fixed_override = true;
+      row.variable_override = true;
+      const cycle = document.getElementById(`${prefix}-rt-${button.dataset.row}-cycle`);
+      if (cycle) cycle.value = estimate.cycleMin;
+      refreshCosts(prefix);
+      status('Applied AP Laser estimate. The operation cost is now a direct override, so you can edit it.');
+      return;
+    }
+    if (action === 'use-tier' && draft) {
+      const price = Costing.sellingPriceForQty(draft.selling_prices, Number(draft.quantity) || 0);
+      if (price == null) { status('No selling price for this quantity.', true); return; }
+      draft.pricing_mode = 'manual';
+      draft.unit_price = price;
+      refreshCosts(prefix);
+      return;
+    }
+    if (action === 'link-file' && draft) {
+      if (!draft.part_id) { status('Save the part before recording a file name.', true); return; }
+      const input = document.getElementById(prefix + '-file-link');
+      const name = input ? input.value.trim() : '';
+      if (!name) { status('Enter a file name.', true); return; }
+      await api('/parts/' + draft.part_id + '/files/link', { method: 'POST', body: JSON.stringify({ name }) });
+      const fresh = await api('/parts/' + draft.part_id);
+      draft.files = fresh.files || [];
+      const list = document.getElementById(prefix + '-files');
+      if (list) list.innerHTML = filesHtml(draft.files.map(row => Object.assign({ part_id: draft.part_id }, row)));
+      if (input) input.value = '';
+      status('Recorded ' + name);
+      return;
+    }
+    if (action === 'download-file') {
+      const res = await fetch('/api/parts/' + button.dataset.partId + '/files/' + button.dataset.fileId, { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) { status('That file is a name reference only, not an uploaded drawing.', true); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = button.dataset.name || 'drawing';
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    if (action === 'save-group') return saveGroup(button.dataset.id);
+    if (action === 'add-group') return addGroup();
+  } catch (err) { status(err.message, true); }
+}
+
+document.addEventListener('input', onField);
+document.addEventListener('change', onField);
+document.addEventListener('click', onClick);
+
+async function loadRates() {
+  try {
+    await loadRefs();
+    document.querySelector('#rates-table tbody').innerHTML = state.rates.map(rate => `<tr><td>${esc(rate.name)}</td><td><input type="number" step="any" value="${esc(rate.value)}" id="rate-${rate.id}" style="width:100px"></td><td>${esc(rate.unit)}</td><td><button type="button" onclick="updateRate(${rate.id})">Save</button></td></tr>`).join('');
+    renderGroups();
+  } catch (err) { status(err.message, true); }
+}
+
+async function updateRate(id) {
+  try {
+    await api('/rates/' + id, { method: 'PUT', body: JSON.stringify({ value: parseFloat(document.getElementById('rate-' + id).value) }) });
+    await loadRefs();
+    status('Rate updated');
+  } catch (err) { status(err.message, true); }
+}
+
+function renderGroups() {
+  const root = document.getElementById('groups-editor');
+  if (!root) return;
+  root.innerHTML = `<div class="table-scroll"><table class="dense"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th>AUD / hour</th><th>AP Laser</th><th></th></tr></thead><tbody>${
+    state.groups.map(group => `<tr>
+      <td><input id="g-code-${group.id}" value="${esc(group.code)}"></td>
+      <td><input id="g-name-${group.id}" value="${esc(group.name)}"></td>
+      <td><select id="g-type-${group.id}"><option value="in-house" ${group.type === 'in-house' ? 'selected' : ''}>In-house</option><option value="subcontract" ${group.type === 'subcontract' ? 'selected' : ''}>Subcontract</option></select></td>
+      <td><input id="g-rate-${group.id}" type="number" step="0.01" value="${esc(group.hourly_rate)}"></td>
+      <td><input id="g-laser-${group.id}" type="checkbox" ${group.laser ? 'checked' : ''}></td>
+      <td><button type="button" class="btn-small" data-action="save-group" data-id="${group.id}">Save</button></td>
+    </tr>`).join('')
+  }</tbody></table></div>
+  <div class="form-box">
+    <input id="g-new-code" placeholder="Code (blank = next WCT)">
+    <input id="g-new-name" placeholder="Name">
+    <select id="g-new-type"><option value="in-house">In-house</option><option value="subcontract">Subcontract</option></select>
+    <input id="g-new-rate" type="number" step="0.01" value="0" placeholder="Hourly rate">
+    <label class="check"><input id="g-new-laser" type="checkbox"> AP Laser workstation</label>
+    <button type="button" data-action="add-group">Add workstation group</button>
+  </div>`;
+}
+
+async function saveGroup(id) {
+  const group = await api('/workstation-groups/' + id, {
+    method: 'PUT',
+    body: JSON.stringify({
+      code: document.getElementById('g-code-' + id).value,
+      name: document.getElementById('g-name-' + id).value,
+      type: document.getElementById('g-type-' + id).value,
+      hourly_rate: Number(document.getElementById('g-rate-' + id).value) || 0,
+      laser: document.getElementById('g-laser-' + id).checked,
+    }),
+  });
+  const index = state.groups.findIndex(row => row.id === group.id);
+  if (index >= 0) state.groups[index] = group;
+  status('Saved ' + group.code + ' at ' + aud(group.hourly_rate) + '/h. Open routings pick this up immediately.');
+  if (state.partDraft) refreshCosts('part');
+  if (state.quote) state.quote.lines.forEach((_, line) => refreshCosts('ql-' + line));
+}
+
+async function addGroup() {
+  const name = document.getElementById('g-new-name').value.trim();
+  if (!name) { status('Workstation name is required.', true); return; }
+  await api('/workstation-groups', {
+    method: 'POST',
+    body: JSON.stringify({
+      code: document.getElementById('g-new-code').value.trim(),
+      name,
+      type: document.getElementById('g-new-type').value,
+      hourly_rate: Number(document.getElementById('g-new-rate').value) || 0,
+      laser: document.getElementById('g-new-laser').checked,
+    }),
+  });
+  await loadRefs();
+  renderGroups();
+  status('Workstation group added');
+}
+
+async function loadStock() {
+  try {
+    await loadRefs();
+    const groupSelect = document.getElementById('s-group');
+    if (groupSelect) groupSelect.innerHTML = productGroupOptions(groupSelect.value, 'No product group');
+    document.querySelector('#stock-table tbody').innerHTML = state.stock.map(item => `<tr>
+      <td>${esc(item.name)}</td><td>${esc(item.sku || '')}</td><td>${esc(item.product_group_code ? item.product_group_code + ' ' + (item.product_group_name || '') : '')}</td>
+      <td>${aud(item.cost || 0)}</td><td>${esc(item.on_hand)}</td><td>${esc(item.location || '')}</td>
+      <td><button type="button" class="btn-small btn-secondary" onclick="editStock(${item.id})">Edit</button></td>
+    </tr>`).join('') || '<tr><td colspan="7">None</td></tr>';
+    const groups = document.getElementById('product-groups');
+    if (groups) groups.innerHTML = state.productGroups.length ? `<p>${state.productGroups.map(group => esc(group.code + ' ' + group.name)).join(' · ')}</p>` : '';
+  } catch (err) { status(err.message, true); }
+}
+
+function showAddStock() {
+  state.editingStockId = null;
+  document.getElementById('add-stock-form').classList.remove('hidden');
+  document.getElementById('s-group').innerHTML = productGroupOptions('', 'No product group');
+}
+
+function editStock(id) {
+  const item = state.stock.find(row => row.id === id);
+  if (!item) return;
+  state.editingStockId = id;
+  document.getElementById('add-stock-form').classList.remove('hidden');
+  document.getElementById('s-name').value = item.name || '';
+  document.getElementById('s-sku').value = item.sku || '';
+  document.getElementById('s-qty').value = item.on_hand || 0;
+  document.getElementById('s-cost').value = item.cost || 0;
+  document.getElementById('s-unit').value = item.unit || 'pcs';
+  document.getElementById('s-location').value = item.location || 'Main';
+  document.getElementById('s-group').innerHTML = productGroupOptions(item.product_group_id, 'No product group');
+}
+
+async function addStock() {
+  try {
+    const payload = {
+      name: document.getElementById('s-name').value,
+      sku: document.getElementById('s-sku').value,
+      on_hand: +document.getElementById('s-qty').value || 0,
+      cost: +document.getElementById('s-cost').value || 0,
+      unit: document.getElementById('s-unit').value,
+      location: document.getElementById('s-location').value,
+      product_group_id: document.getElementById('s-group').value || null,
+    };
+    if (state.editingStockId) await api('/stock/' + state.editingStockId, { method: 'PUT', body: JSON.stringify(payload) });
+    else await api('/stock', { method: 'POST', body: JSON.stringify(payload) });
+    state.editingStockId = null;
+    document.getElementById('add-stock-form').classList.add('hidden');
+    loadStock();
+  } catch (err) { status(err.message, true); }
+}
+
+async function addProductGroup() {
+  try {
+    const name = document.getElementById('pg-name').value.trim();
+    if (!name) { status('Product group name is required.', true); return; }
+    await api('/product-groups', { method: 'POST', body: JSON.stringify({ code: document.getElementById('pg-code').value.trim(), name }) });
+    document.getElementById('pg-code').value = '';
+    document.getElementById('pg-name').value = '';
+    loadStock();
+  } catch (err) { status(err.message, true); }
+}
+
+async function loadOrders() {
+  const rows = await api('/orders');
+  document.querySelector('#orders-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.order_number)}</td><td>${esc(row.customer_name || '')}</td><td>${esc(row.part_number ? row.part_number + ' ' + (row.part_name || '') : '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="5">None</td></tr>';
+}
+
+async function showAddOrder() {
+  document.getElementById('add-order-form').classList.remove('hidden');
+  await loadCustomerSelect('o-customer');
+  await loadRefs();
+  document.getElementById('o-part').innerHTML = partOptions('', 'No part');
+}
+
+async function fillOrderTotal() {
+  const partId = document.getElementById('o-part').value;
+  const qty = Number(document.getElementById('o-qty').value) || 1;
+  if (!partId) return;
+  try {
+    const cost = await api('/costing/preview', { method: 'POST', body: JSON.stringify({ part_id: Number(partId), qty, pricing_mode: 'markup', markup_pct: 0 }) });
+    document.getElementById('o-total').value = cost.totalCost;
+  } catch (err) { status(err.message, true); }
+}
+
+async function addOrder() {
+  try {
+    await api('/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        customer_id: +document.getElementById('o-customer').value,
+        part_id: document.getElementById('o-part').value || null,
+        quantity: +document.getElementById('o-qty').value || 1,
+        total: document.getElementById('o-total').value === '' ? null : +document.getElementById('o-total').value,
+        due_date: document.getElementById('o-due').value,
+      }),
+    });
+    document.getElementById('add-order-form').classList.add('hidden');
+    loadOrders();
+  } catch (err) { status(err.message, true); }
+}
+
+async function loadInvoices() {
+  const rows = await api('/invoices');
+  document.querySelector('#invoices-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.customer_name || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+}
+
 function showAddInvoice() { document.getElementById('add-invoice-form').classList.remove('hidden'); loadCustomerSelect('i-customer'); }
-async function addInvoice() { await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value||0 }) }); document.getElementById('add-invoice-form').classList.add('hidden'); loadInvoices(); }
-async function loadStock() { const rows = await api('/stock'); document.querySelector('#stock-table tbody').innerHTML = rows.map(s => `<tr><td>${s.name}</td><td>${s.sku||''}</td><td>${s.on_hand}</td><td>${s.location}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
-function showAddStock() { document.getElementById('add-stock-form').classList.remove('hidden'); }
-async function addStock() { await api('/stock', { method: 'POST', body: JSON.stringify({ name: document.getElementById('s-name').value, sku: document.getElementById('s-sku').value, on_hand: +document.getElementById('s-qty').value||0 }) }); document.getElementById('add-stock-form').classList.add('hidden'); loadStock(); }
-async function loadPOs() { const rows = await api('/purchase-orders'); document.querySelector('#po-table tbody').innerHTML = rows.map(p => `<tr><td>${p.po_number}</td><td>${p.supplier}</td><td>${p.status}</td><td>$${(p.total||0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
+
+async function addInvoice() {
+  await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0 }) });
+  document.getElementById('add-invoice-form').classList.add('hidden');
+  loadInvoices();
+}
+
+async function loadPOs() {
+  const rows = await api('/purchase-orders');
+  document.querySelector('#po-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+}
+
 function showAddPO() { document.getElementById('add-po-form').classList.remove('hidden'); }
-async function addPO() { await api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplier: document.getElementById('po-supplier').value, total: +document.getElementById('po-total').value||0 }) }); document.getElementById('add-po-form').classList.add('hidden'); loadPOs(); }
-async function loadMOs() { const rows = await api('/manufacturing-orders'); document.querySelector('#mo-table tbody').innerHTML = rows.map(m => `<tr><td>${m.mo_number}</td><td>${m.product}</td><td>${m.quantity}</td><td>${m.status}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'; }
-function showAddMO() { document.getElementById('add-mo-form').classList.remove('hidden'); }
-async function addMO() { await api('/manufacturing-orders', { method: 'POST', body: JSON.stringify({ product: document.getElementById('mo-product').value, quantity: +document.getElementById('mo-qty').value||1 }) }); document.getElementById('add-mo-form').classList.add('hidden'); loadMOs(); }
-if (token) { document.getElementById('login-screen').classList.add('hidden'); document.getElementById('app').classList.remove('hidden'); loadDashboard(); }
+
+async function addPO() {
+  await api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplier: document.getElementById('po-supplier').value, total: +document.getElementById('po-total').value || 0 }) });
+  document.getElementById('add-po-form').classList.add('hidden');
+  loadPOs();
+}
+
+async function loadMOs() {
+  const rows = await api('/manufacturing-orders');
+  document.querySelector('#mo-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.mo_number)}</td><td>${esc(row.product || '')}</td><td>${esc(row.quantity)}</td><td>${esc(row.status || '')}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+}
+
+async function showAddMO() {
+  document.getElementById('add-mo-form').classList.remove('hidden');
+  await loadRefs();
+  document.getElementById('mo-part').innerHTML = partOptions('', 'No part');
+}
+
+async function addMO() {
+  const partId = document.getElementById('mo-part').value;
+  await api('/manufacturing-orders', {
+    method: 'POST',
+    body: JSON.stringify({
+      product: document.getElementById('mo-product').value,
+      quantity: +document.getElementById('mo-qty').value || 1,
+      part_id: partId || null,
+    }),
+  });
+  document.getElementById('add-mo-form').classList.add('hidden');
+  loadMOs();
+}
+
+if (token) {
+  document.getElementById('login-screen').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  loadDashboard();
+}
