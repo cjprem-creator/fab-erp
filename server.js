@@ -261,7 +261,7 @@ app.post('/api/ap-laser/estimate', authenticate, async (req, res) => {
 
 app.get('/api/customers', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(applySearch(req, data.customers, row => [row.name, row.company, row.contact, row.email]));
+    res.json(applySearch(req, data.customers, row => [row.number, row.name, row.company, row.contact, row.email]));
   });
 });
 
@@ -271,11 +271,63 @@ app.post('/api/customers', authenticate, async (req, res) => {
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
   }
-  await withDb(res, async data => {
-    const id = records.nextId(data.customers);
-    const customer = Object.assign({ id, created_at: new Date().toISOString() }, customerData);
+  await withDb(res, async (data, client) => {
+    const number = await store.allocateCustomerNumber(client);
+    const customer = Object.assign({ id: records.nextId(data.customers), number, created_at: new Date().toISOString() }, customerData);
     data.customers.push(customer);
     res.json(customer);
+  });
+});
+
+app.put('/api/customers/:id', authenticate, async (req, res) => {
+  const customerData = normalizeCustomer(req.body);
+  const fields = customerFieldErrors(customerData);
+  if (Object.keys(fields).length) {
+    return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  }
+  await withDb(res, async data => {
+    const customer = data.customers.find(row => row.id === parseInt(req.params.id, 10));
+    if (!customer) throw records.httpError(404, 'Customer not found');
+    Object.assign(customer, customerData);
+    res.json(customer);
+  });
+});
+
+app.get('/api/suppliers', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(applySearch(req, data.suppliers, row => [row.number, row.name, row.company, row.contact, row.email]));
+  });
+});
+
+app.post('/api/suppliers', authenticate, async (req, res) => {
+  const supplierData = normalizeCustomer(req.body);
+  delete supplierData.drive_url;
+  delete supplierData.drive_path;
+  const fields = customerFieldErrors(supplierData);
+  if (Object.keys(fields).length) {
+    return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  }
+  await withDb(res, async (data, client) => {
+    const number = await store.allocateSupplierNumber(client);
+    const supplier = Object.assign({ id: records.nextId(data.suppliers), number, created_at: new Date().toISOString() }, supplierData);
+    data.suppliers.push(supplier);
+    res.json(supplier);
+  });
+});
+
+app.put('/api/suppliers/:id', authenticate, async (req, res) => {
+  const supplierData = normalizeCustomer(req.body);
+  delete supplierData.drive_url;
+  delete supplierData.drive_path;
+  const fields = customerFieldErrors(supplierData);
+  if (Object.keys(fields).length) {
+    return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  }
+  await withDb(res, async data => {
+    const supplier = data.suppliers.find(row => row.id === parseInt(req.params.id, 10));
+    if (!supplier) throw records.httpError(404, 'Supplier not found');
+    Object.assign(supplier, supplierData);
+    res.json(supplier);
   });
 });
 
@@ -432,6 +484,7 @@ app.get('/api/quotes', authenticate, async (req, res) => {
       const customer = data.customers.find(row => row.id === quote.customer_id);
       return Object.assign({}, quote, {
         customer_name: customer ? customer.name : '-',
+        customer_number: customer ? (customer.number || '') : '',
         line_count: data.quote_items.filter(row => row.quote_id === quote.id).length,
       });
     }));
@@ -616,20 +669,34 @@ app.put('/api/stock/:id', authenticate, async (req, res) => {
   });
 });
 
+function presentPurchaseOrder(data, order) {
+  const supplier = data.suppliers.find(row => row.id === order.supplier_id);
+  return Object.assign({}, order, {
+    supplier: supplier ? supplier.name : (order.supplier || ''),
+    supplier_number: supplier ? supplier.number : '',
+  });
+}
+
 app.get('/api/purchase-orders', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(data.purchase_orders); });
+  await withDb(res, async data => {
+    res.json(data.purchase_orders.map(order => presentPurchaseOrder(data, order)));
+  });
 });
 
 app.post('/api/purchase-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const { supplier, total, expected_date, notes } = req.body || {};
+    const body = req.body || {};
+    const supplier = data.suppliers.find(row => row.id === Number(body.supplier_id));
+    if (!supplier) throw records.httpError(400, 'Choose a supplier, or add one');
     const id = records.nextId(data.purchase_orders);
     const po_number = 'PO-' + Date.now().toString().slice(-6);
-    data.purchase_orders.push({
-      id, po_number, supplier: supplier || '', status: 'draft', total: Number(total) || 0,
-      expected_date: expected_date || '', notes: notes || '', created_at: new Date().toISOString(),
-    });
-    res.json({ id, po_number });
+    const order = {
+      id, po_number, supplier: supplier.name, supplier_id: supplier.id, status: 'draft',
+      total: Number(body.total) || 0, expected_date: body.expected_date || '', notes: body.notes || '',
+      created_at: new Date().toISOString(),
+    };
+    data.purchase_orders.push(order);
+    res.json(presentPurchaseOrder(data, order));
   });
 });
 

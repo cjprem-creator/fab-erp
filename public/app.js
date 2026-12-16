@@ -6,6 +6,9 @@ const state = {
   productGroups: [],
   rates: [],
   customers: [],
+  suppliers: [],
+  editingCustomerId: null,
+  editingSupplierId: null,
   quote: null,
   partDraft: null,
   editingStockId: null,
@@ -105,6 +108,7 @@ function showSection(id, keepPartEditor) {
   document.querySelectorAll('.section').forEach(section => section.classList.add('hidden'));
   document.getElementById(id).classList.remove('hidden');
   if (id === 'customers') loadCustomers();
+  if (id === 'suppliers') loadSuppliers();
   if (id === 'quotes') loadQuotes();
   if (id === 'rates') loadRates();
   if (id === 'dashboard') loadDashboard();
@@ -122,8 +126,8 @@ function showSection(id, keepPartEditor) {
 }
 
 async function loadRefs() {
-  const [parts, stock, groups, productGroups, rates, customers] = await Promise.all([
-    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'),
+  const [parts, stock, groups, productGroups, rates, customers, suppliers] = await Promise.all([
+    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'), api('/suppliers'),
   ]);
   state.parts = parts;
   state.stock = stock;
@@ -131,6 +135,7 @@ async function loadRefs() {
   state.productGroups = productGroups;
   state.rates = rates;
   state.customers = customers;
+  state.suppliers = suppliers;
 }
 
 async function loadDashboard() {
@@ -168,6 +173,10 @@ function recordLabel(kind, id) {
     const row = state.groups.find(item => item.id === numId);
     return row ? (row.code + ' ' + row.name).trim() : '';
   }
+  if (kind === 'supplier') {
+    const row = state.suppliers.find(item => item.id === numId);
+    return row ? customerOptionLabel(row) : '';
+  }
   return '';
 }
 
@@ -193,6 +202,10 @@ async function searchRecords(kind, q) {
     const rows = await api('/workstation-groups' + query);
     return rows.map(row => ({ id: row.id, label: (row.code + ' ' + row.name).trim(), raw: row }));
   }
+  if (kind === 'supplier') {
+    const rows = await api('/suppliers' + query);
+    return rows.map(row => ({ id: row.id, label: customerOptionLabel(row), raw: row }));
+  }
   return [];
 }
 
@@ -201,7 +214,10 @@ function onSearchPick(host, item) {
   const prefix = host.dataset.prefix;
   const field = host.dataset.field;
   const hiddenId = host.dataset.hiddenId;
-  if (hiddenId === 'q-customer' && state.quote) state.quote.customer_id = item ? item.id : '';
+  if (hiddenId === 'q-customer' && state.quote) {
+    state.quote.customer_id = item ? item.id : '';
+    refreshQuoteCustomerDrive();
+  }
   if (hiddenId === 'o-part') fillOrderTotal();
   if (hiddenId === 'mo-part') {
     const product = document.getElementById('mo-product');
@@ -246,7 +262,14 @@ function bindRecordSearches(root) {
       hiddenId: host.dataset.hiddenId || '',
       value,
       label: recordLabel(kind, value),
-      placeholder: kind === 'customer' ? 'Customer name or company' : kind === 'part' ? 'Part number or name' : kind === 'stock' ? 'Material code or name' : kind === 'product-group' ? 'Product group' : 'Workstation group',
+      placeholder: ({
+        customer: 'Customer number or name',
+        part: 'Part number or name',
+        stock: 'Material code or name',
+        'product-group': 'Product group',
+        workstation: 'Workstation group',
+        supplier: 'Supplier number or name',
+      })[kind] || 'Type to search',
       search: q => searchRecords(kind, q),
       onPick: item => onSearchPick(host, item),
     });
@@ -255,25 +278,67 @@ function bindRecordSearches(root) {
 
 async function loadCustomers() {
   const rows = await api('/customers');
-  state.customers = rows;
-  document.querySelector('#customers-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.contact || '')}</td><td>${esc(row.company || '')}</td><td>${esc(row.email || '')}</td><td>${esc(row.phone || '')}</td><td>${esc(row.address || '')}</td></tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
+  state.customers = rows.slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || '')));
+  document.querySelector('#customers-table tbody').innerHTML = state.customers.map(row => `<tr>
+    <td>${esc(row.number || '')}</td>
+    <td>${esc(row.name)}</td>
+    <td>${esc(row.contact || '')}</td>
+    <td>${esc(row.company || '')}</td>
+    <td>${esc(row.phone || '')}</td>
+    <td>${driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>'}</td>
+    <td><button type="button" class="btn-small btn-secondary" data-action="edit-customer" data-id="${row.id}">Edit</button></td>
+  </tr>`).join('') || '<tr><td colspan="7">None</td></tr>';
 }
 
-const CUSTOMER_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address'];
+const PARTY_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address', 'notes'];
+const CUSTOMER_FIELDS = PARTY_FIELDS.concat(['drive_url', 'drive_path']);
 
 function customerOptionLabel(customer) {
+  const number = customer.number ? customer.number + ' ' : '';
   const name = customer.name || 'Unnamed';
-  if (customer.company && customer.company !== name) return name + ' (' + customer.company + ')';
-  return name;
+  const company = customer.company && customer.company !== name ? ' (' + customer.company + ')' : '';
+  return (number + name + company).trim();
 }
 
-function readCustomerFields(prefix) {
+function safeHttp(url) {
+  const value = String(url || '').trim();
+  return /^https?:\/\//i.test(value) ? value : '';
+}
+
+function driveFolderHtml(url, path) {
+  const href = safeHttp(url);
+  const link = href ? `<a class="drive-link" href="${esc(href)}" target="_blank" rel="noopener">Open folder</a>` : '';
+  const text = String(path || '').trim();
+  const copy = text ? `<span class="drive-path">${esc(text)}</span> <button type="button" class="btn-small btn-secondary" data-action="copy-path" data-path="${esc(text)}">Copy</button>` : '';
+  return [link, copy].filter(Boolean).join(' ');
+}
+
+function refreshDrivePreview(prefix) {
+  const slot = document.getElementById(prefix + '-drive-preview');
+  if (!slot) return;
+  const url = document.getElementById(prefix + '-drive_url');
+  const path = document.getElementById(prefix + '-drive_path');
+  slot.innerHTML = driveFolderHtml(url && url.value, path && path.value);
+}
+
+function refreshQuoteCustomerDrive() {
+  const slot = document.getElementById('q-customer-drive');
+  if (!slot || !state.quote) return;
+  const customer = state.customers.find(row => row.id === Number(state.quote.customer_id));
+  slot.innerHTML = customer ? driveFolderHtml(customer.drive_url, customer.drive_path) : '';
+}
+
+function readPartyFields(prefix, keys) {
   const data = {};
-  CUSTOMER_FIELDS.forEach(key => {
+  keys.forEach(key => {
     const input = document.getElementById(prefix + '-' + key);
     data[key] = input ? input.value : '';
   });
   return normalizeCustomer(data);
+}
+
+function readCustomerFields(prefix) {
+  return readPartyFields(prefix, CUSTOMER_FIELDS);
 }
 
 function applyCustomerErrors(prefix, fields, formMessage) {
@@ -314,23 +379,63 @@ async function submitNewCustomer(prefix) {
   }
 }
 
+function fillPartyForm(prefix, row) {
+  const keys = prefix === 'sup' || prefix === 'ns' ? PARTY_FIELDS : CUSTOMER_FIELDS;
+  keys.forEach(key => {
+    const input = document.getElementById(prefix + '-' + key);
+    if (input) input.value = row && row[key] ? row[key] : '';
+  });
+  applyCustomerErrors(prefix, {}, '');
+  refreshDrivePreview(prefix);
+}
+
 function showAddCustomer() {
+  state.editingCustomerId = null;
   const form = document.getElementById('add-customer-form');
-  const wasHidden = form.classList.contains('hidden');
   form.classList.remove('hidden');
-  if (wasHidden) applyCustomerErrors('c', {}, '');
+  document.getElementById('c-form-title').textContent = 'New customer';
+  document.getElementById('c-number').textContent = 'A number is assigned when you save, starting at CN00486.';
+  fillPartyForm('c', null);
+  document.getElementById('c-name').focus();
+}
+
+function cancelCustomerForm() {
+  state.editingCustomerId = null;
+  document.getElementById('add-customer-form').classList.add('hidden');
+}
+
+function editCustomer(id) {
+  const row = state.customers.find(item => item.id === Number(id));
+  if (!row) return;
+  state.editingCustomerId = row.id;
+  document.getElementById('add-customer-form').classList.remove('hidden');
+  document.getElementById('c-form-title').textContent = 'Edit customer';
+  document.getElementById('c-number').textContent = row.number || '';
+  fillPartyForm('c', row);
   document.getElementById('c-name').focus();
 }
 
 async function addCustomer() {
-  const button = document.querySelector('#add-customer-form button');
+  const button = document.getElementById('c-save');
   if (button) button.disabled = true;
   try {
-    const created = await submitNewCustomer('c');
-    if (!created) return;
-    clearCustomerForm('c');
-    document.getElementById('add-customer-form').classList.add('hidden');
+    const data = readCustomerFields('c');
+    const fields = customerFieldErrors(data);
+    if (Object.keys(fields).length) {
+      applyCustomerErrors('c', fields, 'Please fix the highlighted fields.');
+      return;
+    }
+    if (state.editingCustomerId) {
+      await api('/customers/' + state.editingCustomerId, { method: 'PUT', body: JSON.stringify(data) });
+    } else {
+      const created = await submitNewCustomer('c');
+      if (!created) return;
+    }
+    cancelCustomerForm();
     await loadCustomers();
+    status('Customer saved');
+  } catch (err) {
+    applyCustomerErrors('c', err.fields || {}, err.message || 'Could not save customer');
   } finally {
     if (button) button.disabled = false;
   }
@@ -365,6 +470,7 @@ function emptyLine() {
     standalone_mo: false,
     revision: '',
     file_location: '',
+    drive_url: '',
     selling_prices: [{ min_qty: 0, price: '' }],
     files: [],
     bomLines: [emptyBom()],
@@ -403,6 +509,7 @@ function draftFromPart(part) {
     standalone_mo: !!part.standalone_mo,
     revision: part.revision || '',
     file_location: part.file_location || '',
+    drive_url: part.drive_url || '',
     selling_prices: (part.selling_prices && part.selling_prices.length)
       ? part.selling_prices.map(row => ({ min_qty: row.min_qty == null ? '' : row.min_qty, price: row.price == null ? '' : row.price }))
       : [{ min_qty: 0, price: '' }],
@@ -461,6 +568,7 @@ function partPayload(draft) {
     standalone_mo: !!draft.standalone_mo,
     revision: draft.revision || '',
     file_location: draft.file_location || '',
+    drive_url: draft.drive_url || '',
     selling_prices: (draft.selling_prices || []).map(row => ({
       min_qty: row.min_qty === '' || row.min_qty == null ? null : Number(row.min_qty),
       price: row.price === '' || row.price == null ? null : Number(row.price),
@@ -541,8 +649,11 @@ function partFieldsHtml(draft, prefix) {
     ${fieldWrap('Unit of measurement', `<select data-prefix="${prefix}" data-bind="uom">${uoms.map(uom => `<option value="${uom}" ${draft.uom === uom ? 'selected' : ''}>${uom || '—'}</option>`).join('')}</select>`)}
     ${fieldWrap('Weight (kg)', inputHtml(prefix, 'weight', draft.weight, { kind: 'number', placeholder: 'kg' }))}
     ${fieldWrap('Revision', inputHtml(prefix, 'revision', draft.revision, { placeholder: 'B0' }))}
+    ${fieldWrap('Drive folder', inputHtml(prefix, 'drive_url', draft.drive_url, { placeholder: 'https://drive.google.com/drive/folders/...' }), 'span-2')}
     ${fieldWrap('File location', inputHtml(prefix, 'file_location', draft.file_location, { placeholder: 'G:\\My Drive\\MANUFACTURING\\DRAWINGS\\...' }), 'span-2')}
   </div>
+  <div class="drive-row" id="${prefix}-drive">${driveFolderHtml(draft.drive_url, draft.file_location)}</div>
+  <p class="hint">The folder link opens in Google Drive. The file location is the G:\\ path, shown as text because a browser cannot open it.</p>
   <div class="checks">
     ${checkHtml(prefix, 'procured', 'This is a procured item', draft.procured)}
     ${checkHtml(prefix, 'not_for_sale', 'Not for sale', draft.not_for_sale)}
@@ -680,8 +791,9 @@ function renderPartsTable() {
     <td>${esc(part.revision || '')}</td>
     <td>${esc(part.bom ? part.bom.number : '')}</td>
     <td>${esc(part.routing ? part.routing.number : '')} <span class="hint">${part.routing_minutes || 0} min</span></td>
+    <td>${driveFolderHtml(part.drive_url, part.file_location) || '<span class="hint">No folder</span>'}</td>
     <td>${aud(part.net_cost)}</td>
-  </tr>`).join('') || '<tr><td colspan="6">No parts yet.</td></tr>';
+  </tr>`).join('') || '<tr><td colspan="7">No parts yet.</td></tr>';
 }
 
 async function loadParts() {
@@ -804,7 +916,7 @@ async function loadQuotes() {
     const rows = await api('/quotes');
     document.querySelector('#quotes-table tbody').innerHTML = rows.map(row => `<tr>
       <td><button type="button" class="linkish" data-action="open-quote" data-id="${row.id}">${esc(row.quote_number)}</button></td>
-      <td>${esc(row.customer_name || '-')}</td>
+      <td>${esc(row.customer_number ? row.customer_number + ' ' : '')}${esc(row.customer_name || '-')}</td>
       <td>${esc(row.status || '')}</td>
       <td>${row.line_count || 0}</td>
       <td>${aud(row.total || 0)}</td>
@@ -846,6 +958,7 @@ function renderQuote() {
     <div class="inline-row">
       <label class="field"><span>Customer</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-value="${esc(quote.customer_id || '')}"></div></label>
       <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
+      <div id="q-customer-drive" class="drive-row"></div>
     </div>
     <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
     <div id="quote-lines-root"></div>
@@ -859,6 +972,7 @@ function renderQuote() {
   </div>`;
   renderQuoteLines();
   bindRecordSearches(root.querySelector('.inline-row'));
+  refreshQuoteCustomerDrive();
 }
 
 function renderQuoteLines() {
@@ -886,7 +1000,7 @@ function quoteLineHtml(line, index) {
     </div>
     <div class="grid-2">
       ${fieldWrap('Part name', inputHtml(prefix, 'name', line.name, { id: prefix + '-name', placeholder: line.part_id ? '' : 'Name for the new part' }))}
-      <p class="hint">${line.number ? esc(line.number) : 'A number is assigned when you save.'}${line.revision ? ' · Rev ' + esc(line.revision) : ''}</p>
+      <p class="hint">${line.number ? esc(line.number) : 'A number is assigned when you save.'}${line.revision ? ' · Rev ' + esc(line.revision) : ''} ${driveFolderHtml(line.drive_url, line.file_location)}</p>
     </div>
     <div class="${line.expanded ? '' : 'hidden'}" id="${prefix}-body">
       ${partFieldsHtml(line, prefix)}
@@ -1017,11 +1131,18 @@ function readControl(el, draft) {
   } else {
     draft[bind] = value;
   }
+  if (bind === 'drive_url' || bind === 'file_location') {
+    const slot = document.getElementById(el.dataset.prefix + '-drive');
+    if (slot) slot.innerHTML = driveFolderHtml(draft.drive_url, draft.file_location);
+  }
 }
 
 function onField(event) {
   const el = event.target;
   if (!el || !el.dataset) return;
+  if (el.id && (el.id.endsWith('-drive_url') || el.id.endsWith('-drive_path'))) {
+    refreshDrivePreview(el.id.slice(0, el.id.lastIndexOf('-')));
+  }
   if (el.dataset.file) {
     if (event.type !== 'change') return;
     handleFile(el);
@@ -1149,6 +1270,7 @@ async function saveCustomerFromModal() {
       host._typeahead.set(created.id, customerOptionLabel(created));
     }
     closeCustomerModal();
+    refreshQuoteCustomerDrive();
     status('Added customer ' + created.name);
   } finally {
     customerModalSaving = false;
@@ -1157,12 +1279,24 @@ async function saveCustomerFromModal() {
 }
 
 document.addEventListener('keydown', event => {
-  const modal = document.getElementById('customer-modal');
-  if (!modal || modal.classList.contains('hidden')) return;
-  if (event.key === 'Escape') closeCustomerModal();
-  if (event.key === 'Enter' && event.target.closest && event.target.closest('#customer-modal') && event.target.tagName === 'INPUT') {
-    event.preventDefault();
-    saveCustomerFromModal();
+  const customerModal = document.getElementById('customer-modal');
+  const supplierModal = document.getElementById('supplier-modal');
+  const customerOpen = customerModal && !customerModal.classList.contains('hidden');
+  const supplierOpen = supplierModal && !supplierModal.classList.contains('hidden');
+  if (!customerOpen && !supplierOpen) return;
+  if (event.key === 'Escape') {
+    if (customerOpen) closeCustomerModal();
+    if (supplierOpen) closeSupplierModal();
+  }
+  if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+    if (customerOpen && event.target.closest('#customer-modal')) {
+      event.preventDefault();
+      saveCustomerFromModal();
+    }
+    if (supplierOpen && event.target.closest('#supplier-modal')) {
+      event.preventDefault();
+      saveSupplierFromModal();
+    }
   }
 });
 
@@ -1204,6 +1338,18 @@ async function onClick(event) {
   const prefix = button.dataset.prefix;
   const draft = prefix ? draftFor(prefix) : null;
   try {
+    if (action === 'copy-path') {
+      const text = button.dataset.path || '';
+      try {
+        if (text && navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+        status(text ? 'Copied ' + text : 'Nothing to copy');
+      } catch (err) {
+        status(text || 'Nothing to copy');
+      }
+      return;
+    }
+    if (action === 'edit-customer') return editCustomer(button.dataset.id);
+    if (action === 'edit-supplier') return editSupplier(button.dataset.id);
     if (action === 'edit-part') return openPart(button.dataset.id);
     if (action === 'close-part') return closePart();
     if (action === 'save-part') return savePart();
@@ -1560,17 +1706,128 @@ async function addInvoice() {
   loadInvoices();
 }
 
-async function loadPOs() {
-  const rows = await api('/purchase-orders');
-  document.querySelector('#po-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+async function loadSuppliers() {
+  const rows = await api('/suppliers');
+  state.suppliers = rows.slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || '')));
+  document.querySelector('#suppliers-table tbody').innerHTML = state.suppliers.map(row => `<tr>
+    <td>${esc(row.number || '')}</td>
+    <td>${esc(row.name)}</td>
+    <td>${esc(row.contact || '')}</td>
+    <td>${esc(row.company || '')}</td>
+    <td>${esc(row.phone || '')}</td>
+    <td><button type="button" class="btn-small btn-secondary" data-action="edit-supplier" data-id="${row.id}">Edit</button></td>
+  </tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
 }
 
-function showAddPO() { document.getElementById('add-po-form').classList.remove('hidden'); }
+function showAddSupplier() {
+  state.editingSupplierId = null;
+  document.getElementById('add-supplier-form').classList.remove('hidden');
+  document.getElementById('sup-form-title').textContent = 'New supplier';
+  document.getElementById('sup-number').textContent = 'A number is assigned when you save, starting at V00001.';
+  fillPartyForm('sup', null);
+  document.getElementById('sup-name').focus();
+}
+
+function cancelSupplierForm() {
+  state.editingSupplierId = null;
+  document.getElementById('add-supplier-form').classList.add('hidden');
+}
+
+function editSupplier(id) {
+  const row = state.suppliers.find(item => item.id === Number(id));
+  if (!row) return;
+  state.editingSupplierId = row.id;
+  document.getElementById('add-supplier-form').classList.remove('hidden');
+  document.getElementById('sup-form-title').textContent = 'Edit supplier';
+  document.getElementById('sup-number').textContent = row.number || '';
+  fillPartyForm('sup', row);
+  document.getElementById('sup-name').focus();
+}
+
+async function addSupplier() {
+  const button = document.getElementById('sup-save');
+  if (button) button.disabled = true;
+  try {
+    const data = readPartyFields('sup', PARTY_FIELDS);
+    const fields = customerFieldErrors(data);
+    if (Object.keys(fields).length) {
+      applyCustomerErrors('sup', fields, 'Please fix the highlighted fields.');
+      return;
+    }
+    if (state.editingSupplierId) await api('/suppliers/' + state.editingSupplierId, { method: 'PUT', body: JSON.stringify(data) });
+    else await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
+    cancelSupplierForm();
+    await loadSuppliers();
+    status('Supplier saved');
+  } catch (err) {
+    applyCustomerErrors('sup', err.fields || {}, err.message || 'Could not save supplier');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+let supplierModalSaving = false;
+
+function openAddSupplierModal() {
+  fillPartyForm('ns', null);
+  document.getElementById('supplier-modal').classList.remove('hidden');
+  document.getElementById('ns-name').focus();
+}
+
+function closeSupplierModal() {
+  document.getElementById('supplier-modal').classList.add('hidden');
+}
+
+async function saveSupplierFromModal() {
+  if (supplierModalSaving) return;
+  supplierModalSaving = true;
+  const button = document.getElementById('ns-save');
+  if (button) button.disabled = true;
+  try {
+    const data = readPartyFields('ns', PARTY_FIELDS);
+    const fields = customerFieldErrors(data);
+    if (Object.keys(fields).length) {
+      applyCustomerErrors('ns', fields, 'Please fix the highlighted fields.');
+      return;
+    }
+    const created = await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
+    if (!state.suppliers.some(row => row.id === created.id)) state.suppliers.push(created);
+    const host = document.getElementById('po-supplier-search');
+    if (host && host._typeahead) {
+      host.dataset.value = String(created.id);
+      host._typeahead.set(created.id, customerOptionLabel(created));
+    }
+    closeSupplierModal();
+    status('Added supplier ' + created.name);
+  } catch (err) {
+    applyCustomerErrors('ns', err.fields || {}, err.message || 'Could not save supplier');
+  } finally {
+    supplierModalSaving = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function loadPOs() {
+  const rows = await api('/purchase-orders');
+  document.querySelector('#po-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier_number ? row.supplier_number + ' ' : '')}${esc(row.supplier || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+}
+
+async function showAddPO() {
+  document.getElementById('add-po-form').classList.remove('hidden');
+  await loadRefs();
+  const host = document.getElementById('po-supplier-search');
+  if (host) host.dataset.value = '';
+  bindRecordSearches(document.getElementById('add-po-form'));
+}
 
 async function addPO() {
-  await api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplier: document.getElementById('po-supplier').value, total: +document.getElementById('po-total').value || 0 }) });
-  document.getElementById('add-po-form').classList.add('hidden');
-  loadPOs();
+  const supplierId = document.getElementById('po-supplier') && document.getElementById('po-supplier').value;
+  if (!supplierId) { status('Choose a supplier, or add one.', true); return; }
+  try {
+    await api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplier_id: Number(supplierId), total: +document.getElementById('po-total').value || 0 }) });
+    document.getElementById('add-po-form').classList.add('hidden');
+    loadPOs();
+  } catch (err) { status(err.message, true); }
 }
 
 async function loadMOs() {

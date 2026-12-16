@@ -9,7 +9,9 @@ function normalizeCustomer(body) {
     email: trim(source.email),
     phone: trim(source.phone),
     address: trim(source.address),
-    notes: trim(source.notes)
+    notes: trim(source.notes),
+    drive_url: trim(source.drive_url),
+    drive_path: trim(source.drive_path)
   };
 }
 
@@ -24,6 +26,9 @@ function customerFieldErrors(data) {
     if (digits.length < 6 || digits.length > 15 || /[a-z]/i.test(data.phone)) {
       fields.phone = 'Enter a valid phone number';
     }
+  }
+  if (data.drive_url && !/^https?:\/\//i.test(data.drive_url)) {
+    fields.drive_url = 'Enter a Google Drive link starting with http:// or https://';
   }
   return fields;
 }
