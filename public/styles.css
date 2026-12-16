@@ -111,7 +111,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
 .typeahead-menu li { padding: 0.45rem 0.65rem; cursor: pointer; color: #1a1a1a; }
 .typeahead-menu li.active, .typeahead-menu li:hover { background: #ebf4ff; }
 .typeahead-empty { color: #718096; cursor: default; }
-.typeahead-create { font-weight: 600; color: #1e3a5f; border-top: 1px solid #e2e8f0; }
+.typeahead-create { font-weight: 600; color: #1e3a5f; border-bottom: 1px solid #e2e8f0; }
 #create-modal { z-index: 95; }
 .typeahead-host { min-width: 14rem; }
 
