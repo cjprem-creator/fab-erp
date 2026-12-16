@@ -69,8 +69,8 @@ test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
   assert.equal(part.cost_breakdown.labour, 1041.67);
   assert.equal(part.cost_breakdown.subcontract, 110);
   assert.equal(part.cost_breakdown.setup, 493);
-  assert.equal(part.bom.number, 'BOM03982');
-  assert.equal(part.routing.number, 'R03988');
+  assert.equal(part.bom.number, 'BOM-AP04655');
+  assert.equal(part.routing.number, 'RT-AP04655');
   assert.equal(part.bom.lines.length, 1);
   assert.equal(part.bom.lines[0].quantity, 2.5);
   assert.equal(part.bom.versions[0].user, 'Sales');
@@ -103,6 +103,15 @@ test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
   assert.equal(byNumber.status, 200);
   assert.equal(byNumber.data.length, 1);
   assert.equal(byNumber.data[0].number, 'AP04655');
+  const byBom = await api('GET', '/api/parts?q=BOM-AP04655');
+  assert.equal(byBom.data.length, 1);
+  assert.equal(byBom.data[0].number, 'AP04655');
+  const byRouting = await api('GET', '/api/parts?q=rt-ap04655');
+  assert.equal(byRouting.data[0].number, 'AP04655');
+  const bomHit = await api('GET', '/api/boms?q=bom-ap04655');
+  assert.equal(bomHit.data[0].number, 'BOM-AP04655');
+  const routingHit = await api('GET', '/api/routings?q=RT-AP04655');
+  assert.equal(routingHit.data[0].number, 'RT-AP04655');
   const byName = await api('GET', '/api/parts?q=awm');
   assert.ok(byName.data.some(row => row.number === 'AP04655'));
   const none = await api('GET', '/api/parts?q=zzznomatch');
@@ -170,8 +179,8 @@ test('a quote can create a part, then a second quote reuses it', async () => {
   assert.equal(line.total, 630.76);
   assert.equal(created.data.total, 630.76);
   assert.equal(line.part.number, 'AP04656');
-  assert.equal(line.part.bom.number, 'BOM03983');
-  assert.equal(line.part.routing.number, 'R03989');
+  assert.equal(line.part.bom.number, 'BOM-AP04656');
+  assert.equal(line.part.routing.number, 'RT-AP04656');
 
   const reopened = await api('GET', '/api/quotes/' + created.data.id);
   assert.equal(reopened.status, 200);
@@ -326,6 +335,54 @@ test('quote numbers are GRQ190000 and stay unique under concurrent saves', async
   const kept = await api('GET', '/api/quotes');
   assert.ok(kept.data.some(row => row.quote_number === 'GRQ190000'));
   assert.ok(kept.data.some(row => row.quote_number === 'Q-00042'));
+});
+
+test('old BOM and routing numbers are rewritten from the part number', async () => {
+  const { store } = require('../server');
+  await store.query(`UPDATE boms SET number = 'BOM03982' WHERE number = 'BOM-AP04655'`);
+  await store.query(`UPDATE routings SET number = 'R03988' WHERE number = 'RT-AP04655'`);
+  await store.query(`INSERT INTO parts (id, number, name) VALUES (9101, 'AP91001', 'Extra documents')
+    ON CONFLICT (id) DO UPDATE SET number = 'AP91001', name = 'Extra documents'`);
+  await store.query(`INSERT INTO boms (id, number, name, part_id) VALUES
+    (9101, 'LEGACY-BOM-A', 'first', 9101),
+    (9102, 'LEGACY-BOM-B', 'second', 9101)
+    ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, part_id = 9101`);
+  await store.query(`INSERT INTO routings (id, number, name, part_id) VALUES
+    (9101, 'LEGACY-RT-A', 'first', 9101),
+    (9102, 'LEGACY-RT-B', 'second', 9101)
+    ON CONFLICT (id) DO UPDATE SET number = EXCLUDED.number, part_id = 9101`);
+  await store.query(`UPDATE parts SET bom_id = 9101, routing_id = 9101 WHERE id = 9101`);
+  await store.applyDocumentNumbers();
+  const seeded = await store.query(`SELECT b.number AS bom, r.number AS routing
+    FROM parts p
+    JOIN boms b ON b.id = p.bom_id
+    JOIN routings r ON r.id = p.routing_id
+    WHERE p.number = 'AP04655'`);
+  assert.equal(seeded.rows[0].bom, 'BOM-AP04655');
+  assert.equal(seeded.rows[0].routing, 'RT-AP04655');
+  const extra = await store.query(`SELECT id, number FROM boms WHERE part_id = 9101 ORDER BY id`);
+  assert.deepEqual(extra.rows.map(row => row.number), ['BOM-AP91001', 'BOM-AP91001-2']);
+  const extraRouting = await store.query(`SELECT id, number FROM routings WHERE part_id = 9101 ORDER BY id`);
+  assert.deepEqual(extraRouting.rows.map(row => row.number), ['RT-AP91001', 'RT-AP91001-2']);
+  await store.applyDocumentNumbers();
+  const again = await store.query(`SELECT number FROM boms WHERE part_id = 9101 ORDER BY id`);
+  assert.deepEqual(again.rows.map(row => row.number), ['BOM-AP91001', 'BOM-AP91001-2']);
+});
+
+test('changing a part number keeps its BOM and routing in step', async () => {
+  const created = await api('POST', '/api/parts', { name: 'Numbered plate', uom: 'pcs' });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.bom.number, 'BOM-' + created.data.number);
+  assert.equal(created.data.routing.number, 'RT-' + created.data.number);
+  const renamed = await api('PUT', '/api/parts/' + created.data.id, { name: 'Numbered plate', number: 'AP-PLATE-1' });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.data));
+  assert.equal(renamed.data.number, 'AP-PLATE-1');
+  assert.equal(renamed.data.bom.number, 'BOM-AP-PLATE-1');
+  assert.equal(renamed.data.routing.number, 'RT-AP-PLATE-1');
+  const found = await api('GET', '/api/parts?q=bom-ap-plate-1');
+  assert.equal(found.data[0].id, created.data.id);
+  const clash = await api('PUT', '/api/parts/' + created.data.id, { name: 'Numbered plate', number: 'AP04655' });
+  assert.equal(clash.status, 400);
 });
 
 });
