@@ -98,6 +98,26 @@ test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
   assert.equal(preview.status, 200);
   assert.equal(preview.data.setup, 246.5);
   assert.equal(preview.data.unitCost, 1666.43);
+
+  const byNumber = await api('GET', '/api/parts?q=ap04655&limit=5');
+  assert.equal(byNumber.status, 200);
+  assert.equal(byNumber.data.length, 1);
+  assert.equal(byNumber.data[0].number, 'AP04655');
+  const byName = await api('GET', '/api/parts?q=awm');
+  assert.ok(byName.data.some(row => row.number === 'AP04655'));
+  const none = await api('GET', '/api/parts?q=zzznomatch');
+  assert.deepEqual(none.data, []);
+  const allParts = await api('GET', '/api/parts');
+  assert.ok(allParts.data.length >= 1);
+
+  const sheetHit = await api('GET', '/api/stock?q=zan&limit=5');
+  assert.equal(sheetHit.data[0].sku, 'SHT-ZAN-1.6-1500-3000');
+  const groupHit = await api('GET', '/api/product-groups?q=sht-za');
+  assert.equal(groupHit.data[0].code, 'PG00026');
+  const stationHit = await api('GET', '/api/workstation-groups?q=fold');
+  assert.equal(stationHit.data[0].code, 'WCT00005');
+  const limited = await api('GET', '/api/workstation-groups?limit=2');
+  assert.equal(limited.data.length, 2);
 });
 
 test('a quote can create a part, then a second quote reuses it', async () => {
@@ -109,6 +129,9 @@ test('a quote can create a part, then a second quote reuses it', async () => {
 
   const customer = await api('POST', '/api/customers', { name: 'Heidelberg', company: 'Bayswater', email: 'cj@example.com' });
   assert.equal(customer.status, 200);
+  const customerHit = await api('GET', '/api/customers?q=bays');
+  assert.equal(customerHit.data.length, 1);
+  assert.equal(customerHit.data[0].id, customer.data.id);
 
   const created = await api('POST', '/api/quotes', {
     customer_id: customer.data.id,

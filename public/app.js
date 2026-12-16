@@ -145,30 +145,112 @@ async function loadDashboard() {
   } catch (err) { /* login handles auth */ }
 }
 
-function customerOptions(selected) {
-  if (!state.customers.length) return '<option value="">No customers yet</option>';
-  return state.customers.map(row => `<option value="${row.id}" ${Number(selected) === row.id ? 'selected' : ''}>${esc(customerOptionLabel(row))}</option>`).join('');
+function recordLabel(kind, id) {
+  if (id == null || id === '') return '';
+  const numId = Number(id);
+  if (kind === 'customer') {
+    const row = state.customers.find(item => item.id === numId);
+    return row ? customerOptionLabel(row) : '';
+  }
+  if (kind === 'part') {
+    const row = state.parts.find(item => item.id === numId);
+    return row ? (row.number + ' ' + row.name).trim() : '';
+  }
+  if (kind === 'stock') {
+    const row = state.stock.find(item => item.id === numId);
+    return row ? ((row.sku ? row.sku + ' ' : '') + row.name) : '';
+  }
+  if (kind === 'product-group') {
+    const row = state.productGroups.find(item => item.id === numId);
+    return row ? (row.code + ' ' + row.name).trim() : '';
+  }
+  if (kind === 'workstation') {
+    const row = state.groups.find(item => item.id === numId);
+    return row ? (row.code + ' ' + row.name).trim() : '';
+  }
+  return '';
 }
 
-function partOptions(selected, blankLabel) {
-  const chosen = selected ? Number(selected) : 0;
-  const blank = `<option value="" ${chosen ? '' : 'selected'}>${esc(blankLabel || 'None')}</option>`;
-  return blank + state.parts.map(part => `<option value="${part.id}" ${chosen === part.id ? 'selected' : ''}>${esc(part.number + ' ' + part.name)}</option>`).join('');
+async function searchRecords(kind, q) {
+  const query = '?q=' + encodeURIComponent(q || '') + '&limit=15';
+  if (kind === 'customer') {
+    const rows = await api('/customers' + query);
+    return rows.map(row => ({ id: row.id, label: customerOptionLabel(row), raw: row }));
+  }
+  if (kind === 'part') {
+    const rows = await api('/parts' + query);
+    return rows.map(row => ({ id: row.id, label: (row.number + ' ' + row.name).trim(), raw: row }));
+  }
+  if (kind === 'stock') {
+    const rows = await api('/stock' + query);
+    return rows.map(row => ({ id: row.id, label: ((row.sku ? row.sku + ' ' : '') + row.name).trim(), raw: row }));
+  }
+  if (kind === 'product-group') {
+    const rows = await api('/product-groups' + query);
+    return rows.map(row => ({ id: row.id, label: (row.code + ' ' + row.name).trim(), raw: row }));
+  }
+  if (kind === 'workstation') {
+    const rows = await api('/workstation-groups' + query);
+    return rows.map(row => ({ id: row.id, label: (row.code + ' ' + row.name).trim(), raw: row }));
+  }
+  return [];
 }
 
-function stockOptions(selected) {
-  const blank = '<option value="">Stock item</option>';
-  return blank + state.stock.map(item => `<option value="${item.id}" ${Number(selected) === item.id ? 'selected' : ''}>${esc(item.name)} (${aud(item.cost)})</option>`).join('');
+function onSearchPick(host, item) {
+  const kind = host.dataset.search;
+  const prefix = host.dataset.prefix;
+  const field = host.dataset.field;
+  const hiddenId = host.dataset.hiddenId;
+  if (hiddenId === 'q-customer' && state.quote) state.quote.customer_id = item ? item.id : '';
+  if (hiddenId === 'o-part') fillOrderTotal();
+  if (hiddenId === 'mo-part') {
+    const product = document.getElementById('mo-product');
+    if (product) product.value = item ? item.label : '';
+  }
+  if (field === 'part') {
+    pickPart(prefix, item ? item.id : '');
+    return;
+  }
+  if (!prefix || host.dataset.row == null || !field) return;
+  const draft = draftFor(prefix);
+  if (!draft) return;
+  const row = (field === 'stock_id' || field === 'product_group_id' ? draft.bomLines : draft.routingLines)[Number(host.dataset.row)];
+  if (!row) return;
+  row[field] = item ? item.id : '';
+  if (field === 'stock_id') {
+    const stock = item && item.raw ? item.raw : stockOf(row.stock_id);
+    if (stock) {
+      row.product_group_id = stock.product_group_id || '';
+      row.uom = stock.unit || row.uom || '';
+      const groupHost = document.getElementById(prefix + '-bom-' + host.dataset.row + '-group');
+      if (groupHost && groupHost._typeahead) groupHost._typeahead.set(row.product_group_id, recordLabel('product-group', row.product_group_id));
+      const uomEl = document.querySelector(`[data-prefix="${prefix}"][data-list="bomLines"][data-row="${host.dataset.row}"][data-bind="uom"]`);
+      if (uomEl) uomEl.value = row.uom;
+    }
+    refreshCosts(prefix);
+    return;
+  }
+  if (field === 'workstation_group_id') {
+    rerender(prefix);
+    return;
+  }
+  refreshCosts(prefix);
 }
 
-function productGroupOptions(selected, blankLabel) {
-  const blank = `<option value="">${esc(blankLabel || 'Product group')}</option>`;
-  return blank + state.productGroups.map(group => `<option value="${group.id}" ${Number(selected) === group.id ? 'selected' : ''}>${esc(group.code + ' ' + group.name)}</option>`).join('');
-}
-
-function workstationOptions(selected) {
-  const blank = '<option value="">Workstation group</option>';
-  return blank + state.groups.map(group => `<option value="${group.id}" ${Number(selected) === group.id ? 'selected' : ''}>${esc(group.code + ' ' + group.name)}</option>`).join('');
+function bindRecordSearches(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll('.typeahead-host').forEach(host => {
+    const kind = host.dataset.search;
+    const value = host.dataset.value || '';
+    Typeahead.mount(host, {
+      hiddenId: host.dataset.hiddenId || '',
+      value,
+      label: recordLabel(kind, value),
+      placeholder: kind === 'customer' ? 'Customer name or company' : kind === 'part' ? 'Part number or name' : kind === 'stock' ? 'Material code or name' : kind === 'product-group' ? 'Product group' : 'Workstation group',
+      search: q => searchRecords(kind, q),
+      onPick: item => onSearchPick(host, item),
+    });
+  });
 }
 
 async function loadCustomers() {
@@ -252,12 +334,6 @@ async function addCustomer() {
   } finally {
     if (button) button.disabled = false;
   }
-}
-
-async function loadCustomerSelect(id) {
-  await loadRefs();
-  const el = document.getElementById(id);
-  if (el) el.innerHTML = customerOptions(el.value);
 }
 
 function emptyBom() {
@@ -506,8 +582,8 @@ function bomTableHtml(draft, prefix) {
     const item = stockOf(line.stock_id);
     const extended = ((Number(line.quantity) || 0) * parentQty + (Number(line.fixed_quantity) || 0)) * (item ? Number(item.cost) || 0 : 0);
     return `<tr>
-      <td><select class="wide" id="${prefix}-bom-${index}-group" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="product_group_id">${productGroupOptions(line.product_group_id)}</select></td>
-      <td><select class="wide" id="${prefix}-bom-${index}-stock" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="stock_id">${stockOptions(line.stock_id)}</select></td>
+      <td><div class="typeahead-host" id="${prefix}-bom-${index}-group" data-search="product-group" data-prefix="${prefix}" data-row="${index}" data-field="product_group_id" data-value="${esc(line.product_group_id || '')}"></div></td>
+      <td><div class="typeahead-host" id="${prefix}-bom-${index}-stock" data-search="stock" data-prefix="${prefix}" data-row="${index}" data-field="stock_id" data-value="${esc(line.stock_id || '')}"></div></td>
       <td><input class="desc" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="notes" value="${esc(line.notes || '')}" placeholder="Notes"></td>
       <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="uom" value="${esc(line.uom || '')}" placeholder="UoM"></td>
       <td><input id="${prefix}-bom-${index}-qty" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="quantity" data-kind="number" type="number" step="any" value="${esc(line.quantity)}"></td>
@@ -528,7 +604,7 @@ function routingTableHtml(draft, prefix) {
     const overridden = line.fixed_override || line.variable_override;
     const laser = group && group.laser ? laserPanel(line, prefix, index) : '';
     return `<tr>
-      <td><select class="wide" id="${prefix}-rt-${index}-group" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="workstation_group_id" data-rerender="1">${workstationOptions(line.workstation_group_id)}</select>
+      <td><div class="typeahead-host" id="${prefix}-rt-${index}-group" data-search="workstation" data-prefix="${prefix}" data-row="${index}" data-field="workstation_group_id" data-value="${esc(line.workstation_group_id || '')}"></div>
         ${group ? `<div class="tag ${group.type === 'subcontract' ? 'subcontract' : 'in-house'}">${esc(group.type)}</div>` : ''}</td>
       <td><input class="desc" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="description" value="${esc(line.description || '')}" placeholder="Operation"></td>
       <td><input id="${prefix}-rt-${index}-setup" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="setup_min" data-kind="number" type="number" step="any" value="${esc(line.setup_min)}"></td>
@@ -653,6 +729,7 @@ function renderPartEditor() {
     ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
     ${breakdownHtml('part', net, false)}
   </div>`;
+  bindRecordSearches(document.getElementById('part-editor'));
   refreshCosts('part');
 }
 
@@ -767,7 +844,7 @@ function renderQuote() {
   root.innerHTML = `<div class="editor">
     <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2></div>
     <div class="inline-row">
-      <label class="field"><span>Customer</span><select id="q-customer" data-bind="customer">${customerOptions(quote.customer_id)}</select></label>
+      <label class="field"><span>Customer</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-value="${esc(quote.customer_id || '')}"></div></label>
       <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
     </div>
     <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
@@ -781,17 +858,15 @@ function renderQuote() {
     <p class="hint">Saving stores the part, its BOM and its routing, so the next quote or order can pick the same part. Setup on the routing is spread across this line's quantity.</p>
   </div>`;
   renderQuoteLines();
+  bindRecordSearches(root.querySelector('.inline-row'));
 }
 
 function renderQuoteLines() {
   const root = document.getElementById('quote-lines-root');
   if (!root || !state.quote) return;
   root.innerHTML = state.quote.lines.map((line, index) => quoteLineHtml(line, index)).join('');
-  state.quote.lines.forEach((line, index) => {
-    const select = document.querySelector(`[data-prefix="ql-${index}"][data-pick="part"]`);
-    if (select) select.value = line.part_id ? String(line.part_id) : '';
-    refreshCosts('ql-' + index);
-  });
+  bindRecordSearches(root);
+  state.quote.lines.forEach((line, index) => refreshCosts('ql-' + index));
   const total = document.getElementById('quote-total');
   if (total) total.textContent = aud(state.quote.lines.reduce((sum, line) => sum + lineCost(line).lineTotal, 0));
 }
@@ -803,7 +878,8 @@ function quoteLineHtml(line, index) {
   return `<article class="line-card" data-testid="quote-line-${index}">
     <div class="row-actions">
       <strong>Line ${index + 1}</strong>
-      <label class="field"><span>Part</span><select data-prefix="${prefix}" data-pick="part">${partOptions(line.part_id, 'Create new part')}</select></label>
+      <label class="field"><span>Part</span><div class="typeahead-host" data-search="part" data-prefix="${prefix}" data-field="part" data-value="${esc(line.part_id || '')}"></div></label>
+      <button type="button" class="btn-small btn-secondary" data-action="clear-part" data-prefix="${prefix}">New part</button>
       <label class="field"><span>Quantity</span>${inputHtml(prefix, 'quantity', line.quantity, { kind: 'number', id: prefix + '-qty' })}</label>
       <button type="button" class="btn-small btn-secondary" data-action="toggle-line" data-prefix="${prefix}">${line.expanded ? 'Hide BOM & routing' : 'Show BOM & routing'}</button>
       <button type="button" class="btn-small btn-danger" data-action="remove-quote-line" data-prefix="${prefix}">Remove line</button>
@@ -1067,8 +1143,11 @@ async function saveCustomerFromModal() {
     if (!created) return;
     if (!state.customers.some(row => row.id === created.id)) state.customers.push(created);
     if (state.quote && customerModalSelectId === 'q-customer') state.quote.customer_id = created.id;
-    const select = document.getElementById(customerModalSelectId);
-    if (select) select.innerHTML = customerOptions(created.id);
+    const host = document.getElementById('q-customer-search');
+    if (host && host._typeahead) {
+      host.dataset.value = String(created.id);
+      host._typeahead.set(created.id, customerOptionLabel(created));
+    }
     closeCustomerModal();
     status('Added customer ' + created.name);
   } finally {
@@ -1149,6 +1228,7 @@ async function onClick(event) {
       status('Quote deleted');
       return loadQuotes();
     }
+    if (action === 'clear-part') return pickPart(prefix, '');
     if (action === 'save-quote') return saveQuote();
     if (action === 'add-quote-line') {
       state.quote.lines.push(emptyLine());
@@ -1356,8 +1436,6 @@ async function addGroup() {
 async function loadStock() {
   try {
     await loadRefs();
-    const groupSelect = document.getElementById('s-group');
-    if (groupSelect) groupSelect.innerHTML = productGroupOptions(groupSelect.value, 'No product group');
     document.querySelector('#stock-table tbody').innerHTML = state.stock.map(item => `<tr>
       <td>${esc(item.name)}</td><td>${esc(item.sku || '')}</td><td>${esc(item.product_group_code ? item.product_group_code + ' ' + (item.product_group_name || '') : '')}</td>
       <td>${aud(item.cost || 0)}</td><td>${esc(item.on_hand)}</td><td>${esc(item.location || '')}</td>
@@ -1371,7 +1449,9 @@ async function loadStock() {
 function showAddStock() {
   state.editingStockId = null;
   document.getElementById('add-stock-form').classList.remove('hidden');
-  document.getElementById('s-group').innerHTML = productGroupOptions('', 'No product group');
+  const host = document.getElementById('s-group-search');
+  if (host) host.dataset.value = '';
+  bindRecordSearches(document.getElementById('add-stock-form'));
 }
 
 function editStock(id) {
@@ -1385,7 +1465,9 @@ function editStock(id) {
   document.getElementById('s-cost').value = item.cost || 0;
   document.getElementById('s-unit').value = item.unit || 'pcs';
   document.getElementById('s-location').value = item.location || 'Main';
-  document.getElementById('s-group').innerHTML = productGroupOptions(item.product_group_id, 'No product group');
+  const host = document.getElementById('s-group-search');
+  if (host) host.dataset.value = item.product_group_id || '';
+  bindRecordSearches(document.getElementById('add-stock-form'));
 }
 
 async function addStock() {
@@ -1425,9 +1507,12 @@ async function loadOrders() {
 
 async function showAddOrder() {
   document.getElementById('add-order-form').classList.remove('hidden');
-  await loadCustomerSelect('o-customer');
   await loadRefs();
-  document.getElementById('o-part').innerHTML = partOptions('', 'No part');
+  ['o-customer-search', 'o-part-search'].forEach(id => {
+    const host = document.getElementById(id);
+    if (host) host.dataset.value = '';
+  });
+  bindRecordSearches(document.getElementById('add-order-form'));
 }
 
 async function fillOrderTotal() {
@@ -1462,7 +1547,12 @@ async function loadInvoices() {
   document.querySelector('#invoices-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.invoice_number)}</td><td>${esc(row.customer_name || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
 }
 
-function showAddInvoice() { document.getElementById('add-invoice-form').classList.remove('hidden'); loadCustomerSelect('i-customer'); }
+function showAddInvoice() {
+  document.getElementById('add-invoice-form').classList.remove('hidden');
+  const host = document.getElementById('i-customer-search');
+  if (host) host.dataset.value = '';
+  bindRecordSearches(document.getElementById('add-invoice-form'));
+}
 
 async function addInvoice() {
   await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0 }) });
@@ -1491,7 +1581,9 @@ async function loadMOs() {
 async function showAddMO() {
   document.getElementById('add-mo-form').classList.remove('hidden');
   await loadRefs();
-  document.getElementById('mo-part').innerHTML = partOptions('', 'No part');
+  const host = document.getElementById('mo-part-search');
+  if (host) host.dataset.value = '';
+  bindRecordSearches(document.getElementById('add-mo-form'));
 }
 
 async function addMO() {

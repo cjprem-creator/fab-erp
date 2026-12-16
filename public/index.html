@@ -100,8 +100,8 @@
         <h1>Orders</h1>
         <button onclick="showAddOrder()">+ New</button>
         <div id="add-order-form" class="hidden form-box">
-          <select id="o-customer"></select>
-          <select id="o-part"></select>
+          <label class="field"><span>Customer</span><div id="o-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="o-customer"></div></label>
+          <label class="field"><span>Part</span><div id="o-part-search" class="typeahead-host" data-search="part" data-hidden-id="o-part"></div></label>
           <input id="o-qty" type="number" value="1" min="1" step="any" placeholder="Qty">
           <input id="o-total" type="number" step="0.01" placeholder="Total">
           <input id="o-due" type="date">
@@ -113,7 +113,7 @@
         <h1>Invoices</h1>
         <button onclick="showAddInvoice()">+ New</button>
         <div id="add-invoice-form" class="hidden form-box">
-          <select id="i-customer"></select>
+          <label class="field"><span>Customer</span><div id="i-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="i-customer"></div></label>
           <input id="i-total" type="number" placeholder="Total">
           <button onclick="addInvoice()">Save</button>
         </div>
@@ -135,7 +135,7 @@
             <option value="mm">mm</option>
             <option value="m2">m2</option>
           </select>
-          <select id="s-group"></select>
+          <label class="field"><span>Product group</span><div id="s-group-search" class="typeahead-host" data-search="product-group" data-hidden-id="s-group"></div></label>
           <input id="s-location" placeholder="Location" value="Main">
           <button type="button" onclick="addStock()">Save</button>
         </div>
@@ -164,7 +164,7 @@
         <h1>Production</h1>
         <button onclick="showAddMO()">+ New MO</button>
         <div id="add-mo-form" class="hidden form-box">
-          <select id="mo-part"></select>
+          <label class="field"><span>Part</span><div id="mo-part-search" class="typeahead-host" data-search="part" data-hidden-id="mo-part"></div></label>
           <input id="mo-product" placeholder="Product">
           <input id="mo-qty" type="number" value="1">
           <button onclick="addMO()">Save</button>
@@ -207,6 +207,7 @@
     </div>
   <script src="customer-validation.js"></script>
   <script src="costing.js"></script>
+  <script src="typeahead.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
