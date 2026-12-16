@@ -1,6 +1,6 @@
 # APRP
 
-Metal fabrication ERP. Weights are kilograms and lengths are millimetres. Quotes are built from parts. Each part has a BOM and a routing, and the sell price rolls up from material, labour, subcontract and setup.
+Metal fabrication ERP. Weights are kilograms and lengths are millimetres. Quotes are built from parts and numbered GRQ190000, GRQ190001, and so on. The prefix and start are on the Rates page. Each part has a BOM and a routing, and the sell price rolls up from material, labour, subcontract and setup.
 
 ## Database
 

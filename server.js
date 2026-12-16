@@ -80,9 +80,9 @@ async function withDb(res, fn) {
   res.status = (code) => { statusCode = code; return res; };
   const restore = () => { res.json = sendJson; res.status = sendStatus; };
   try {
-    await store.withData(async data => {
+    await store.withData(async (data, client) => {
       records.ensureShape(data);
-      await fn(data);
+      await fn(data, client);
     });
     restore();
     if (payload !== undefined) sendStatus(statusCode).json(payload);
@@ -432,9 +432,34 @@ app.get('/api/quotes/:id', authenticate, async (req, res) => {
   });
 });
 
+app.get('/api/settings/quote-numbers', authenticate, async (req, res) => {
+  try {
+    const client = await store.getPool().connect();
+    try {
+      const settings = await store.quoteNumberSettings(client);
+      const upcoming = await store.query('SELECT last_value, is_called FROM quote_number_seq');
+      const next = upcoming.rows[0].is_called ? Number(upcoming.rows[0].last_value) + 1 : Number(upcoming.rows[0].last_value);
+      res.json({ prefix: settings.prefix, start: settings.start, next });
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.put('/api/settings/quote-numbers', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const start = Number(req.body && req.body.start);
+    const saved = await store.saveQuoteNumberSettings(client, req.body && req.body.prefix, start);
+    res.json(saved);
+  });
+});
+
 app.post('/api/quotes', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const quote = records.saveQuote(data, null, req.body || {}, req.user.username);
+  await withDb(res, async (data, client) => {
+    const quoteNumber = await store.allocateQuoteNumber(client);
+    const quote = records.saveQuote(data, null, req.body || {}, req.user.username, quoteNumber);
     res.json(records.presentQuote(data, quote));
   });
 });

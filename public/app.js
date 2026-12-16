@@ -1262,7 +1262,27 @@ async function loadRates() {
   try {
     await loadRefs();
     document.querySelector('#rates-table tbody').innerHTML = state.rates.map(rate => `<tr><td>${esc(rate.name)}</td><td><input type="number" step="any" value="${esc(rate.value)}" id="rate-${rate.id}" style="width:100px"></td><td>${esc(rate.unit)}</td><td><button type="button" onclick="updateRate(${rate.id})">Save</button></td></tr>`).join('');
+    const numbering = await api('/settings/quote-numbers');
+    document.getElementById('quote-prefix').value = numbering.prefix;
+    document.getElementById('quote-start').value = numbering.start;
+    document.getElementById('quote-next').textContent = 'Next quote: ' + numbering.prefix + numbering.next;
     renderGroups();
+  } catch (err) { status(err.message, true); }
+}
+
+async function saveQuoteNumbers() {
+  try {
+    const saved = await api('/settings/quote-numbers', {
+      method: 'PUT',
+      body: JSON.stringify({
+        prefix: document.getElementById('quote-prefix').value,
+        start: Number(document.getElementById('quote-start').value),
+      }),
+    });
+    document.getElementById('quote-prefix').value = saved.prefix;
+    document.getElementById('quote-start').value = saved.start;
+    document.getElementById('quote-next').textContent = 'Next quote: ' + saved.prefix + saved.next;
+    status('Quote numbers saved. Next is ' + saved.prefix + saved.next);
   } catch (err) { status(err.message, true); }
 }
 

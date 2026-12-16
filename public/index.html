@@ -175,6 +175,14 @@
         <h1>Rates</h1>
         <p class="hint">Laser and material rates feed AP Laser estimates and reference costs. Workstation groups below are the hourly rates used by routings.</p>
         <table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table>
+        <h2>Quote numbers</h2>
+        <p class="hint">New quotes are the prefix plus the next number, with no dash. Quotes that already have a number keep it. The next number is the start, or one past the highest quote that already uses this prefix.</p>
+        <div class="form-box inline-form">
+          <label class="field"><span>Prefix</span><input id="quote-prefix" value="GRQ" autocomplete="off"></label>
+          <label class="field"><span>Start</span><input id="quote-start" type="number" step="1" min="0" value="190000"></label>
+          <button type="button" onclick="saveQuoteNumbers()">Save</button>
+        </div>
+        <p class="hint" id="quote-next"></p>
         <h2>Workstation groups</h2>
         <div id="groups-editor"></div>
       </section>

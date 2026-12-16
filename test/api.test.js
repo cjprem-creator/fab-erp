@@ -135,6 +135,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
     }],
   });
   assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.quote_number, 'GRQ190000');
   const line = created.data.items[0];
   // Per unit at qty 2: material 107.30, labour 60 (30 min at $120), subcontract 25, setup 120/2 = 60.
   assert.equal(line.material, 107.3);
@@ -155,6 +156,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
   assert.equal(reopened.data.items[0].part.bom.lines[0].notes, 'zinc');
   assert.equal(reopened.data.items[0].live.unit_cost, 252.3);
   assert.equal(reopened.data.total, 630.76);
+  assert.equal(reopened.data.quote_number, 'GRQ190000');
 
   const reused = await api('POST', '/api/quotes', {
     customer_id: customer.data.id,
@@ -162,6 +164,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
     lines: [{ part_id: line.part.id, quantity: 1, pricing_mode: 'markup', markup_pct: 0 }],
   });
   assert.equal(reused.status, 200, JSON.stringify(reused.data));
+  assert.equal(reused.data.quote_number, 'GRQ190001');
   // Qty 1 keeps the full setup on the unit: material 107.30, labour 60, subcontract 25, setup 120.
   assert.equal(reused.data.items[0].material, 107.3);
   assert.equal(reused.data.items[0].labour, 60);
@@ -266,6 +269,40 @@ test('pounds and inches convert once to kilograms and millimetres', async () => 
   const fallback = await store.query(`SELECT column_default FROM information_schema.columns
     WHERE table_name = 'parts' AND column_name = 'weight_unit'`);
   assert.match(fallback.rows[0].column_default, /kg/);
+});
+
+test('quote numbers are GRQ190000 and stay unique under concurrent saves', async () => {
+  const { store } = require('../server');
+  await store.query(`INSERT INTO quotes (id, quote_number, status, total, notes)
+    VALUES (9001, 'Q-00042', 'draft', 0, 'legacy')
+    ON CONFLICT (id) DO UPDATE SET quote_number = 'Q-00042'`);
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const body = {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 1, pricing_mode: 'markup', markup_pct: 0 }],
+  };
+  const [first, second] = await Promise.all([
+    api('POST', '/api/quotes', body),
+    api('POST', '/api/quotes', body),
+  ]);
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(second.status, 200, JSON.stringify(second.data));
+  assert.notEqual(first.data.quote_number, second.data.quote_number);
+  assert.match(first.data.quote_number, /^GRQ\d+$/);
+  assert.match(second.data.quote_number, /^GRQ\d+$/);
+  assert.equal(first.data.quote_number.includes('-'), false);
+  const legacy = await store.query(`SELECT quote_number FROM quotes WHERE id = 9001`);
+  assert.equal(legacy.rows[0].quote_number, 'Q-00042');
+  const settings = await api('PUT', '/api/settings/quote-numbers', { prefix: 'XX', start: 300000 });
+  assert.equal(settings.status, 200, JSON.stringify(settings.data));
+  assert.equal(settings.data.prefix, 'XX');
+  assert.equal(settings.data.next, 300000);
+  const jumped = await api('POST', '/api/quotes', body);
+  assert.equal(jumped.data.quote_number, 'XX300000');
+  const kept = await api('GET', '/api/quotes');
+  assert.ok(kept.data.some(row => row.quote_number === 'GRQ190000'));
+  assert.ok(kept.data.some(row => row.quote_number === 'Q-00042'));
 });
 
 });
