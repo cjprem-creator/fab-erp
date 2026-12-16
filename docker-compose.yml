@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: fab
+      POSTGRES_PASSWORD: fab
+      POSTGRES_DB: fab
+    ports:
+      - "5432:5432"
+    volumes:
+      - fab-pg:/var/lib/postgresql/data
+
+volumes:
+  fab-pg:
