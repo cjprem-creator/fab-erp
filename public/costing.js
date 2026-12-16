@@ -86,6 +86,31 @@
     return best ? best.price : null;
   }
 
+  function leadDays(offer) {
+    if (!offer || offer.lead_time_days == null || offer.lead_time_days === '') return Infinity;
+    const days = Number(offer.lead_time_days);
+    return Number.isFinite(days) ? days : Infinity;
+  }
+
+  // Lowest unit price. Equal prices keep the shorter lead time.
+  function cheapestSupplier(stock) {
+    const offers = ((stock && stock.suppliers) || []).filter(row => row && row.price != null && row.price !== '' && Number.isFinite(Number(row.price)));
+    if (!offers.length) return null;
+    return offers.slice().sort((a, b) => {
+      const price = num(a.price) - num(b.price);
+      if (Math.abs(price) > 1e-9) return price;
+      const lead = leadDays(a) - leadDays(b);
+      if (lead) return lead;
+      return (Number(a.id) || 0) - (Number(b.id) || 0);
+    })[0];
+  }
+
+  function materialUnitCost(stock) {
+    const best = cheapestSupplier(stock);
+    if (best) return { unitCost: num(best.price), source: 'supplier', supplier_id: Number(best.supplier_id) || null };
+    return { unitCost: stock ? num(stock.cost) : 0, source: 'stock', supplier_id: null };
+  }
+
   function quoteLineCost(input) {
     const src = input || {};
     const qtyNum = Number(src.qty);
@@ -99,7 +124,8 @@
     let rawMaterial = 0;
     const materials = bomLines.map((line, index) => {
       const stock = lookup(stockById, line && line.stock_id);
-      const unitCost = stock ? num(stock.cost) : 0;
+      const priced = materialUnitCost(stock);
+      const unitCost = priced.unitCost;
       const per = num(line && line.quantity);
       const fixed = num(line && line.fixed_quantity);
       const extended = (per * billQty + fixed) * unitCost;
@@ -108,6 +134,8 @@
         index,
         stock_id: line && line.stock_id,
         unitCost,
+        source: priced.source,
+        supplier_id: priced.supplier_id,
         per,
         fixed,
         lineTotal: round2(extended),
@@ -202,6 +230,8 @@
     operationCost,
     priceLine,
     quoteLineCost,
+    cheapestSupplier,
+    materialUnitCost,
     sellingPriceForQty,
     apLaserEstimate,
   };

@@ -603,4 +603,115 @@ test('an existing one-line order is kept and a quote can become an order', async
   assert.equal(multi.data.total, 20);
 });
 
+test('a procured material keeps supplier prices and a purchase order uses the cheapest', async () => {
+  const alpha = await api('POST', '/api/suppliers', { name: 'Alpha Plate' });
+  const beta = await api('POST', '/api/suppliers', { name: 'Beta Plate' });
+  assert.equal(alpha.status, 200);
+  assert.equal(beta.status, 200);
+  const created = await api('POST', '/api/stock', { name: 'Test zinc sheet', sku: 'SHT-TEST-1', unit: 'sht', cost: 50, on_hand: 3 });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.procured, false);
+  assert.equal(created.data.effective_cost, 50);
+  const saved = await api('PUT', '/api/stock/' + created.data.id, {
+    procured: true,
+    suppliers: [
+      { supplier_id: alpha.data.id, price: 40, lead_time_days: 12, supplier_part_no: 'A-1', moq: 2 },
+      { supplier_id: beta.data.id, price: 40, lead_time_days: 4, supplier_part_no: 'B-9', moq: 1 },
+    ],
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.procured, true);
+  assert.equal(saved.data.suppliers.length, 2);
+  assert.equal(saved.data.effective_cost, 40);
+  assert.equal(saved.data.cost_source, 'supplier');
+  assert.equal(saved.data.cheapest_supplier_id, beta.data.id);
+  const again = await api('GET', '/api/stock/' + created.data.id);
+  assert.equal(again.data.suppliers.find(row => row.supplier_id === beta.data.id).lead_time_days, 4);
+  assert.equal(again.data.suppliers.find(row => row.supplier_id === alpha.data.id).supplier_part_no, 'A-1');
+  const duplicate = await api('PUT', '/api/stock/' + created.data.id, {
+    suppliers: [
+      { supplier_id: alpha.data.id, price: 10 },
+      { supplier_id: alpha.data.id, price: 11 },
+    ],
+  });
+  assert.equal(duplicate.status, 400);
+  const kept = await api('GET', '/api/stock/' + created.data.id);
+  assert.equal(kept.data.suppliers.length, 2);
+
+  const lowered = await api('PUT', '/api/stock/' + created.data.id, {
+    procured: true,
+    suppliers: [
+      { supplier_id: alpha.data.id, price: 30, lead_time_days: 6, supplier_part_no: 'A-1', moq: 2 },
+      { supplier_id: beta.data.id, price: 22, lead_time_days: 9, supplier_part_no: 'B-9', moq: 1 },
+    ],
+  });
+  assert.equal(lowered.status, 200);
+  const part = await api('POST', '/api/parts', {
+    name: 'Priced plate part',
+    bom: { lines: [{ stock_id: created.data.id, quantity: 2, fixed_quantity: 0 }] },
+  });
+  assert.equal(part.status, 200, JSON.stringify(part.data));
+  assert.equal(part.data.cost_breakdown.material, 44);
+
+  const auto = await api('POST', '/api/purchase-orders', {
+    lines: [{ stock_id: created.data.id, quantity: 3 }],
+  });
+  assert.equal(auto.status, 200, JSON.stringify(auto.data));
+  assert.equal(auto.data.supplier_id, beta.data.id);
+  assert.equal(auto.data.lines[0].unit_price, 22);
+  assert.equal(auto.data.lines[0].line_total, 66);
+  assert.equal(auto.data.total, 66);
+  assert.equal(auto.data.lines[0].supplier_part_no, 'B-9');
+  assert.equal(auto.data.cheaper.length, 0);
+
+  const dearer = await api('POST', '/api/purchase-orders', {
+    supplier_id: alpha.data.id,
+    lines: [{ stock_id: created.data.id, quantity: 2 }],
+  });
+  assert.equal(dearer.status, 200, JSON.stringify(dearer.data));
+  assert.equal(dearer.data.lines[0].unit_price, 30);
+  assert.equal(dearer.data.total, 60);
+  assert.equal(dearer.data.cheaper[0].supplier_id, beta.data.id);
+  assert.equal(dearer.data.cheaper[0].price, 22);
+
+  const other = await api('POST', '/api/stock', { name: 'Other plate', sku: 'SHT-TEST-2', unit: 'sht', cost: 15 });
+  await api('PUT', '/api/stock/' + other.data.id, {
+    procured: true,
+    suppliers: [{ supplier_id: alpha.data.id, price: 9, lead_time_days: 2 }],
+  });
+  const split = await api('POST', '/api/purchase-orders', {
+    lines: [
+      { stock_id: created.data.id, quantity: 1 },
+      { stock_id: other.data.id, quantity: 1 },
+    ],
+  });
+  assert.equal(split.status, 200, JSON.stringify(split.data));
+  assert.equal(split.data.supplier_id, beta.data.id);
+  assert.equal(split.data.groups.length, 2);
+  assert.equal(split.data.lines[1].unit_price, 9);
+
+  const hidden = await api('PUT', '/api/stock/' + created.data.id, { procured: false });
+  assert.equal(hidden.status, 200);
+  assert.equal(hidden.data.procured, false);
+  assert.equal(hidden.data.suppliers.length, 2);
+
+  const { store } = require('../server');
+  const before = await store.query('SELECT count(*)::int AS n FROM stock_items');
+  await store.migrate();
+  await store.migrate();
+  const after = await store.query('SELECT count(*)::int AS n FROM stock_items');
+  assert.equal(after.rows[0].n, before.rows[0].n);
+  const prices = await store.query('SELECT count(*)::int AS n FROM material_suppliers WHERE stock_id = $1', [created.data.id]);
+  assert.equal(prices.rows[0].n, 2);
+
+  const orders = await api('GET', '/api/manufacturing-orders');
+  assert.equal(orders.status, 200);
+  const made = await api('POST', '/api/manufacturing-orders', { part_id: part.data.id, quantity: 2 });
+  assert.equal(made.status, 200);
+  const listed = await api('GET', '/api/manufacturing-orders');
+  const mo = listed.data.find(row => row.id === made.data.id);
+  assert.equal(mo.materials[0].stock_id, created.data.id);
+  assert.equal(mo.materials[0].sku, 'SHT-TEST-1');
+});
+
 });

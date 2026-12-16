@@ -38,6 +38,15 @@ function stockOf(id) {
   return state.stock.find(row => row.id === Number(id)) || null;
 }
 
+function stockLabel(item) {
+  if (!item) return '';
+  return ((item.sku ? item.sku + ' ' : '') + (item.name || '')).trim();
+}
+
+function supplierById(id) {
+  return (state.suppliers || []).find(row => row.id === Number(id)) || null;
+}
+
 function rateValue(name) {
   const rate = state.rates.find(row => row.name === name);
   return rate ? Number(rate.value) : null;
@@ -232,6 +241,29 @@ function onSearchPick(host, item) {
   if (hiddenId === 'mo-part') {
     const product = document.getElementById('mo-product');
     if (product) product.value = item ? item.label : '';
+    const part = item && item.raw ? item.raw : (item ? state.parts.find(row => row.id === Number(item.id)) : null);
+    renderMoMaterials(part);
+  }
+  if (hiddenId === 'po-supplier' && state.poDraft) {
+    readPoLines();
+    state.poDraft.supplier_id = item ? Number(item.id) : '';
+    repricePoForSupplier();
+    renderPoLines();
+    return;
+  }
+  if (field === 'po-material' && state.poDraft) {
+    readPoLines();
+    const line = state.poDraft.lines[Number(host.dataset.row)];
+    if (!line) return;
+    line.stock_id = item ? Number(item.id) : '';
+    if (item) fillPoLinePrice(line, true);
+    renderPoLines();
+    return;
+  }
+  if (field === 'material-supplier' && state.materialDraft) {
+    const row = state.materialDraft.suppliers[Number(host.dataset.row)];
+    if (row) row.supplier_id = item ? Number(item.id) : '';
+    return;
   }
   if (field === 'part') {
     pickPart(prefix, item ? item.id : '');
@@ -749,10 +781,13 @@ function bomTableHtml(draft, prefix) {
   const parentQty = Number(draft.quantity) > 0 ? Number(draft.quantity) : 1;
   const rows = (draft.bomLines || []).map((line, index) => {
     const item = stockOf(line.stock_id);
-    const extended = ((Number(line.quantity) || 0) * parentQty + (Number(line.fixed_quantity) || 0)) * (item ? Number(item.cost) || 0 : 0);
+    const priced = Costing.materialUnitCost(item);
+    const extended = ((Number(line.quantity) || 0) * parentQty + (Number(line.fixed_quantity) || 0)) * priced.unitCost;
+    const sourceNote = priced.source === 'supplier' ? ' <span class="hint">lowest supplier price</span>' : '';
     return `<tr>
       <td><div class="typeahead-host" id="${prefix}-bom-${index}-group" data-search="product-group" data-prefix="${prefix}" data-row="${index}" data-field="product_group_id" data-value="${esc(line.product_group_id || '')}"></div></td>
-      <td><div class="typeahead-host" id="${prefix}-bom-${index}-stock" data-search="stock" data-prefix="${prefix}" data-row="${index}" data-field="stock_id" data-value="${esc(line.stock_id || '')}"></div></td>
+      <td><div class="typeahead-host" id="${prefix}-bom-${index}-stock" data-search="stock" data-prefix="${prefix}" data-row="${index}" data-field="stock_id" data-value="${esc(line.stock_id || '')}"></div>
+        <div id="${prefix}-bom-${index}-link">${item ? recordAnchor('stock', item.id, stockLabel(item)) + sourceNote : ''}</div></td>
       <td><input class="desc" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="notes" value="${esc(line.notes || '')}" placeholder="Notes"></td>
       <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="uom" value="${esc(line.uom || '')}" placeholder="UoM"></td>
       <td><input id="${prefix}-bom-${index}-qty" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="quantity" data-kind="number" type="number" step="any" value="${esc(line.quantity)}"></td>
@@ -816,10 +851,21 @@ function laserPanel(line, prefix, index) {
   </div>`;
 }
 
+function materialSourceHtml(cost) {
+  const bits = (cost.materials || []).filter(row => row.source === 'supplier' && row.stock_id).map(row => {
+    const item = stockOf(row.stock_id);
+    const unit = item && item.unit ? item.unit : 'unit';
+    return recordAnchor('stock', row.stock_id, item ? stockLabel(item) : 'Material') + ' lowest supplier price ' + aud(row.unitCost) + '/' + esc(unit);
+  });
+  return bits.join(' · ');
+}
+
 function breakdownHtml(prefix, cost, withSell) {
   const test = name => prefix.indexOf('ql-') === 0 ? ` data-testid="${prefix}-${name}"` : '';
+  const source = materialSourceHtml(cost);
   return `<div class="breakdown" id="${prefix}-costs">
     <span>Material</span><span class="right" id="${prefix}-material"${test('material')}>${aud(cost.material)}</span>
+    <div class="span-2 hint" id="${prefix}-material-notes">${source}</div>
     <span>Labour / ops</span><span class="right" id="${prefix}-labour"${test('labour')}>${aud(cost.labour)}</span>
     <span>Subcontract</span><span class="right" id="${prefix}-subcontract"${test('subcontract')}>${aud(cost.subcontract)}</span>
     <span>Setup amortised</span><span class="right" id="${prefix}-setup"${test('setup')}>${aud(cost.setup)}</span>
@@ -1123,8 +1169,8 @@ function openRecordView(hash, label) {
   const modal = document.getElementById('view-modal');
   const frame = document.getElementById('view-frame');
   if (!modal || !frame) return;
-  const kind = (String(hash).match(/^#(part|bom|routing)/) || [])[1] || 'part';
-  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing' };
+  const kind = (String(hash).match(/^#(part|bom|routing|stock)/) || [])[1] || 'part';
+  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material' };
   document.getElementById('view-modal-title').textContent = label || titles[kind];
   frame.src = '/?embed=1' + hash;
   modal.classList.remove('hidden');
@@ -1155,11 +1201,23 @@ async function openRecordEditor(kind, partId) {
 }
 
 async function openFromHash() {
-  const match = String(location.hash || '').match(/^#(part|bom|routing|customer)\/(\d+)$/);
+  const match = String(location.hash || '').match(/^#(part|bom|routing|customer|stock)\/(\d+)$/);
   if (!match || !token) return;
   const kind = match[1];
   const id = match[2];
   closeRecordModal();
+  if (kind === 'stock') {
+    await loadRefs();
+    if (isEmbed()) {
+      showSection('stock');
+      renderStockRecord(Number(id));
+      return;
+    }
+    showSection('stock');
+    const item = stockOf(id);
+    openRecordView('#stock/' + id, item ? stockLabel(item) : 'Material');
+    return;
+  }
   if (kind === 'customer') {
     showSection('customers');
     await loadCustomers();
@@ -1194,7 +1252,7 @@ function quoteLineHtml(line, index) {
       ${partFieldsHtml(line, prefix)}
       ${bomRoutingHtml(line, prefix)}
     </div>
-    <p class="hint">Cost at quantity ${cost.qty || 0}. Material is the BOM. Labour is in-house variable cost. Subcontract is the vendor cost. Setup is fixed cost ÷ quantity.</p>
+    <p class="hint">Cost at quantity ${cost.qty || 0}. Material is the BOM. When a material has supplier prices, the lowest one is used. Labour is in-house variable cost. Subcontract is the vendor cost. Setup is fixed cost ÷ quantity.</p>
     ${breakdownHtml(prefix, cost, true)}
     <div class="price-row">
       <label>Markup %<input id="${prefix}-markup" data-prefix="${prefix}" data-bind="markup_pct" data-kind="number" type="number" step="0.01" value="${esc(line.markup_pct)}"></label>
@@ -1215,6 +1273,8 @@ function refreshCosts(prefix) {
     if (el) el.textContent = text;
   };
   set('material', aud(cost.material));
+  const notes = document.getElementById(prefix + '-material-notes');
+  if (notes) notes.innerHTML = materialSourceHtml(cost);
   set('labour', aud(cost.labour));
   set('subcontract', aud(cost.subcontract));
   set('setup', aud(cost.setup));
@@ -1231,6 +1291,12 @@ function refreshCosts(prefix) {
     const cell = document.getElementById(`${prefix}-bom-${index}-ext`);
     const mat = (cost.materials || []).find(row => row.index === index);
     if (cell && mat) cell.textContent = aud(mat.lineTotal);
+    const link = document.getElementById(`${prefix}-bom-${index}-link`);
+    if (link) {
+      const item = stockOf(line.stock_id);
+      const note = mat && mat.source === 'supplier' ? ' <span class="hint">lowest supplier price</span>' : '';
+      link.innerHTML = item ? recordAnchor('stock', item.id, stockLabel(item)) + note : '';
+    }
   });
   (draft.routingLines || []).forEach((line, index) => {
     const op = (cost.operations || [])[index];
@@ -1755,6 +1821,25 @@ async function onClick(event) {
   const draft = prefix ? draftFor(prefix) : null;
   try {
     if (action === 'save-typeahead-create') return saveTypeaheadCreate();
+    if (action === 'save-material') return saveMaterialRecord();
+    if (action === 'add-material-supplier' && state.materialDraft) {
+      readMaterialDraft();
+      state.materialDraft.suppliers.push(emptySupplierPrice());
+      paintStockRecord();
+      return;
+    }
+    if (action === 'remove-material-supplier' && state.materialDraft) {
+      readMaterialDraft();
+      state.materialDraft.suppliers.splice(Number(button.dataset.row), 1);
+      paintStockRecord();
+      return;
+    }
+    if (action === 'remove-po-line' && state.poDraft) {
+      readPoLines();
+      state.poDraft.lines.splice(Number(button.dataset.row), 1);
+      renderPoLines();
+      return;
+    }
     if (action === 'copy-path') {
       const text = button.dataset.path || '';
       try {
@@ -2034,14 +2119,181 @@ async function addGroup() {
   status('Workstation group added');
 }
 
+function formatDay(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-AU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(date);
+}
+
+function emptySupplierPrice() {
+  return { supplier_id: '', price: '', supplier_part_no: '', lead_time_days: '', moq: '', updated_at: '' };
+}
+
+function renderStockRecord(id) {
+  const item = stockOf(id);
+  const host = document.getElementById('stock-record');
+  if (!host) return;
+  if (!item) {
+    host.classList.remove('hidden');
+    host.innerHTML = '<p>Material not found.</p>';
+    return;
+  }
+  state.materialDraft = {
+    id: item.id,
+    name: item.name || '',
+    sku: item.sku || '',
+    on_hand: item.on_hand || 0,
+    cost: item.cost || 0,
+    unit: item.unit || 'pcs',
+    location: item.location || 'Main',
+    product_group_id: item.product_group_id || '',
+    procured: !!item.procured,
+    suppliers: (item.suppliers || []).map(row => ({
+      supplier_id: row.supplier_id,
+      price: row.price,
+      supplier_part_no: row.supplier_part_no || '',
+      lead_time_days: row.lead_time_days == null ? '' : row.lead_time_days,
+      moq: row.moq == null ? '' : row.moq,
+      updated_at: row.updated_at || '',
+    })),
+  };
+  host.classList.remove('hidden');
+  paintStockRecord();
+}
+
+function paintStockRecord() {
+  const draft = state.materialDraft;
+  const host = document.getElementById('stock-record');
+  if (!draft || !host) return;
+  const best = Costing.cheapestSupplier({ suppliers: draft.suppliers });
+  const units = ['pcs', 'sht', 'kg', 'g', 'mm', 'm2'];
+  const rows = draft.suppliers.map((row, index) => {
+    const cheapest = best && Number(best.supplier_id) === Number(row.supplier_id) && row.price !== '' && row.price != null;
+    const supplier = supplierById(row.supplier_id);
+    return `<div class="supplier-row">
+      <label>Supplier<div class="typeahead-host" id="mat-sup-${index}" data-search="supplier" data-row="${index}" data-field="material-supplier" data-value="${esc(row.supplier_id || '')}"></div></label>
+      <label>AUD / ${esc(draft.unit || 'unit')}<input id="mat-price-${index}" data-row="${index}" data-bind="price" type="number" step="0.001" value="${esc(row.price)}"></label>
+      <label>Supplier part no<input id="mat-part-${index}" data-row="${index}" data-bind="supplier_part_no" value="${esc(row.supplier_part_no || '')}"></label>
+      <label>Lead time (days)<input id="mat-lead-${index}" data-row="${index}" data-bind="lead_time_days" type="number" step="1" min="0" value="${esc(row.lead_time_days)}"></label>
+      <label>Min order qty<input id="mat-moq-${index}" data-row="${index}" data-bind="moq" type="number" step="any" min="0" value="${esc(row.moq)}"></label>
+      <div><span class="hint">Last updated</span><div>${row.updated_at ? esc(formatDay(row.updated_at)) : '—'}</div>${cheapest ? '<span class="tag cheapest">Cheapest</span>' : ''}</div>
+      <button type="button" class="btn-small btn-danger" data-action="remove-material-supplier" data-row="${index}">Remove</button>
+    </div>`;
+  }).join('');
+  host.innerHTML = `<h2>${recordAnchor('stock', draft.id, stockLabel(draft) || 'Material')}</h2>
+    <div class="grid-2">
+      <label class="field"><span>Name</span><input id="mat-name" value="${esc(draft.name)}"></label>
+      <label class="field"><span>SKU</span><input id="mat-sku" value="${esc(draft.sku)}"></label>
+      <label class="field"><span>On hand</span><input id="mat-qty" type="number" value="${esc(draft.on_hand)}"></label>
+      <label class="field"><span>Unit cost</span><input id="mat-cost" type="number" step="0.001" value="${esc(draft.cost)}"></label>
+      <label class="field"><span>Unit</span><select id="mat-unit">${units.map(unit => `<option value="${unit}" ${draft.unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></label>
+      <label class="field"><span>Location</span><input id="mat-location" value="${esc(draft.location)}"></label>
+      <label class="field"><span>Product group</span><div id="mat-group-search" class="typeahead-host" data-search="product-group" data-hidden-id="mat-group" data-value="${esc(draft.product_group_id || '')}"></div></label>
+    </div>
+    <p class="hint">Unit cost is used on a BOM until this material has supplier prices. Then the lowest supplier price is used.</p>
+    <label class="check"><input id="mat-procured" type="checkbox" ${draft.procured ? 'checked' : ''}> Procured</label>
+    <div id="mat-suppliers" class="${draft.procured ? '' : 'hidden'}">
+      <h2>Suppliers</h2>
+      <p class="hint">Each price is AUD per ${esc(draft.unit || 'unit')}. The cheapest row is marked. Equal prices keep the shorter lead time.</p>
+      ${rows || '<p class="hint">No suppliers yet.</p>'}
+      <button type="button" class="btn-small" data-action="add-material-supplier">+ Supplier</button>
+    </div>
+    <p id="mat-error" class="error"></p>
+    <button type="button" data-action="save-material">Save material</button>`;
+  bindRecordSearches(host);
+  const procured = document.getElementById('mat-procured');
+  if (procured) procured.addEventListener('change', () => {
+    state.materialDraft.procured = procured.checked;
+    const section = document.getElementById('mat-suppliers');
+    if (section) section.classList.toggle('hidden', !procured.checked);
+  });
+}
+
+function readMaterialDraft() {
+  const draft = state.materialDraft;
+  if (!draft) return null;
+  draft.name = document.getElementById('mat-name').value;
+  draft.sku = document.getElementById('mat-sku').value;
+  draft.on_hand = document.getElementById('mat-qty').value;
+  draft.cost = document.getElementById('mat-cost').value;
+  draft.unit = document.getElementById('mat-unit').value;
+  draft.location = document.getElementById('mat-location').value;
+  draft.procured = document.getElementById('mat-procured').checked;
+  const group = document.getElementById('mat-group');
+  draft.product_group_id = group && group.value ? Number(group.value) : null;
+  draft.suppliers.forEach((row, index) => {
+    const price = document.getElementById('mat-price-' + index);
+    const part = document.getElementById('mat-part-' + index);
+    const lead = document.getElementById('mat-lead-' + index);
+    const moq = document.getElementById('mat-moq-' + index);
+    if (price) row.price = price.value;
+    if (part) row.supplier_part_no = part.value;
+    if (lead) row.lead_time_days = lead.value;
+    if (moq) row.moq = moq.value;
+  });
+  return draft;
+}
+
+async function saveMaterialRecord() {
+  const draft = readMaterialDraft();
+  if (!draft) return;
+  if (!String(draft.name || '').trim()) { status('Stock name is required.', true); return; }
+  const suppliers = draft.suppliers.filter(row => row.supplier_id).map(row => ({
+    supplier_id: Number(row.supplier_id),
+    price: row.price === '' ? null : Number(row.price),
+    supplier_part_no: row.supplier_part_no || '',
+    lead_time_days: row.lead_time_days === '' ? null : Number(row.lead_time_days),
+    moq: row.moq === '' ? null : Number(row.moq),
+  }));
+  if (suppliers.some(row => !Number.isFinite(row.price) || row.price < 0)) {
+    status('Each supplier needs a price.', true);
+    return;
+  }
+  try {
+    const saved = await api('/stock/' + draft.id, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: draft.name,
+        sku: draft.sku,
+        on_hand: Number(draft.on_hand) || 0,
+        cost: Number(draft.cost) || 0,
+        unit: draft.unit,
+        location: draft.location,
+        product_group_id: draft.product_group_id,
+        procured: draft.procured,
+        suppliers,
+      }),
+    });
+    const index = state.stock.findIndex(row => row.id === saved.id);
+    if (index >= 0) state.stock[index] = saved;
+    else state.stock.push(saved);
+    if (isEmbed() && window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'aprp-stock-saved', stock: saved }, window.location.origin);
+    }
+    renderStockRecord(saved.id);
+    status('Saved ' + stockLabel(saved));
+  } catch (err) {
+    const slot = document.getElementById('mat-error');
+    if (slot) slot.textContent = err.message;
+    else status(err.message, true);
+  }
+}
+
 async function loadStock() {
   try {
     await loadRefs();
-    document.querySelector('#stock-table tbody').innerHTML = state.stock.map(item => `<tr>
-      <td>${esc(item.name)}</td><td>${esc(item.sku || '')}</td><td>${esc(item.product_group_code ? item.product_group_code + ' ' + (item.product_group_name || '') : '')}</td>
-      <td>${aud(item.cost || 0)}</td><td>${esc(item.on_hand)}</td><td>${esc(item.location || '')}</td>
+    document.querySelector('#stock-table tbody').innerHTML = state.stock.map(item => {
+      const priced = Costing.materialUnitCost(item);
+      const costNote = priced.source === 'supplier' ? ' <span class="hint">lowest supplier</span>' : '';
+      return `<tr>
+      <td>${recordAnchor('stock', item.id, item.name)}${item.procured ? ' <span class="tag">Procured</span>' : ''}</td>
+      <td>${item.sku ? recordAnchor('stock', item.id, item.sku) : ''}</td>
+      <td>${esc(item.product_group_code ? item.product_group_code + ' ' + (item.product_group_name || '') : '')}</td>
+      <td>${aud(priced.unitCost)}${costNote}</td><td>${esc(item.on_hand)}</td><td>${esc(item.location || '')}</td>
       <td><button type="button" class="btn-small btn-secondary" onclick="editStock(${item.id})">Edit</button></td>
-    </tr>`).join('') || '<tr><td colspan="7">None</td></tr>';
+    </tr>`;
+    }).join('') || '<tr><td colspan="7">None</td></tr>';
     const groups = document.getElementById('product-groups');
     if (groups) groups.innerHTML = state.productGroups.length ? `<p>${state.productGroups.map(group => esc(group.code + ' ' + group.name)).join(' · ')}</p>` : '';
   } catch (err) { status(err.message, true); }
@@ -2056,19 +2308,12 @@ function showAddStock() {
 }
 
 function editStock(id) {
-  const item = state.stock.find(row => row.id === id);
-  if (!item) return;
-  state.editingStockId = id;
-  document.getElementById('add-stock-form').classList.remove('hidden');
-  document.getElementById('s-name').value = item.name || '';
-  document.getElementById('s-sku').value = item.sku || '';
-  document.getElementById('s-qty').value = item.on_hand || 0;
-  document.getElementById('s-cost').value = item.cost || 0;
-  document.getElementById('s-unit').value = item.unit || 'pcs';
-  document.getElementById('s-location').value = item.location || 'Main';
-  const host = document.getElementById('s-group-search');
-  if (host) host.dataset.value = item.product_group_id || '';
-  bindRecordSearches(document.getElementById('add-stock-form'));
+  const item = stockOf(id);
+  if (isEmbed()) {
+    renderStockRecord(id);
+    return;
+  }
+  openRecordView('#stock/' + id, item ? stockLabel(item) : 'Material');
 }
 
 async function addStock() {
@@ -2411,36 +2656,193 @@ async function saveSupplierFromModal() {
   }
 }
 
+function poMaterialsHtml(materials) {
+  return (materials || []).map(row => {
+    const label = ((row.sku ? row.sku + ' ' : '') + (row.name || '')).trim();
+    const qty = row.quantity == null ? '' : ' × ' + row.quantity + (row.unit ? ' ' + row.unit : '');
+    return row.stock_id ? recordAnchor('stock', row.stock_id, label) + esc(qty) : esc(label);
+  }).join('<br>');
+}
+
+function renderMoMaterials(part) {
+  const slot = document.getElementById('mo-materials');
+  if (!slot) return;
+  const lines = part && part.bom && part.bom.lines ? part.bom.lines : [];
+  const materials = lines.filter(line => line.stock_id).map(line => {
+    const item = stockOf(line.stock_id);
+    return { stock_id: line.stock_id, sku: item ? item.sku : '', name: item ? item.name : '', quantity: line.quantity, unit: item ? item.unit : '' };
+  });
+  slot.innerHTML = materials.length ? '<strong>Materials</strong><br>' + poMaterialsHtml(materials) : '';
+}
+
+function readPoLines() {
+  if (!state.poDraft) return;
+  state.poDraft.lines.forEach((line, index) => {
+    const qty = document.getElementById('po-qty-' + index);
+    const price = document.getElementById('po-price-' + index);
+    if (qty) line.quantity = qty.value;
+    if (price) line.unit_price = price.value;
+  });
+  const supplier = document.getElementById('po-supplier');
+  if (supplier && supplier.value) state.poDraft.supplier_id = Number(supplier.value);
+}
+
+function fillPoLinePrice(line, autoSupplier) {
+  const stock = stockOf(line.stock_id);
+  if (!stock) return;
+  const best = Costing.cheapestSupplier(stock);
+  if (autoSupplier && !state.poDraft.supplier_id && best) {
+    state.poDraft.supplier_id = Number(best.supplier_id);
+    const host = document.getElementById('po-supplier-search');
+    const supplier = supplierById(best.supplier_id);
+    if (host && host._typeahead && supplier) host._typeahead.set(supplier.id, customerOptionLabel(supplier));
+  }
+  const offer = (stock.suppliers || []).find(row => Number(row.supplier_id) === Number(state.poDraft.supplier_id));
+  if (offer) {
+    line.unit_price = offer.price;
+    line.supplier_part_no = offer.supplier_part_no || '';
+  } else if (best) {
+    line.unit_price = best.price;
+    line.supplier_part_no = '';
+  } else {
+    line.unit_price = Number(stock.cost) || 0;
+    line.supplier_part_no = '';
+  }
+}
+
+function repricePoForSupplier() {
+  (state.poDraft.lines || []).forEach(line => {
+    const stock = stockOf(line.stock_id);
+    if (!stock) return;
+    const offer = (stock.suppliers || []).find(row => Number(row.supplier_id) === Number(state.poDraft.supplier_id));
+    if (offer) {
+      line.unit_price = offer.price;
+      line.supplier_part_no = offer.supplier_part_no || '';
+    }
+  });
+}
+
+function poHintHtml() {
+  const lines = (state.poDraft && state.poDraft.lines) || [];
+  const groups = new Map();
+  const cheaper = [];
+  lines.forEach(line => {
+    const stock = stockOf(line.stock_id);
+    if (!stock) return;
+    const best = Costing.cheapestSupplier(stock);
+    if (!best) return;
+    if (!groups.has(best.supplier_id)) groups.set(best.supplier_id, []);
+    groups.get(best.supplier_id).push(stockLabel(stock));
+    if (state.poDraft.supplier_id && Number(best.supplier_id) !== Number(state.poDraft.supplier_id)) {
+      const supplier = supplierById(best.supplier_id);
+      cheaper.push(esc(stockLabel(stock)) + ' is cheaper from ' + esc(supplier ? customerOptionLabel(supplier) : 'another supplier') + ' at ' + aud(best.price) + '/' + esc(stock.unit || 'unit') + (best.lead_time_days == null || best.lead_time_days === '' ? '' : ' (lead ' + esc(best.lead_time_days) + ' days)'));
+    }
+  });
+  const parts = [];
+  if (groups.size > 1) {
+    const summary = Array.from(groups.entries()).map(([id, names]) => {
+      const supplier = supplierById(id);
+      return esc(supplier ? customerOptionLabel(supplier) : 'Supplier') + ': ' + names.map(name => esc(name)).join(', ');
+    }).join('. ');
+    parts.push('Lowest prices come from more than one supplier. ' + summary + '. This PO keeps the supplier you chose.');
+  }
+  cheaper.forEach(text => parts.push(text));
+  return parts.map(text => '<div>' + text + '</div>').join('');
+}
+
+function renderPoLines() {
+  const root = document.getElementById('po-lines');
+  const hints = document.getElementById('po-hints');
+  const total = document.getElementById('po-total');
+  if (!root || !state.poDraft) return;
+  root.innerHTML = state.poDraft.lines.map((line, index) => {
+    const stock = stockOf(line.stock_id);
+    const best = Costing.cheapestSupplier(stock);
+    const bestSupplier = best ? supplierById(best.supplier_id) : null;
+    const cheapest = best ? '<div class="hint">Cheapest: ' + (bestSupplier ? esc(customerOptionLabel(bestSupplier)) : '') + ' ' + aud(best.price) + (stock && stock.unit ? '/' + esc(stock.unit) : '') + '</div>' : '';
+    const link = stock ? '<div>' + recordAnchor('stock', stock.id, stockLabel(stock)) + '</div>' : '';
+    return `<div class="line-card">
+      <label class="field"><span>Material</span><div class="typeahead-host" id="po-mat-${index}" data-search="stock" data-row="${index}" data-field="po-material" data-value="${esc(line.stock_id || '')}"></div></label>
+      ${link}
+      <label>Qty<input id="po-qty-${index}" type="number" step="any" value="${esc(line.quantity)}"></label>
+      <label>Unit price AUD<input id="po-price-${index}" type="number" step="0.001" value="${esc(line.unit_price)}"></label>
+      ${cheapest}
+      <button type="button" class="btn-small btn-danger" data-action="remove-po-line" data-row="${index}">Remove</button>
+    </div>`;
+  }).join('');
+  bindRecordSearches(root);
+  if (hints) hints.innerHTML = poHintHtml();
+  if (total) {
+    if (state.poDraft.lines.length) {
+      const sum = state.poDraft.lines.reduce((acc, line) => acc + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0), 0);
+      total.value = Costing.round2(sum).toFixed(2);
+      total.readOnly = true;
+    } else {
+      total.readOnly = false;
+    }
+  }
+}
+
+function addPoLine() {
+  if (!state.poDraft) state.poDraft = { supplier_id: '', lines: [] };
+  readPoLines();
+  state.poDraft.lines.push({ stock_id: '', quantity: 1, unit_price: '', supplier_part_no: '' });
+  renderPoLines();
+}
+
 async function loadPOs() {
   const rows = await api('/purchase-orders');
-  document.querySelector('#po-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier_number ? row.supplier_number + ' ' : '')}${esc(row.supplier || '')}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+  document.querySelector('#po-table tbody').innerHTML = rows.map(row => {
+    const materials = (row.lines || []).map(line => line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)).join('<br>');
+    return `<tr><td>${esc(row.po_number)}</td><td>${esc(row.supplier_number ? row.supplier_number + ' ' : '')}${esc(row.supplier || '')}${materials ? '<div class="hint">' + materials + '</div>' : ''}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`;
+  }).join('') || '<tr><td colspan="4">None</td></tr>';
 }
 
 async function showAddPO() {
+  state.poDraft = { supplier_id: '', lines: [] };
   document.getElementById('add-po-form').classList.remove('hidden');
+  const total = document.getElementById('po-total');
+  if (total) { total.value = ''; total.readOnly = false; }
   await loadRefs();
   const host = document.getElementById('po-supplier-search');
   if (host) host.dataset.value = '';
   bindRecordSearches(document.getElementById('add-po-form'));
+  renderPoLines();
 }
 
 async function addPO() {
-  const supplierId = document.getElementById('po-supplier') && document.getElementById('po-supplier').value;
-  if (!supplierId) { status('Choose a supplier, or add one.', true); return; }
+  readPoLines();
+  const supplierId = state.poDraft && state.poDraft.supplier_id;
+  const lines = (state.poDraft && state.poDraft.lines || []).filter(line => line.stock_id).map(line => ({
+    stock_id: Number(line.stock_id),
+    quantity: Number(line.quantity) || 1,
+    unit_price: line.unit_price === '' ? null : Number(line.unit_price),
+  }));
+  if (!supplierId && !lines.length) { status('Choose a supplier, or add a material.', true); return; }
   try {
-    await api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplier_id: Number(supplierId), total: +document.getElementById('po-total').value || 0 }) });
+    await api('/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        supplier_id: supplierId || null,
+        total: lines.length ? undefined : (+document.getElementById('po-total').value || 0),
+        lines,
+      }),
+    });
     document.getElementById('add-po-form').classList.add('hidden');
+    state.poDraft = null;
     loadPOs();
   } catch (err) { status(err.message, true); }
 }
 
 async function loadMOs() {
   const rows = await api('/manufacturing-orders');
-  document.querySelector('#mo-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.mo_number)}</td><td>${esc(row.product || '')}</td><td>${esc(row.quantity)}</td><td>${esc(row.status || '')}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+  document.querySelector('#mo-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.mo_number)}</td><td>${row.part_id ? recordAnchor('part', row.part_id, row.product || '') : esc(row.product || '')}</td><td>${esc(row.quantity)}</td><td>${poMaterialsHtml(row.materials)}</td><td>${esc(row.status || '')}</td></tr>`).join('') || '<tr><td colspan="5">None</td></tr>';
 }
 
 async function showAddMO() {
   document.getElementById('add-mo-form').classList.remove('hidden');
+  const materials = document.getElementById('mo-materials');
+  if (materials) materials.innerHTML = '';
   await loadRefs();
   const host = document.getElementById('mo-part-search');
   if (host) host.dataset.value = '';
@@ -2465,7 +2867,7 @@ document.addEventListener('click', event => {
   const link = event.target.closest && event.target.closest('a.record-link');
   if (!link) return;
   const href = link.getAttribute('href') || '';
-  if (!/^#(part|bom|routing)\/\d+$/.test(href)) return;
+  if (!/^#(part|bom|routing|stock)\/\d+$/.test(href)) return;
   if (isEmbed()) return;
   event.preventDefault();
   openRecordView(href, link.textContent.trim());
@@ -2476,6 +2878,16 @@ window.addEventListener('message', event => {
   if (!event.data) return;
   if (event.data.type === 'aprp-close-view') {
     closeViewModal();
+    return;
+  }
+  if (event.data.type === 'aprp-stock-saved' && event.data.stock) {
+    const saved = event.data.stock;
+    const index = state.stock.findIndex(row => row.id === saved.id);
+    if (index >= 0) state.stock[index] = saved;
+    else state.stock.push(saved);
+    if (state.quote) state.quote.lines.forEach((_, line) => refreshCosts('ql-' + line));
+    if (state.partDraft) refreshCosts('part');
+    if (document.getElementById('stock') && !document.getElementById('stock').classList.contains('hidden') && !isEmbed()) loadStock();
     return;
   }
   if (event.data.type !== 'aprp-part-saved' || !event.data.part) return;

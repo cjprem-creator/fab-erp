@@ -166,6 +166,48 @@ test('selling price tier uses the highest qualifying minimum quantity', () => {
   assert.equal(Costing.sellingPriceForQty(prices, 80), 80);
 });
 
+test('a material uses its stock cost until a supplier price exists', () => {
+  const plain = Costing.quoteLineCost({
+    bomLines: [{ stock_id: 1, quantity: 2, fixed_quantity: 0 }],
+    routingLines: [],
+    stockById: { 1: { id: 1, cost: 10, suppliers: [] } },
+    groupsById: {},
+    qty: 1,
+    pricing: { pricing_mode: 'markup', markup_pct: 0 },
+  });
+  assert.equal(plain.material, 20);
+  assert.equal(plain.materials[0].source, 'stock');
+
+  const priced = Costing.quoteLineCost({
+    bomLines: [{ stock_id: 1, quantity: 2, fixed_quantity: 0 }],
+    routingLines: [],
+    stockById: {
+      1: {
+        id: 1,
+        cost: 10,
+        suppliers: [
+          { id: 1, supplier_id: 7, price: 8, lead_time_days: 2 },
+          { id: 2, supplier_id: 8, price: 8, lead_time_days: 5 },
+          { id: 3, supplier_id: 9, price: 9, lead_time_days: 1 },
+        ],
+      },
+    },
+    groupsById: {},
+    qty: 1,
+    pricing: { pricing_mode: 'markup', markup_pct: 0 },
+  });
+  assert.equal(priced.material, 16);
+  assert.equal(priced.materials[0].source, 'supplier');
+  assert.equal(priced.materials[0].supplier_id, 7);
+  const best = Costing.cheapestSupplier(priced && {
+    suppliers: [
+      { id: 2, supplier_id: 8, price: 4, lead_time_days: 9 },
+      { id: 1, supplier_id: 7, price: 4, lead_time_days: 3 },
+    ],
+  });
+  assert.equal(best.supplier_id, 7);
+});
+
 test('AP Laser estimate uses the laser rate, feed, utilisation and setup fee', () => {
   const estimate = Costing.apLaserEstimate({
     cutLengthMm: 3000,
