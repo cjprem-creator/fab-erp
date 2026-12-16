@@ -64,7 +64,12 @@ async function api(path, options = {}) {
   const res = await fetch('/api' + path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { logout(); throw new Error('Unauthorized'); }
-  if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+  if (!res.ok) {
+    const err = new Error(data.error || ('Request failed (' + res.status + ')'));
+    err.fields = data.fields || {};
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -142,7 +147,7 @@ async function loadDashboard() {
 
 function customerOptions(selected) {
   if (!state.customers.length) return '<option value="">No customers yet</option>';
-  return state.customers.map(row => `<option value="${row.id}" ${Number(selected) === row.id ? 'selected' : ''}>${esc(row.name)}${row.company ? ' — ' + esc(row.company) : ''}</option>`).join('');
+  return state.customers.map(row => `<option value="${row.id}" ${Number(selected) === row.id ? 'selected' : ''}>${esc(customerOptionLabel(row))}</option>`).join('');
 }
 
 function partOptions(selected, blankLabel) {
@@ -169,25 +174,84 @@ function workstationOptions(selected) {
 async function loadCustomers() {
   const rows = await api('/customers');
   state.customers = rows;
-  document.querySelector('#customers-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.company || '')}</td><td>${esc(row.email || '')}</td><td>${esc(row.phone || '')}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>';
+  document.querySelector('#customers-table tbody').innerHTML = rows.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.contact || '')}</td><td>${esc(row.company || '')}</td><td>${esc(row.email || '')}</td><td>${esc(row.phone || '')}</td><td>${esc(row.address || '')}</td></tr>`).join('') || '<tr><td colspan="6">None</td></tr>';
 }
 
-function showAddCustomer() { document.getElementById('add-customer-form').classList.remove('hidden'); }
+const CUSTOMER_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address'];
+
+function customerOptionLabel(customer) {
+  const name = customer.name || 'Unnamed';
+  if (customer.company && customer.company !== name) return name + ' (' + customer.company + ')';
+  return name;
+}
+
+function readCustomerFields(prefix) {
+  const data = {};
+  CUSTOMER_FIELDS.forEach(key => {
+    const input = document.getElementById(prefix + '-' + key);
+    data[key] = input ? input.value : '';
+  });
+  return normalizeCustomer(data);
+}
+
+function applyCustomerErrors(prefix, fields, formMessage) {
+  CUSTOMER_FIELDS.forEach(key => {
+    const message = fields[key] || '';
+    const err = document.getElementById(prefix + '-' + key + '-error');
+    if (err) err.textContent = message;
+    const input = document.getElementById(prefix + '-' + key);
+    if (input) input.classList.toggle('invalid', !!message);
+  });
+  const formErr = document.getElementById(prefix + '-form-error');
+  if (formErr) formErr.textContent = formMessage || '';
+}
+
+function clearCustomerForm(prefix) {
+  CUSTOMER_FIELDS.forEach(key => {
+    const input = document.getElementById(prefix + '-' + key);
+    if (input) input.value = '';
+  });
+  applyCustomerErrors(prefix, {}, '');
+}
+
+async function submitNewCustomer(prefix) {
+  const data = readCustomerFields(prefix);
+  const fields = customerFieldErrors(data);
+  if (Object.keys(fields).length) {
+    applyCustomerErrors(prefix, fields, 'Please fix the highlighted fields.');
+    return null;
+  }
+  applyCustomerErrors(prefix, {}, '');
+  try {
+    return await api('/customers', { method: 'POST', body: JSON.stringify(data) });
+  } catch (err) {
+    const fieldErrors = err.fields || {};
+    const summary = Object.keys(fieldErrors).length ? 'Please fix the highlighted fields.' : (err.message || 'Could not save customer');
+    applyCustomerErrors(prefix, fieldErrors, summary);
+    return null;
+  }
+}
+
+function showAddCustomer() {
+  const form = document.getElementById('add-customer-form');
+  const wasHidden = form.classList.contains('hidden');
+  form.classList.remove('hidden');
+  if (wasHidden) applyCustomerErrors('c', {}, '');
+  document.getElementById('c-name').focus();
+}
 
 async function addCustomer() {
+  const button = document.querySelector('#add-customer-form button');
+  if (button) button.disabled = true;
   try {
-    await api('/customers', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: document.getElementById('c-name').value,
-        company: document.getElementById('c-company').value,
-        email: document.getElementById('c-email').value,
-        phone: document.getElementById('c-phone').value,
-      }),
-    });
+    const created = await submitNewCustomer('c');
+    if (!created) return;
+    clearCustomerForm('c');
     document.getElementById('add-customer-form').classList.add('hidden');
-    loadCustomers();
-  } catch (err) { status(err.message, true); }
+    await loadCustomers();
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 async function loadCustomerSelect(id) {
@@ -383,9 +447,15 @@ function versionsHtml(versions) {
   }</tbody></table>`;
 }
 
-function filesHtml(files) {
-  if (!files || !files.length) return '<p class="hint">No drawings attached.</p>';
-  return files.map(file => `<div>${esc(file.name)}${file.stored_path ? ` <button type="button" class="btn-small btn-secondary" data-action="download-file" data-part-id="${file.part_id || ''}" data-file-id="${file.id}" data-name="${esc(file.name)}">Download</button>` : ' <span class="hint">file name reference</span>'}</div>`).join('');
+function filesHtml(files, prefix) {
+  if (!files || !files.length) return '<p class="hint">No Google Drive links yet. Drawings stay in Drive.</p>';
+  return files.map(file => {
+    const label = file.drive_url
+      ? `<a class="drive-link" href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || file.drive_url)}</a>`
+      : `${esc(file.name)} <span class="hint">no Drive link yet</span>`;
+    const remove = prefix && file.id ? ` <button type="button" class="btn-small btn-secondary" data-action="remove-drive-file" data-prefix="${esc(prefix)}" data-file-id="${file.id}">Remove</button>` : '';
+    return `<div>${label}${remove}</div>`;
+  }).join('');
 }
 
 function partFieldsHtml(draft, prefix) {
@@ -410,13 +480,13 @@ function partFieldsHtml(draft, prefix) {
   <div id="${prefix}-tiers">${tiersHtml(draft, prefix)}</div>
   <button type="button" class="btn-small" data-action="add-tier" data-prefix="${prefix}">+ Price tier</button>
   <h2>Files</h2>
-  <div id="${prefix}-files">${filesHtml((draft.files || []).map(file => Object.assign({ part_id: draft.part_id }, file)))}</div>
+  <div id="${prefix}-files">${filesHtml(draft.files || [], prefix)}</div>
   ${draft.part_id ? `<div class="price-row">
-      <label>Upload drawing<input type="file" data-file="part" data-prefix="${prefix}" accept=".pdf,.png,.jpg,.jpeg,.webp,.dxf"></label>
-      <label>Or record a file name<input id="${prefix}-file-link" placeholder="Drawing.pdf"></label>
-      <button type="button" class="btn-small btn-secondary" data-action="link-file" data-prefix="${prefix}">Add file name</button>
-    </div>` : '<p class="hint">Save the part, then attach the drawing. The file location can point at a Drive path either way.</p>'}`;
-}
+      <label>File name<input id="${prefix}-file-name" placeholder="Drawing.pdf"></label>
+      <label>Google Drive URL<input id="${prefix}-file-url" placeholder="https://drive.google.com/file/d/..."></label>
+      <button type="button" class="btn-small" data-action="add-drive-file" data-prefix="${prefix}">Add Drive link</button>
+    </div>
+    <p class="hint">The link opens in Google Drive. The file location above is the G:\\My Drive\\... path your shop already uses. Nothing is uploaded to this server.</p>` : '<p class="hint">Save the part, then paste a Google Drive link. You can fill in the G:\\ file location now.</p>'}`;}
 
 function fieldWrap(label, inner, className) {
   return `<label class="field${className ? ' ' + className : ''}"><span>${label}</span>${inner}</label>`;
@@ -695,13 +765,9 @@ function renderQuote() {
   const root = document.getElementById('quote-editor');
   root.innerHTML = `<div class="editor">
     <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2></div>
-    <div class="inline-customer">
+    <div class="inline-row">
       <label class="field"><span>Customer</span><select id="q-customer" data-bind="customer">${customerOptions(quote.customer_id)}</select></label>
-      <label class="field"><span>New customer</span><input id="qc-name" placeholder="Name"></label>
-      <label class="field"><span>Company</span><input id="qc-company" placeholder="Company"></label>
-      <label class="field"><span>Email</span><input id="qc-email" placeholder="Email"></label>
-      <label class="field"><span>Phone</span><input id="qc-phone" placeholder="Phone"></label>
-      <button type="button" data-action="add-inline-customer" data-testid="add-customer">Add customer</button>
+      <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
     </div>
     <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
     <div id="quote-lines-root"></div>
@@ -959,18 +1025,7 @@ async function handleFile(el) {
   const file = el.files && el.files[0];
   if (!file) return;
   try {
-    if (el.dataset.file === 'part') {
-      const draft = draftFor(el.dataset.prefix);
-      if (!draft || !draft.part_id) { status('Save the part before attaching a file.', true); return; }
-      const body = new FormData();
-      body.append('file', file);
-      await api('/parts/' + draft.part_id + '/files', { method: 'POST', body });
-      const fresh = await api('/parts/' + draft.part_id);
-      draft.files = fresh.files || [];
-      const list = document.getElementById(el.dataset.prefix + '-files');
-      if (list) list.innerHTML = filesHtml(draft.files.map(row => Object.assign({ part_id: draft.part_id }, row)));
-      status('Attached ' + file.name);
-    } else if (el.dataset.file === 'dxf') {
+    if (el.dataset.file === 'dxf') {
       const draft = draftFor(el.dataset.prefix);
       const row = draft && draft.routingLines[Number(el.dataset.row)];
       if (!row) return;
@@ -981,39 +1036,60 @@ async function handleFile(el) {
       row._pierces = parsed.pierces;
       row.laser_open = true;
       rerender(el.dataset.prefix);
-      status('DXF parsed: ' + parsed.cutLength + ' length units, ' + parsed.pierces + ' pierces. Apply the estimate if this operation should use it.');
+      status('DXF parsed: ' + parsed.cutLength + ' length units, ' + parsed.pierces + ' pierces. The file is used for this estimate only and is not stored.');
     }
   } catch (err) { status(err.message, true); }
   el.value = '';
 }
 
-async function addInlineCustomer() {
-  const name = document.getElementById('qc-name').value.trim();
-  if (!name) { status('Customer name is required.', true); return; }
-  const customer = await api('/customers', {
-    method: 'POST',
-    body: JSON.stringify({
-      name,
-      company: document.getElementById('qc-company').value,
-      email: document.getElementById('qc-email').value,
-      phone: document.getElementById('qc-phone').value,
-    }),
-  });
-  state.customers.push(customer);
-  if (state.quote) state.quote.customer_id = customer.id;
-  const select = document.getElementById('q-customer');
-  if (select) select.innerHTML = customerOptions(customer.id);
-  document.getElementById('qc-name').value = '';
-  document.getElementById('qc-company').value = '';
-  document.getElementById('qc-email').value = '';
-  document.getElementById('qc-phone').value = '';
-  status('Added customer ' + customer.name);
+let customerModalSelectId = 'q-customer';
+let customerModalSaving = false;
+
+function openAddCustomerModal(selectId) {
+  customerModalSelectId = selectId || 'q-customer';
+  clearCustomerForm('qc');
+  document.getElementById('customer-modal').classList.remove('hidden');
+  document.getElementById('qc-name').focus();
 }
+
+function closeCustomerModal() {
+  document.getElementById('customer-modal').classList.add('hidden');
+}
+
+async function saveCustomerFromModal() {
+  if (customerModalSaving) return;
+  customerModalSaving = true;
+  const button = document.getElementById('qc-save');
+  if (button) button.disabled = true;
+  try {
+    const created = await submitNewCustomer('qc');
+    if (!created) return;
+    if (!state.customers.some(row => row.id === created.id)) state.customers.push(created);
+    if (state.quote && customerModalSelectId === 'q-customer') state.quote.customer_id = created.id;
+    const select = document.getElementById(customerModalSelectId);
+    if (select) select.innerHTML = customerOptions(created.id);
+    closeCustomerModal();
+    status('Added customer ' + created.name);
+  } finally {
+    customerModalSaving = false;
+    if (button) button.disabled = false;
+  }
+}
+
+document.addEventListener('keydown', event => {
+  const modal = document.getElementById('customer-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (event.key === 'Escape') closeCustomerModal();
+  if (event.key === 'Enter' && event.target.closest && event.target.closest('#customer-modal') && event.target.tagName === 'INPUT') {
+    event.preventDefault();
+    saveCustomerFromModal();
+  }
+});
 
 async function saveQuote() {
   const quote = state.quote;
   if (!quote) return;
-  if (!quote.customer_id) { status('Choose a customer, or add one inline.', true); return; }
+  if (!quote.customer_id) { status('Choose a customer, or add one from the quote.', true); return; }
   for (const line of quote.lines) {
     if (!String(line.name || '').trim()) { status('Each part line needs a name.', true); return; }
     if (!(Number(line.quantity) > 0)) { status('Each line needs a quantity greater than zero.', true); return; }
@@ -1072,7 +1148,6 @@ async function onClick(event) {
       status('Quote deleted');
       return loadQuotes();
     }
-    if (action === 'add-inline-customer') return addInlineCustomer();
     if (action === 'save-quote') return saveQuote();
     if (action === 'add-quote-line') {
       state.quote.lines.push(emptyLine());
@@ -1151,30 +1226,26 @@ async function onClick(event) {
       refreshCosts(prefix);
       return;
     }
-    if (action === 'link-file' && draft) {
-      if (!draft.part_id) { status('Save the part before recording a file name.', true); return; }
-      const input = document.getElementById(prefix + '-file-link');
-      const name = input ? input.value.trim() : '';
-      if (!name) { status('Enter a file name.', true); return; }
-      await api('/parts/' + draft.part_id + '/files/link', { method: 'POST', body: JSON.stringify({ name }) });
+    if (action === 'add-drive-file' && draft) {
+      if (!draft.part_id) { status('Save the part before adding a Drive link.', true); return; }
+      const name = (document.getElementById(prefix + '-file-name').value || '').trim();
+      const driveUrl = (document.getElementById(prefix + '-file-url').value || '').trim();
+      if (!name || !driveUrl) { status('Enter a file name and a Google Drive URL.', true); return; }
+      await api('/parts/' + draft.part_id + '/files', { method: 'POST', body: JSON.stringify({ name, drive_url: driveUrl }) });
       const fresh = await api('/parts/' + draft.part_id);
       draft.files = fresh.files || [];
       const list = document.getElementById(prefix + '-files');
-      if (list) list.innerHTML = filesHtml(draft.files.map(row => Object.assign({ part_id: draft.part_id }, row)));
-      if (input) input.value = '';
-      status('Recorded ' + name);
+      if (list) list.innerHTML = filesHtml(draft.files, prefix);
+      document.getElementById(prefix + '-file-name').value = '';
+      document.getElementById(prefix + '-file-url').value = '';
+      status('Added Drive link ' + name);
       return;
     }
-    if (action === 'download-file') {
-      const res = await fetch('/api/parts/' + button.dataset.partId + '/files/' + button.dataset.fileId, { headers: { Authorization: 'Bearer ' + token } });
-      if (!res.ok) { status('That file is a name reference only, not an uploaded drawing.', true); return; }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = button.dataset.name || 'drawing';
-      link.click();
-      URL.revokeObjectURL(url);
+    if (action === 'remove-drive-file' && draft) {
+      await api('/parts/' + draft.part_id + '/files/' + button.dataset.fileId, { method: 'DELETE' });
+      draft.files = (draft.files || []).filter(file => String(file.id) !== String(button.dataset.fileId));
+      const list = document.getElementById(prefix + '-files');
+      if (list) list.innerHTML = filesHtml(draft.files, prefix);
       return;
     }
     if (action === 'save-group') return saveGroup(button.dataset.id);

@@ -6,52 +6,29 @@ const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
-const fs = require('fs');
 const DxfParser = require('dxf-parser');
-const { Low } = require('lowdb');
-const { JSONFile } = require('lowdb/node');
 const records = require('./lib/records');
+const store = require('./lib/persist');
+const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'fab-erp-secure-key-change-in-production';
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'db.json');
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
-const PARTS_UPLOAD_DIR = path.join(UPLOADS_DIR, 'parts');
-
-fs.mkdirSync(PARTS_UPLOAD_DIR, { recursive: true });
-
-const adapter = new JSONFile(DB_PATH);
-const db = new Low(adapter, {
-  users: [],
-  customers: [],
-  quotes: [],
-  quote_items: [],
-  orders: [],
-  invoices: [],
-  stock: [],
-  purchase_orders: [],
-  manufacturing_orders: [],
-  boms: [],
-  routings: [],
-  parts: [],
-  product_groups: [],
-  workstation_groups: [],
-  sequences: {},
-  rates: records.DEFAULT_RATES.map(rate => Object.assign({}, rate)),
-});
 
 async function initDB() {
-  await db.read();
-  if (!db.data) db.data = {};
-  const shaped = records.ensureShape(db.data);
-  let changed = shaped;
-  if (!db.data.users.length) {
-    db.data.users.push({ id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin' });
-    changed = true;
+  if (process.env.NODE_ENV === 'test' && process.env.RESET_DB === '1') {
+    await store.resetSchema();
   }
-  if (records.ensureExample(db.data)) changed = true;
-  if (changed) await db.write();
+  await store.migrate();
+  await store.withData(async data => {
+    records.ensureShape(data);
+    if (!data.users.length) {
+      data.users.push({ id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin' });
+    }
+    const empty = !data.parts.length && !data.customers.length && !data.stock.length && !data.quotes.length && !data.orders.length;
+    if (empty) records.ensureExample(data);
+    else records.ensureRates(data);
+  });
 }
 
 const ready = initDB();
@@ -69,21 +46,11 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 const dxfUpload = multer({
-  dest: UPLOADS_DIR,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (path.extname(file.originalname).toLowerCase() === '.dxf') cb(null, true);
     else cb(new Error('Only DXF files allowed'));
-  }
-});
-
-const partUpload = multer({
-  dest: PARTS_UPLOAD_DIR,
-  limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    const allowed = ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.dxf'];
-    if (allowed.includes(path.extname(file.originalname).toLowerCase())) cb(null, true);
-    else cb(new Error('Upload a PDF, image, or DXF'));
   }
 });
 
@@ -106,10 +73,10 @@ function sendError(res, err) {
 
 async function withDb(res, fn) {
   try {
-    await db.read();
-    records.ensureShape(db.data);
-    const result = await fn(db.data);
-    return result;
+    await store.withData(async data => {
+      records.ensureShape(data);
+      await fn(data);
+    });
   } catch (err) {
     sendError(res, err);
     return undefined;
@@ -118,8 +85,8 @@ async function withDb(res, fn) {
 
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body || {};
-  await db.read();
-  const user = (db.data.users || []).find(row => row.username === username);
+  const data = await store.loadState();
+  const user = (data.users || []).find(row => row.username === username);
   if (!user || !bcrypt.compareSync(password || '', user.password)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
@@ -135,7 +102,6 @@ app.put('/api/rates/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const rate = data.rates.find(row => row.id === parseInt(req.params.id, 10));
     if (rate && req.body && req.body.value != null) rate.value = parseFloat(req.body.value);
-    await db.write();
     res.json({ updated: !!rate, rate });
   });
 });
@@ -160,7 +126,6 @@ app.post('/api/workstation-groups', authenticate, async (req, res) => {
       laser: !!body.laser,
     };
     data.workstation_groups.push(group);
-    await db.write();
     res.json(group);
   });
 });
@@ -181,7 +146,6 @@ app.put('/api/workstation-groups/:id', authenticate, async (req, res) => {
     if (body.type != null) group.type = String(body.type).toLowerCase() === 'subcontract' ? 'subcontract' : 'in-house';
     if (body.hourly_rate != null) group.hourly_rate = Number(body.hourly_rate) || 0;
     if (body.laser != null) group.laser = !!body.laser;
-    await db.write();
     res.json(group);
   });
 });
@@ -194,7 +158,6 @@ app.delete('/api/workstation-groups/:id', authenticate, async (req, res) => {
     const before = data.workstation_groups.length;
     data.workstation_groups = data.workstation_groups.filter(row => row.id !== id);
     if (data.workstation_groups.length === before) throw records.httpError(404, 'Workstation group not found');
-    await db.write();
     res.json({ deleted: true });
   });
 });
@@ -212,7 +175,6 @@ app.post('/api/product-groups', authenticate, async (req, res) => {
     if (data.product_groups.some(row => row.code === code)) throw records.httpError(400, 'Product group code already exists');
     const group = { id: records.nextId(data.product_groups), code, name };
     data.product_groups.push(group);
-    await db.write();
     res.json(group);
   });
 });
@@ -224,7 +186,6 @@ app.put('/api/product-groups/:id', authenticate, async (req, res) => {
     const body = req.body || {};
     if (body.name != null) group.name = String(body.name).trim() || group.name;
     if (body.code != null && String(body.code).trim()) group.code = String(body.code).trim();
-    await db.write();
     res.json(group);
   });
 });
@@ -232,7 +193,7 @@ app.put('/api/product-groups/:id', authenticate, async (req, res) => {
 app.post('/api/ap-laser/parse-dxf', authenticate, dxfUpload.single('dxf'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   try {
-    const content = fs.readFileSync(req.file.path, 'utf8');
+    const content = req.file.buffer.toString('utf8');
     const parser = new DxfParser();
     const dxf = parser.parseSync(content);
     let cutLength = 0, pierces = 0;
@@ -255,10 +216,8 @@ app.post('/api/ap-laser/parse-dxf', authenticate, dxfUpload.single('dxf'), (req,
         pierces++;
       }
     });
-    fs.unlinkSync(req.file.path);
     res.json({ cutLength: Math.round(cutLength * 100) / 100, pierces, entityCount: (dxf.entities || []).length, utilisation: 0.78 });
   } catch (e) {
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
     res.status(500).json({ error: 'Failed to parse DXF' });
   }
 });
@@ -291,17 +250,15 @@ app.get('/api/customers', authenticate, async (req, res) => {
 });
 
 app.post('/api/customers', authenticate, async (req, res) => {
+  const customerData = normalizeCustomer(req.body);
+  const fields = customerFieldErrors(customerData);
+  if (Object.keys(fields).length) {
+    return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  }
   await withDb(res, async data => {
-    const { name, email, phone, company, address, notes } = req.body || {};
-    if (!String(name || '').trim()) throw records.httpError(400, 'Customer name is required');
     const id = records.nextId(data.customers);
-    const customer = {
-      id, name: String(name).trim(), email: email || '', phone: phone || '',
-      company: company || '', address: address || '', notes: notes || '',
-      created_at: new Date().toISOString(),
-    };
+    const customer = Object.assign({ id, created_at: new Date().toISOString() }, customerData);
     data.customers.push(customer);
-    await db.write();
     res.json(customer);
   });
 });
@@ -323,7 +280,6 @@ app.get('/api/parts/:id', authenticate, async (req, res) => {
 app.post('/api/parts', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const part = records.upsertPart(data, req.body || {}, req.user.username);
-    await db.write();
     res.json(records.presentPart(data, part));
   });
 });
@@ -333,7 +289,6 @@ app.put('/api/parts/:id', authenticate, async (req, res) => {
     const existing = data.parts.find(row => row.id === parseInt(req.params.id, 10));
     if (!existing) throw records.httpError(404, 'Part not found');
     const part = records.upsertPart(data, Object.assign({}, req.body, { part_id: existing.id }), req.user.username);
-    await db.write();
     res.json(records.presentPart(data, part));
   });
 });
@@ -342,62 +297,33 @@ app.delete('/api/parts/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const removed = records.deletePart(data, req.params.id);
     if (!removed) throw records.httpError(404, 'Part not found');
-    await db.write();
     res.json({ deleted: true });
   });
 });
 
-app.post('/api/parts/:id/files', authenticate, partUpload.single('file'), async (req, res) => {
-  try {
-    await db.read();
-    const part = db.data.parts.find(row => row.id === parseInt(req.params.id, 10));
-    if (!part) {
-      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(404).json({ error: 'Part not found' });
-    }
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
-    if (!Array.isArray(part.files)) part.files = [];
-    const file = {
-      id: records.nextId(part.files),
-      name: req.file.originalname,
-      stored_path: req.file.path,
-      mime: req.file.mimetype,
-      created_at: new Date().toISOString(),
-    };
-    part.files.push(file);
-    await db.write();
-    res.json({ id: file.id, name: file.name, created_at: file.created_at });
-  } catch (err) {
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-    sendError(res, err);
-  }
-});
-
-app.post('/api/parts/:id/files/link', authenticate, async (req, res) => {
+app.post('/api/parts/:id/files', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const part = data.parts.find(row => row.id === parseInt(req.params.id, 10));
     if (!part) throw records.httpError(404, 'Part not found');
     const name = String((req.body && req.body.name) || '').trim();
+    const driveUrl = String((req.body && (req.body.drive_url || req.body.driveUrl)) || '').trim();
     if (!name) throw records.httpError(400, 'File name is required');
+    if (!/^https?:\/\//i.test(driveUrl)) throw records.httpError(400, 'Drive link must be an http(s) URL');
     if (!Array.isArray(part.files)) part.files = [];
-    const file = { id: records.nextId(part.files), name, stored_path: null, created_at: new Date().toISOString() };
+    const file = { id: records.nextId(part.files), name, drive_url: driveUrl, created_at: new Date().toISOString() };
     part.files.push(file);
-    await db.write();
     res.json(file);
   });
 });
 
-app.get('/api/parts/:id/files/:fileId', authenticate, async (req, res) => {
+app.delete('/api/parts/:id/files/:fileId', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const part = data.parts.find(row => row.id === parseInt(req.params.id, 10));
     if (!part) throw records.httpError(404, 'Part not found');
-    const file = (part.files || []).find(row => row.id === parseInt(req.params.fileId, 10));
-    if (!file) throw records.httpError(404, 'File not found');
-    if (!file.stored_path) throw records.httpError(404, 'File is a reference only (not uploaded)');
-    const stored = path.resolve(file.stored_path);
-    if (!stored.startsWith(path.resolve(PARTS_UPLOAD_DIR))) throw records.httpError(404, 'File not found');
-    if (!fs.existsSync(stored)) throw records.httpError(404, 'File is missing on disk');
-    res.download(stored, file.name);
+    const before = (part.files || []).length;
+    part.files = (part.files || []).filter(row => row.id !== parseInt(req.params.fileId, 10));
+    if (part.files.length === before) throw records.httpError(404, 'File not found');
+    res.json({ deleted: true });
   });
 });
 
@@ -500,7 +426,6 @@ app.get('/api/quotes/:id', authenticate, async (req, res) => {
 app.post('/api/quotes', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const quote = records.saveQuote(data, null, req.body || {}, req.user.username);
-    await db.write();
     res.json(records.presentQuote(data, quote));
   });
 });
@@ -510,7 +435,6 @@ app.put('/api/quotes/:id', authenticate, async (req, res) => {
     const quote = data.quotes.find(row => row.id === parseInt(req.params.id, 10));
     if (!quote) throw records.httpError(404, 'Quote not found');
     records.saveQuote(data, quote, req.body || {}, req.user.username);
-    await db.write();
     res.json(records.presentQuote(data, quote));
   });
 });
@@ -519,7 +443,6 @@ app.delete('/api/quotes/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const removed = records.deleteQuote(data, req.params.id);
     if (!removed) throw records.httpError(404, 'Quote not found');
-    await db.write();
     res.json({ deleted: true });
   });
 });
@@ -566,7 +489,6 @@ app.post('/api/orders', authenticate, async (req, res) => {
       created_at: new Date().toISOString(),
     };
     data.orders.push(order);
-    await db.write();
     res.json({ id, order_number, total, part_number });
   });
 });
@@ -590,7 +512,6 @@ app.post('/api/invoices', authenticate, async (req, res) => {
       status: 'unpaid', total: Number(total) || 0, notes: notes || '',
       created_at: new Date().toISOString(),
     });
-    await db.write();
     res.json({ id, invoice_number });
   });
 });
@@ -625,7 +546,6 @@ app.post('/api/stock', authenticate, async (req, res) => {
       product_group_id: body.product_group_id ? Number(body.product_group_id) : null,
       created_at: new Date().toISOString(),
     });
-    await db.write();
     res.json({ id });
   });
 });
@@ -643,7 +563,6 @@ app.put('/api/stock/:id', authenticate, async (req, res) => {
     if (body.unit != null) item.unit = String(body.unit);
     if (body.cost != null) item.cost = Number(body.cost) || 0;
     if (body.product_group_id !== undefined) item.product_group_id = body.product_group_id ? Number(body.product_group_id) : null;
-    await db.write();
     res.json(item);
   });
 });
@@ -661,7 +580,6 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
       id, po_number, supplier: supplier || '', status: 'draft', total: Number(total) || 0,
       expected_date: expected_date || '', notes: notes || '', created_at: new Date().toISOString(),
     });
-    await db.write();
     res.json({ id, po_number });
   });
 });
@@ -685,7 +603,6 @@ app.post('/api/manufacturing-orders', authenticate, async (req, res) => {
       id, mo_number, product: productName, quantity: Number(quantity) || 1, status: 'planned',
       notes: notes || '', part_id: linkedPart ? linkedPart.id : null, created_at: new Date().toISOString(),
     });
-    await db.write();
     res.json({ id, mo_number });
   });
 });
@@ -702,4 +619,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, ready, db };
+module.exports = { app, ready, store };

@@ -1,13 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fab-erp-'));
-process.env.DB_PATH = path.join(tmp, 'db.json');
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL || 'postgres://fab:fab@127.0.0.1:5432/fab_test';
 process.env.JWT_SECRET = 'test-secret';
 process.env.NODE_ENV = 'test';
+process.env.RESET_DB = '1';
 
 const { app, ready } = require('../server');
 
@@ -42,6 +39,8 @@ test.before(async () => {
 
 test.after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
+  const { store } = require('../server');
+  await store.getPool().end();
 });
 
 test.describe('http api', { concurrency: false }, () => {
