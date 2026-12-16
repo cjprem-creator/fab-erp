@@ -9,6 +9,7 @@ const path = require('path');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
 const store = require('./lib/persist');
+const { applySearch } = require('./lib/search');
 const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
 
 const app = express();
@@ -116,7 +117,9 @@ app.put('/api/rates/:id', authenticate, async (req, res) => {
 });
 
 app.get('/api/workstation-groups', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(data.workstation_groups); });
+  await withDb(res, async data => {
+    res.json(applySearch(req, data.workstation_groups, row => [row.code, row.name]));
+  });
 });
 
 app.post('/api/workstation-groups', authenticate, async (req, res) => {
@@ -172,7 +175,9 @@ app.delete('/api/workstation-groups/:id', authenticate, async (req, res) => {
 });
 
 app.get('/api/product-groups', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(data.product_groups); });
+  await withDb(res, async data => {
+    res.json(applySearch(req, data.product_groups, row => [row.code, row.name]));
+  });
 });
 
 app.post('/api/product-groups', authenticate, async (req, res) => {
@@ -255,7 +260,9 @@ app.post('/api/ap-laser/estimate', authenticate, async (req, res) => {
 });
 
 app.get('/api/customers', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(data.customers); });
+  await withDb(res, async data => {
+    res.json(applySearch(req, data.customers, row => [row.name, row.company, row.contact, row.email]));
+  });
 });
 
 app.post('/api/customers', authenticate, async (req, res) => {
@@ -274,7 +281,8 @@ app.post('/api/customers', authenticate, async (req, res) => {
 
 app.get('/api/parts', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.parts.map(part => records.presentPart(data, part)));
+    const matched = applySearch(req, data.parts, row => [row.number, row.name]);
+    res.json(matched.map(part => records.presentPart(data, part)));
   });
 });
 
@@ -552,13 +560,14 @@ app.post('/api/invoices', authenticate, async (req, res) => {
 
 app.get('/api/stock', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.stock.map(item => {
+    const rows = data.stock.map(item => {
       const group = data.product_groups.find(row => row.id === item.product_group_id);
       return Object.assign({}, item, {
         product_group_code: group ? group.code : '',
         product_group_name: group ? group.name : '',
       });
-    }));
+    });
+    res.json(applySearch(req, rows, row => [row.sku, row.name, row.product_group_code, row.product_group_name]));
   });
 });
 
