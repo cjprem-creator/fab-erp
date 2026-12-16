@@ -17,6 +17,7 @@
     let items = [];
     let active = -1;
     let open = false;
+    let lastQuery = '';
     let requestToken = 0;
     let timer = null;
     let choosing = false;
@@ -44,13 +45,35 @@
       if (isOpen) place();
     }
 
+    function hasCreate() {
+      return typeof opts.createLabel === 'function';
+    }
+
+    function optionCount() {
+      return items.length + (hasCreate() ? 1 : 0);
+    }
+
     function render() {
-      if (!items.length) {
-        menu.innerHTML = '<li class="typeahead-empty">No matches</li>';
-      } else {
-        menu.innerHTML = items.map((item, index) => `<li role="option" data-index="${index}" class="${index === active ? 'active' : ''}" aria-selected="${index === active ? 'true' : 'false'}">${esc(item.label)}</li>`).join('');
+      const rows = [];
+      if (!items.length) rows.push('<li class="typeahead-empty">No matches</li>');
+      items.forEach((item, index) => {
+        rows.push(`<li role="option" data-index="${index}" class="${index === active ? 'active' : ''}" aria-selected="${index === active ? 'true' : 'false'}">${esc(item.label)}</li>`);
+      });
+      if (hasCreate()) {
+        const text = opts.createLabel(lastQuery);
+        rows.push(`<li role="option" data-create="1" class="typeahead-create${active === items.length ? ' active' : ''}" aria-selected="${active === items.length ? 'true' : 'false'}">${esc(text)}</li>`);
       }
+      menu.innerHTML = rows.join('');
       setExpanded(true);
+    }
+
+    function chooseCreate() {
+      if (!hasCreate() || typeof opts.onCreate !== 'function') return;
+      choosing = true;
+      const typed = lastQuery;
+      close();
+      opts.onCreate(typed);
+      choosing = false;
     }
 
     function close() {
@@ -78,8 +101,9 @@
         rows = [];
       }
       if (token !== requestToken) return;
+      lastQuery = String(q || '').trim();
       items = Array.isArray(rows) ? rows : [];
-      active = items.length ? 0 : -1;
+      active = items.length ? 0 : (hasCreate() ? items.length : -1);
       render();
     }
 
@@ -94,16 +118,21 @@
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         if (!open) { schedule(input.value); return; }
-        if (!items.length) return;
-        active = (active + 1) % items.length;
+        const count = optionCount();
+        if (!count) return;
+        active = (active + 1) % count;
         render();
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        if (!items.length) return;
-        active = active <= 0 ? items.length - 1 : active - 1;
+        const count = optionCount();
+        if (!count) return;
+        active = active <= 0 ? count - 1 : active - 1;
         render();
       } else if (event.key === 'Enter') {
-        if (open && active >= 0 && items[active]) {
+        if (open && active === items.length && hasCreate()) {
+          event.preventDefault();
+          chooseCreate();
+        } else if (open && active >= 0 && items[active]) {
           event.preventDefault();
           commit(items[active]);
         }
@@ -122,6 +151,11 @@
     });
     menu.addEventListener('mousedown', event => event.preventDefault());
     menu.addEventListener('click', event => {
+      const createRow = event.target.closest('[data-create]');
+      if (createRow) {
+        chooseCreate();
+        return;
+      }
       const row = event.target.closest('[data-index]');
       if (!row) return;
       const item = items[Number(row.dataset.index)];

@@ -632,7 +632,7 @@ app.post('/api/stock', authenticate, async (req, res) => {
     if (!String(body.name || '').trim()) throw records.httpError(400, 'Stock name is required');
     const id = records.nextId(data.stock);
     const onHand = Number(body.on_hand) || 0;
-    data.stock.push({
+    const item = {
       id,
       name: String(body.name).trim(),
       sku: body.sku || '',
@@ -643,8 +643,9 @@ app.post('/api/stock', authenticate, async (req, res) => {
       cost: Number(body.cost) || 0,
       product_group_id: body.product_group_id ? Number(body.product_group_id) : null,
       created_at: new Date().toISOString(),
-    });
-    res.json({ id });
+    };
+    data.stock.push(item);
+    res.json(item);
   });
 });
 

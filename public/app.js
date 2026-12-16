@@ -292,6 +292,19 @@ function bindRecordSearches(root) {
       })[kind] || 'Type to search',
       search: q => searchRecords(kind, q),
       onPick: item => onSearchPick(host, item),
+      createLabel: query => {
+        const noun = ({
+          customer: 'customer',
+          part: 'part',
+          stock: 'stock item',
+          'product-group': 'product group',
+          workstation: 'workstation group',
+          supplier: 'supplier',
+        })[kind] || 'record';
+        const typed = String(query || '').trim();
+        return typed ? '+ Create new ' + noun + ' "' + typed + '"' : '+ Create new ' + noun;
+      },
+      onCreate: query => openCreateFromSearch(host, kind, query),
     });
   });
 }
@@ -1410,6 +1423,209 @@ async function handleFile(el) {
   el.value = '';
 }
 
+function ensureTypeaheadId(host) {
+  if (!host.id) {
+    host.id = 'ta-' + (host.dataset.prefix || 'x') + '-' + (host.dataset.hiddenId || host.dataset.field || 'field') + '-' + (host.dataset.row || '0');
+  }
+  return host.id;
+}
+
+function snapshotCreateForm() {
+  const values = {};
+  document.querySelectorAll('#create-body input, #create-body select, #create-body textarea').forEach(el => {
+    if (!el.id) return;
+    values[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+  return values;
+}
+
+function partyFieldsHtml(prefix, withDrive) {
+  const fields = [
+    ['name', 'Name', 'text', true],
+    ['contact', 'Contact', 'text', false],
+    ['company', 'Company', 'text', false],
+    ['email', 'Email', 'email', false],
+    ['phone', 'Phone', 'tel', false],
+    ['address', 'Address', 'text', false],
+    ['notes', 'Notes', 'text', false],
+  ];
+  if (withDrive) {
+    fields.push(['drive_url', 'Google Drive folder', 'text', false]);
+    fields.push(['drive_path', 'Drive path', 'text', false]);
+  }
+  return fields.map(([key, label, type, required]) => `<label class="field"><span class="field-label">${label}${required ? ' <span class="req">*</span>' : ''}</span><input id="${prefix}-${key}" type="${type}" placeholder="${label}"><span class="field-error" id="${prefix}-${key}-error"></span></label>`).join('');
+}
+
+function renderCreateForm(kind, text) {
+  const typed = String(text || '').trim();
+  const titles = {
+    customer: 'New customer',
+    supplier: 'New supplier',
+    part: 'New part',
+    stock: 'New stock item',
+    'product-group': 'New product group',
+    workstation: 'New workstation group',
+  };
+  document.getElementById('create-modal-title').textContent = titles[kind] || 'New record';
+  let body = '';
+  if (kind === 'customer') {
+    body = partyFieldsHtml('cr', true) + '<p class="hint">A CN number is assigned when you save.</p>';
+  } else if (kind === 'supplier') {
+    body = partyFieldsHtml('cr', false) + '<p class="hint">A V number is assigned when you save.</p>';
+  } else if (kind === 'part') {
+    body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Part name"></label><p class="hint">An AP number is assigned when you save.</p>`;
+  } else if (kind === 'stock') {
+    body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Name"></label>
+      <label class="field"><span class="field-label">SKU</span><input id="cr-sku" placeholder="SKU"></label>
+      <label class="field"><span class="field-label">On hand</span><input id="cr-qty" type="number" value="0"></label>
+      <label class="field"><span class="field-label">Unit cost</span><input id="cr-cost" type="number" step="0.001" value="0"></label>
+      <label class="field"><span class="field-label">Unit</span><select id="cr-unit"><option>pcs</option><option>sht</option><option>kg</option><option>g</option><option>mm</option><option>m2</option></select></label>
+      <label class="field"><span>Product group</span><div id="cr-group-search" class="typeahead-host" data-search="product-group" data-hidden-id="cr-group"></div></label>`;
+  } else if (kind === 'product-group') {
+    body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Name"></label>
+      <label class="field"><span class="field-label">Code</span><input id="cr-code" placeholder="Blank = next PG"></label>`;
+  } else if (kind === 'workstation') {
+    body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Name"></label>
+      <label class="field"><span class="field-label">Code</span><input id="cr-code" placeholder="Blank = next WCT"></label>
+      <label class="field"><span class="field-label">Type</span><select id="cr-type"><option value="in-house">In-house</option><option value="subcontract">Subcontract</option></select></label>
+      <label class="field"><span class="field-label">AUD / hour</span><input id="cr-rate" type="number" step="0.01" value="0"></label>`;
+  }
+  document.getElementById('create-body').innerHTML = body + '<p id="cr-form-error" class="error" role="alert"></p><button type="button" id="cr-save" data-action="save-typeahead-create">Save</button>';
+  const name = document.getElementById('cr-name');
+  if (name) name.value = typed;
+  bindRecordSearches(document.getElementById('create-body'));
+  if (name) name.focus();
+}
+
+function openCreateFromSearch(host, kind, text) {
+  if (!host) return;
+  const modal = document.getElementById('create-modal');
+  const body = document.getElementById('create-body');
+  state.createStack = state.createStack || [];
+  if (modal && !modal.classList.contains('hidden')) {
+    state.createStack.push({
+      html: body.innerHTML,
+      values: snapshotCreateForm(),
+      hostId: state.createHostId,
+      kind: state.createKind,
+    });
+  } else {
+    state.createStack = [];
+  }
+  state.createHostId = ensureTypeaheadId(host);
+  state.createKind = kind;
+  renderCreateForm(kind, text);
+  modal.classList.remove('hidden');
+}
+
+function closeCreateModal() {
+  state.createStack = [];
+  state.createHostId = '';
+  state.createKind = '';
+  const modal = document.getElementById('create-modal');
+  if (modal) modal.classList.add('hidden');
+  const body = document.getElementById('create-body');
+  if (body) body.innerHTML = '';
+}
+
+function selectCreatedRecord(hostId, item) {
+  const host = document.getElementById(hostId);
+  if (host && host._typeahead) host._typeahead.set(item.id, item.label);
+  if (host) onSearchPick(host, item);
+}
+
+function rememberRecord(listName, row) {
+  if (!state[listName]) state[listName] = [];
+  if (!state[listName].some(item => item.id === row.id)) state[listName].push(row);
+}
+
+async function saveTypeaheadCreate() {
+  const kind = state.createKind;
+  const button = document.getElementById('cr-save');
+  if (button) button.disabled = true;
+  try {
+    let item = null;
+    if (kind === 'customer' || kind === 'supplier') {
+      const keys = kind === 'customer' ? CUSTOMER_FIELDS : PARTY_FIELDS;
+      const data = readPartyFields('cr', keys);
+      const fields = customerFieldErrors(data);
+      if (Object.keys(fields).length) {
+        applyCustomerErrors('cr', fields, 'Please fix the highlighted fields.');
+        return;
+      }
+      const created = await api(kind === 'customer' ? '/customers' : '/suppliers', { method: 'POST', body: JSON.stringify(data) });
+      rememberRecord(kind === 'customer' ? 'customers' : 'suppliers', created);
+      item = { id: created.id, label: customerOptionLabel(created), raw: created };
+    } else if (kind === 'part') {
+      const name = document.getElementById('cr-name').value.trim();
+      if (!name) { status('Part name is required.', true); return; }
+      const created = await api('/parts', { method: 'POST', body: JSON.stringify({ name }) });
+      rememberRecord('parts', created);
+      item = { id: created.id, label: (created.number + ' ' + created.name).trim(), raw: created };
+    } else if (kind === 'stock') {
+      const name = document.getElementById('cr-name').value.trim();
+      if (!name) { status('Stock name is required.', true); return; }
+      const group = document.getElementById('cr-group');
+      const created = await api('/stock', { method: 'POST', body: JSON.stringify({
+        name,
+        sku: document.getElementById('cr-sku').value,
+        on_hand: Number(document.getElementById('cr-qty').value) || 0,
+        cost: Number(document.getElementById('cr-cost').value) || 0,
+        unit: document.getElementById('cr-unit').value,
+        product_group_id: group && group.value ? Number(group.value) : null,
+      }) });
+      rememberRecord('stock', created);
+      item = { id: created.id, label: ((created.sku ? created.sku + ' ' : '') + created.name).trim(), raw: created };
+    } else if (kind === 'product-group') {
+      const name = document.getElementById('cr-name').value.trim();
+      if (!name) { status('Product group name is required.', true); return; }
+      const created = await api('/product-groups', { method: 'POST', body: JSON.stringify({ name, code: document.getElementById('cr-code').value.trim() }) });
+      rememberRecord('productGroups', created);
+      item = { id: created.id, label: (created.code + ' ' + created.name).trim(), raw: created };
+    } else if (kind === 'workstation') {
+      const name = document.getElementById('cr-name').value.trim();
+      if (!name) { status('Workstation name is required.', true); return; }
+      const created = await api('/workstation-groups', { method: 'POST', body: JSON.stringify({
+        name,
+        code: document.getElementById('cr-code').value.trim(),
+        type: document.getElementById('cr-type').value,
+        hourly_rate: Number(document.getElementById('cr-rate').value) || 0,
+      }) });
+      rememberRecord('groups', created);
+      item = { id: created.id, label: (created.code + ' ' + created.name).trim(), raw: created };
+    }
+    if (!item) return;
+    const hostId = state.createHostId;
+    const stack = state.createStack || [];
+    if (stack.length) {
+      const prev = stack.pop();
+      const body = document.getElementById('create-body');
+      body.innerHTML = prev.html;
+      Object.keys(prev.values || {}).forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.type === 'checkbox') el.checked = prev.values[id];
+        else el.value = prev.values[id];
+      });
+      bindRecordSearches(body);
+      selectCreatedRecord(hostId, item);
+      state.createHostId = prev.hostId;
+      state.createKind = prev.kind;
+      status('Added ' + item.label);
+      return;
+    }
+    selectCreatedRecord(hostId, item);
+    closeCreateModal();
+    status('Added ' + item.label);
+  } catch (err) {
+    const formErr = document.getElementById('cr-form-error');
+    if (formErr) formErr.textContent = err.message || 'Could not save';
+    else status(err.message, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 let customerModalSelectId = 'q-customer';
 let customerModalSaving = false;
 
@@ -1453,7 +1669,8 @@ document.addEventListener('keydown', event => {
     const localRecord = document.getElementById('record-modal');
     const localCustomer = document.getElementById('customer-modal');
     const localSupplier = document.getElementById('supplier-modal');
-    const localOpen = [localRecord, localCustomer, localSupplier].some(el => el && !el.classList.contains('hidden'));
+    const localCreate = document.getElementById('create-modal');
+    const localOpen = [localRecord, localCustomer, localSupplier, localCreate].some(el => el && !el.classList.contains('hidden'));
     if (!localOpen) {
       window.parent.postMessage({ type: 'aprp-close-view' }, window.location.origin);
       return;
@@ -1469,9 +1686,12 @@ document.addEventListener('keydown', event => {
   const recordOpen = recordModal && !recordModal.classList.contains('hidden');
   const viewOpen = viewModal && !viewModal.classList.contains('hidden');
   const convertOpen = convertModal && !convertModal.classList.contains('hidden');
-  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen && !convertOpen) return;
+  const createModal = document.getElementById('create-modal');
+  const createOpen = createModal && !createModal.classList.contains('hidden');
+  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen && !convertOpen && !createOpen) return;
   if (event.key === 'Escape') {
-    if (viewOpen) closeViewModal();
+    if (createOpen) closeCreateModal();
+    else if (viewOpen) closeViewModal();
     else if (convertOpen) closeConvertModal();
     else if (recordOpen) closeRecordModal();
     else {
@@ -1480,6 +1700,11 @@ document.addEventListener('keydown', event => {
     }
   }
   if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+    if (createOpen && event.target.closest('#create-modal')) {
+      event.preventDefault();
+      saveTypeaheadCreate();
+      return;
+    }
     if (customerOpen && event.target.closest('#customer-modal')) {
       event.preventDefault();
       saveCustomerFromModal();
@@ -1529,6 +1754,7 @@ async function onClick(event) {
   const prefix = button.dataset.prefix;
   const draft = prefix ? draftFor(prefix) : null;
   try {
+    if (action === 'save-typeahead-create') return saveTypeaheadCreate();
     if (action === 'copy-path') {
       const text = button.dataset.path || '';
       try {
