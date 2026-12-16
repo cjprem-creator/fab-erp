@@ -114,7 +114,11 @@ function showSection(id, keepPartEditor) {
   if (id === 'quotes') loadQuotes();
   if (id === 'rates') loadRates();
   if (id === 'dashboard') loadDashboard();
-  if (id === 'orders') loadOrders();
+  if (id === 'orders') {
+    const editor = document.getElementById('order-editor');
+    if (editor) editor.classList.add('hidden');
+    loadOrders();
+  }
   if (id === 'invoices') loadInvoices();
   if (id === 'stock') loadStock();
   if (id === 'procurement') loadPOs();
@@ -225,13 +229,22 @@ function onSearchPick(host, item) {
     const banner = document.getElementById('part-customer-banner');
     if (banner) banner.innerHTML = partCustomerBanner(state.partDraft);
   }
-  if (hiddenId === 'o-part') fillOrderTotal();
   if (hiddenId === 'mo-part') {
     const product = document.getElementById('mo-product');
     if (product) product.value = item ? item.label : '';
   }
   if (field === 'part') {
     pickPart(prefix, item ? item.id : '');
+    return;
+  }
+  if (field === 'order-part' && state.order) {
+    const line = state.order.lines[Number(host.dataset.row)];
+    if (!line) return;
+    line.part_id = item ? Number(item.id) : null;
+    line.part_number = item && item.raw ? item.raw.number : '';
+    line.part_name = item && item.raw ? item.raw.name : (item ? item.label : '');
+    const label = document.getElementById('ol-' + host.dataset.row + '-label');
+    if (label) label.innerHTML = line.part_id ? recordAnchor('part', line.part_id, ((line.part_number || '') + ' ' + (line.part_name || '')).trim()) : '';
     return;
   }
   if (!prefix || host.dataset.row == null || !field) return;
@@ -953,9 +966,13 @@ function quoteStateFromServer(saved) {
     id: saved.id,
     quote_number: saved.quote_number,
     customer_id: saved.customer_id,
+    status: saved.status || 'draft',
     notes: saved.notes || '',
+    order_id: saved.order_id || null,
+    order_number: saved.order_number || '',
     lines: (saved.items || []).map(item => {
       const draft = item.part ? draftFromPart(item.part) : emptyLine();
+      draft.quote_item_id = item.id;
       draft.quantity = item.quantity;
       draft.pricing_mode = item.pricing_mode || 'markup';
       draft.markup_pct = item.markup_pct;
@@ -973,7 +990,7 @@ async function loadQuotes() {
     document.querySelector('#quotes-table tbody').innerHTML = rows.map(row => `<tr>
       <td><button type="button" class="linkish" data-action="open-quote" data-id="${row.id}">${esc(row.quote_number)}</button></td>
       <td>${esc(row.customer_number ? row.customer_number + ' ' : '')}${esc(row.customer_name || '-')}</td>
-      <td>${esc(row.status || '')}</td>
+      <td>${esc(row.status || '')}${row.order_number ? ' · <button type="button" class="linkish" data-action="open-order" data-id="' + row.order_id + '">' + esc(row.order_number) + '</button>' : ''}</td>
       <td>${row.line_count || 0}</td>
       <td>${aud(row.total || 0)}</td>
       <td><button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button></td>
@@ -1009,8 +1026,16 @@ function renderQuote() {
   const quote = state.quote;
   if (!quote) return;
   const root = document.getElementById('quote-editor');
+  const orderBit = quote.order_id
+    ? `<button type="button" class="linkish" data-action="open-order" data-id="${quote.order_id}">${esc(quote.order_number)}</button>`
+    : '';
+  const convertBit = quote.id
+    ? (quote.order_id
+      ? `${orderBit}<button type="button" class="btn-secondary" data-action="convert-quote" data-another="1">Make another order</button>`
+      : `<button type="button" data-action="convert-quote">Convert to order</button>`)
+    : '';
   root.innerHTML = `<div class="editor">
-    <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2></div>
+    <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2><span class="hint">${esc(quote.status || 'draft')}</span>${convertBit}</div>
     <div class="inline-row">
       <label class="field"><span>Customer</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-value="${esc(quote.customer_id || '')}"></div></label>
       <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
@@ -1308,11 +1333,6 @@ function onField(event) {
     state.quote.notes = el.value;
     return;
   }
-  if (el.id === 'o-part' || el.id === 'o-qty') {
-    if (event.type === 'input' && el.id === 'o-qty') fillOrderTotal();
-    if (event.type === 'change' && el.id === 'o-part') fillOrderTotal();
-    return;
-  }
   if (el.id === 'mo-part' && event.type === 'change') {
     const part = state.parts.find(row => row.id === Number(el.value));
     if (part) document.getElementById('mo-product').value = part.number + ' ' + part.name;
@@ -1443,14 +1463,17 @@ document.addEventListener('keydown', event => {
   const supplierModal = document.getElementById('supplier-modal');
   const recordModal = document.getElementById('record-modal');
   const viewModal = document.getElementById('view-modal');
+  const convertModal = document.getElementById('convert-modal');
   const customerOpen = customerModal && !customerModal.classList.contains('hidden');
   const supplierOpen = supplierModal && !supplierModal.classList.contains('hidden');
   const recordOpen = recordModal && !recordModal.classList.contains('hidden');
   const viewOpen = viewModal && !viewModal.classList.contains('hidden');
-  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen) return;
+  const convertOpen = convertModal && !convertModal.classList.contains('hidden');
+  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen && !convertOpen) return;
   if (event.key === 'Escape') {
-    if (recordOpen) closeRecordModal();
-    else if (viewOpen) closeViewModal();
+    if (viewOpen) closeViewModal();
+    else if (convertOpen) closeConvertModal();
+    else if (recordOpen) closeRecordModal();
     else {
       if (customerOpen) closeCustomerModal();
       if (supplierOpen) closeSupplierModal();
@@ -1561,6 +1584,27 @@ async function onClick(event) {
     }
     if (action === 'clear-part') return pickPart(prefix, '');
     if (action === 'save-quote') return saveQuote();
+    if (action === 'convert-quote') return openConvertModal(button.dataset.another === '1');
+    if (action === 'create-order-from-quote') return createOrderFromQuote();
+    if (action === 'open-order') return openOrder(button.dataset.id);
+    if (action === 'save-order') return saveOrderEditor();
+    if (action === 'close-order') {
+      state.order = null;
+      const editor = document.getElementById('order-editor');
+      if (editor) { editor.classList.add('hidden'); editor.innerHTML = ''; }
+      return;
+    }
+    if (action === 'add-order-line' && state.order) {
+      readOrderEditor();
+      state.order.lines.push(emptyOrderLine());
+      return renderOrder();
+    }
+    if (action === 'remove-order-line' && state.order) {
+      readOrderEditor();
+      state.order.lines.splice(Number(button.dataset.row), 1);
+      if (!state.order.lines.length) state.order.lines.push(emptyOrderLine());
+      return renderOrder();
+    }
     if (action === 'add-quote-line') {
       state.quote.lines.push(emptyLine());
       return renderQuoteLines();
@@ -1831,50 +1875,195 @@ async function addProductGroup() {
   } catch (err) { status(err.message, true); }
 }
 
+function orderLineSummary(order) {
+  const lines = order.lines || [];
+  if (!lines.length) {
+    const label = ((order.part_number || '') + ' ' + (order.part_name || '')).trim();
+    return order.part_id ? recordAnchor('part', order.part_id, label) : esc(label);
+  }
+  return lines.map(line => {
+    const label = ((line.part_number || '') + ' ' + (line.part_name || '')).trim() || 'Part';
+    return line.part_id ? recordAnchor('part', line.part_id, label) : esc(label);
+  }).join(', ');
+}
+
 async function loadOrders() {
   const rows = await api('/orders');
+  state.orders = rows;
   document.querySelector('#orders-table tbody').innerHTML = rows.map(row => {
-    const partLabel = row.part_number ? row.part_number + ' ' + (row.part_name || '') : '';
-    const partCell = row.part_id ? recordAnchor('part', row.part_id, partLabel.trim(), false) : esc(partLabel);
-    return `<tr><td>${esc(row.order_number)}</td><td>${esc(row.customer_name || '')}</td><td>${partCell}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`;
-  }).join('') || '<tr><td colspan="5">None</td></tr>';
+    const quoteCell = row.quote_id
+      ? `<button type="button" class="linkish" data-action="open-quote" data-id="${row.quote_id}">${esc(row.quote_number || 'Quote')}</button>`
+      : '';
+    return `<tr><td><button type="button" class="linkish" data-action="open-order" data-id="${row.id}">${esc(row.order_number)}</button></td><td>${esc((row.customer_number ? row.customer_number + ' ' : '') + (row.customer_name || ''))}</td><td>${orderLineSummary(row)}</td><td>${quoteCell}</td><td>${esc(row.status || '')}</td><td>${aud(row.total || 0)}</td></tr>`;
+  }).join('') || '<tr><td colspan="6">None</td></tr>';
 }
 
-async function showAddOrder() {
-  document.getElementById('add-order-form').classList.remove('hidden');
-  await loadRefs();
-  ['o-customer-search', 'o-part-search'].forEach(id => {
-    const host = document.getElementById(id);
-    if (host) host.dataset.value = '';
+function emptyOrderLine() {
+  return { part_id: null, part_number: '', part_name: '', quantity: 1, unit_price: 0, line_total: 0 };
+}
+
+function showNewOrder() {
+  state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [emptyOrderLine()] };
+  document.getElementById('order-editor').classList.remove('hidden');
+  renderOrder();
+}
+
+async function openOrder(id) {
+  const order = await api('/orders/' + id);
+  state.order = order;
+  if (!state.order.lines || !state.order.lines.length) state.order.lines = [emptyOrderLine()];
+  showSection('orders');
+  document.getElementById('order-editor').classList.remove('hidden');
+  renderOrder();
+}
+
+function renderOrder() {
+  const order = state.order;
+  const root = document.getElementById('order-editor');
+  if (!order || !root) return;
+  root.classList.remove('hidden');
+  const lines = (order.lines || []).map((line, index) => {
+    const label = ((line.part_number || '') + ' ' + (line.part_name || '')).trim();
+    const total = Costing.round2((Number(line.quantity) || 0) * (Number(line.unit_price) || 0));
+    return `<tr>
+      <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div>
+        <div id="ol-${index}-label">${line.part_id ? recordAnchor('part', line.part_id, label) : ''}</div></td>
+      <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
+      <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
+      <td class="right" id="ol-${index}-total">${aud(total)}</td>
+      <td><button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">×</button></td>
+    </tr>`;
+  }).join('');
+  const quoteLink = order.quote_id
+    ? `<p class="hint">Quote <button type="button" class="linkish" data-action="open-quote" data-id="${order.quote_id}">${esc(order.quote_number || 'Open quote')}</button></p>`
+    : '';
+  root.innerHTML = `<div class="editor">
+    <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
+      <button type="button" data-action="save-order">Save order</button>
+      <button type="button" class="btn-secondary" data-action="close-order">Close</button>
+    </div>
+    ${quoteLink}
+    <div class="inline-row">
+      <label class="field"><span>Customer</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-value="${esc(order.customer_id || '')}"></div></label>
+      <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
+      <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
+    </div>
+    <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part</th><th>Quantity</th><th>Unit price AUD</th><th>Line total</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+    <button type="button" class="btn-small" data-action="add-order-line">+ Line</button>
+    <p class="quote-total">Order total <span id="order-total">${aud((order.lines || []).reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0), 0))}</span></p>
+  </div>`;
+  bindRecordSearches(root);
+}
+
+function readOrderEditor() {
+  const order = state.order;
+  const customer = document.getElementById('ord-customer');
+  order.customer_id = customer && customer.value ? Number(customer.value) : null;
+  order.due_date = document.getElementById('ord-due').value;
+  order.customer_po = document.getElementById('ord-po').value;
+  order.notes = document.getElementById('ord-notes').value;
+  order.lines.forEach((line, index) => {
+    const part = document.getElementById('ol-' + index + '-part');
+    line.part_id = part && part.value ? Number(part.value) : null;
+    line.quantity = Number(document.getElementById('ol-' + index + '-qty').value);
+    line.unit_price = Number(document.getElementById('ol-' + index + '-price').value) || 0;
+    line.line_total = Costing.round2((line.quantity || 0) * line.unit_price);
   });
-  bindRecordSearches(document.getElementById('add-order-form'));
 }
 
-async function fillOrderTotal() {
-  const partId = document.getElementById('o-part').value;
-  const qty = Number(document.getElementById('o-qty').value) || 1;
-  if (!partId) return;
-  try {
-    const cost = await api('/costing/preview', { method: 'POST', body: JSON.stringify({ part_id: Number(partId), qty, pricing_mode: 'markup', markup_pct: 0 }) });
-    document.getElementById('o-total').value = cost.totalCost;
-  } catch (err) { status(err.message, true); }
+async function saveOrderEditor() {
+  readOrderEditor();
+  const order = state.order;
+  const payload = {
+    customer_id: order.customer_id,
+    due_date: order.due_date,
+    customer_po: order.customer_po,
+    notes: order.notes,
+    quote_id: order.quote_id,
+    lines: order.lines.map(line => ({
+      part_id: line.part_id,
+      quantity: line.quantity,
+      unit_price: line.unit_price,
+      quote_item_id: line.quote_item_id,
+    })),
+  };
+  const saved = order.id
+    ? await api('/orders/' + order.id, { method: 'PUT', body: JSON.stringify(payload) })
+    : await api('/orders', { method: 'POST', body: JSON.stringify(payload) });
+  state.order = saved;
+  renderOrder();
+  loadOrders();
+  status('Saved ' + saved.order_number + ' · ' + aud(saved.total));
 }
 
-async function addOrder() {
-  try {
-    await api('/orders', {
-      method: 'POST',
-      body: JSON.stringify({
-        customer_id: +document.getElementById('o-customer').value,
-        part_id: document.getElementById('o-part').value || null,
-        quantity: +document.getElementById('o-qty').value || 1,
-        total: document.getElementById('o-total').value === '' ? null : +document.getElementById('o-total').value,
-        due_date: document.getElementById('o-due').value,
-      }),
+function closeConvertModal() {
+  const modal = document.getElementById('convert-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function openConvertModal(another) {
+  const quote = state.quote;
+  if (!quote || !quote.id) { status('Save the quote before converting it to an order.', true); return; }
+  if (quote.lines.some(line => line.part_id && !line.quote_item_id)) {
+    status('Save the quote before converting it to an order.', true);
+    return;
+  }
+  state.convertAnother = !!another;
+  const rows = quote.lines.map((line, index) => {
+    if (!line.part_id) return '';
+    const label = ((line.number || '') + ' ' + (line.name || '')).trim();
+    const price = Number(line.unit_price) || 0;
+    return `<tr data-index="${index}">
+      <td><input type="checkbox" checked></td>
+      <td>${recordAnchor('part', line.part_id, label)}</td>
+      <td><input class="conv-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
+      <td><input class="conv-price" type="number" step="0.01" value="${esc(price)}"></td>
+      <td>${aud((Number(line.quantity) || 0) * price)}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('convert-body').innerHTML = `
+    <p class="hint">Tick the lines to copy. The unit price is the quote sell price. Line total is quantity times that price. Saving accepts the quote.</p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part</th><th>Quantity</th><th>Unit price AUD</th><th>Line total</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="inline-row">
+      <label class="field"><span>Due date</span><input id="conv-due" type="date"></label>
+      <label class="field"><span>Customer PO</span><input id="conv-po" placeholder="Customer PO number"></label>
+    </div>
+    <label class="field"><span>Notes</span><input id="conv-notes" value="${esc(quote.notes || '')}"></label>
+    <button type="button" data-action="create-order-from-quote">Create order</button>`;
+  document.getElementById('convert-modal').classList.remove('hidden');
+}
+
+async function createOrderFromQuote() {
+  const quote = state.quote;
+  const lines = [];
+  document.querySelectorAll('#convert-lines tr[data-index], #convert-body tr[data-index]').forEach(row => {
+    const source = quote.lines[Number(row.dataset.index)];
+    if (!row.querySelector('input[type="checkbox"]').checked) return;
+    lines.push({
+      include: true,
+      quote_item_id: source.quote_item_id,
+      part_id: source.part_id,
+      quantity: Number(row.querySelector('.conv-qty').value),
+      unit_price: Number(row.querySelector('.conv-price').value),
     });
-    document.getElementById('add-order-form').classList.add('hidden');
-    loadOrders();
-  } catch (err) { status(err.message, true); }
+  });
+  const order = await api('/quotes/' + quote.id + '/convert', {
+    method: 'POST',
+    body: JSON.stringify({
+      another: !!state.convertAnother,
+      due_date: document.getElementById('conv-due').value,
+      customer_po: document.getElementById('conv-po').value,
+      notes: document.getElementById('conv-notes').value,
+      lines,
+    }),
+  });
+  closeConvertModal();
+  const saved = await api('/quotes/' + quote.id);
+  state.quote = quoteStateFromServer(saved);
+  renderQuote();
+  loadQuotes();
+  status('Created order ' + order.order_number + '. The quote is accepted.');
 }
 
 async function loadInvoices() {

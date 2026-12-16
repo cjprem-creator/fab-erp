@@ -92,7 +92,9 @@ button.btn-link:hover { background: #e8eef5; }
 .modal-panel.modal-wide { width: 80vw; height: 80vh; max-height: 80vh; overflow: auto; }
 #view-modal .view-panel { overflow: hidden; display: flex; flex-direction: column; }
 #view-frame { flex: 1; width: 100%; border: 0; background: #f4f6f8; }
+#view-modal { z-index: 80; }
 #record-modal { z-index: 60; }
+#convert-modal { z-index: 70; }
 html.embed .sidebar { display: none; }
 html.embed .content { margin-left: 0; }
 .record-banner { font-size: 1.15rem; margin-bottom: 0.25rem; }
