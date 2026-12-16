@@ -23,19 +23,19 @@
     <nav class="sidebar">
       <h2>APRP</h2>
       <ul>
-        <li><a href="#" onclick="showSection('dashboard'); return false;">Dashboard</a></li>
-        <li><a href="#" onclick="showSection('customers'); return false;">CRM</a></li>
-        <li><a href="#" onclick="showSection('suppliers'); return false;">Suppliers</a></li>
-        <li><a href="#" onclick="showSection('parts'); return false;">Parts</a></li>
-        <li><a href="#" onclick="showSection('boms'); return false;">BOMs</a></li>
-        <li><a href="#" onclick="showSection('routings'); return false;">Routings</a></li>
-        <li><a href="#" onclick="showSection('quotes'); return false;">Quotes</a></li>
-        <li><a href="#" onclick="showSection('orders'); return false;">Orders</a></li>
-        <li><a href="#" onclick="showSection('invoices'); return false;">Invoices</a></li>
-        <li><a href="#" onclick="showSection('stock'); return false;">Stock</a></li>
-        <li><a href="#" onclick="showSection('procurement'); return false;">Procurement</a></li>
-        <li><a href="#" onclick="showSection('production'); return false;">Production</a></li>
-        <li><a href="#" onclick="showSection('rates'); return false;">Rates</a></li>
+        <li><a href="#dashboard">Dashboard</a></li>
+        <li><a href="#customers">CRM</a></li>
+        <li><a href="#suppliers">Suppliers</a></li>
+        <li><a href="#parts">Parts</a></li>
+        <li><a href="#boms">BOMs</a></li>
+        <li><a href="#routings">Routings</a></li>
+        <li><a href="#quotes">Quotes</a></li>
+        <li><a href="#orders">Orders</a></li>
+        <li><a href="#invoices">Invoices</a></li>
+        <li><a href="#stock">Stock</a></li>
+        <li><a href="#procurement">Procurement</a></li>
+        <li><a href="#production">Production</a></li>
+        <li><a href="#rates">Rates</a></li>
         <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
     </nav>
@@ -147,9 +147,13 @@
         <div id="add-invoice-form" class="hidden form-box">
           <label class="field"><span>Customer</span><div id="i-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="i-customer"></div></label>
           <input id="i-total" type="number" placeholder="Total">
+          <label class="field"><span>Due date</span><input id="i-due" type="date"></label>
           <button onclick="addInvoice()">Save</button>
         </div>
-        <table id="invoices-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+        <div id="invoice-detail" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="invoices-table"><thead><tr><th>#</th><th>Customer</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+        </div>
       </section>
       <section id="stock" class="section hidden">
         <h1>Stock</h1>
@@ -192,10 +196,14 @@
           <div id="po-lines"></div>
           <button type="button" class="btn-small" onclick="addPoLine()">+ Material</button>
           <div id="po-hints" class="hint"></div>
+          <label class="field"><span>Due date</span><input id="po-due" type="date"></label>
           <input id="po-total" type="number" placeholder="Total">
           <button type="button" onclick="addPO()">Save</button>
         </div>
-        <table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+        <div id="po-detail" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
+        </div>
       </section>
       <section id="production" class="section hidden">
         <h1>Production</h1>
@@ -204,10 +212,14 @@
           <label class="field"><span>Part</span><div id="mo-part-search" class="typeahead-host" data-search="part" data-hidden-id="mo-part"></div></label>
           <input id="mo-product" placeholder="Product">
           <input id="mo-qty" type="number" value="1">
+          <label class="field"><span>Due date</span><input id="mo-due" type="date"></label>
           <div id="mo-materials"></div>
           <button onclick="addMO()">Save</button>
         </div>
-        <table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Materials</th><th>Status</th></tr></thead><tbody></tbody></table>
+        <div id="mo-detail" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="mo-table"><thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Materials</th><th>Status</th></tr></thead><tbody></tbody></table>
+        </div>
       </section>
       <section id="rates" class="section hidden">
         <h1>Rates</h1>
@@ -274,7 +286,7 @@
           <h2 id="view-modal-title">Record</h2>
           <button type="button" class="btn-secondary" onclick="closeViewModal()">Close</button>
         </div>
-        <iframe id="view-frame" title="Record"></iframe>
+        <iframe id="view-frame" title="Record" src="about:blank"></iframe>
       </div>
     </div>
   <div id="record-modal" class="modal hidden">
@@ -309,6 +321,7 @@
   <script src="customer-validation.js"></script>
   <script src="costing.js"></script>
   <script src="typeahead.js"></script>
+  <script src="lists.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

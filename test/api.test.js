@@ -714,4 +714,43 @@ test('a procured material keeps supplier prices and a purchase order uses the ch
   assert.equal(mo.materials[0].sku, 'SHT-TEST-1');
 });
 
+test('saved list views are stored per user and can be the default', async () => {
+  const created = await api('POST', '/api/saved-views', {
+    module: 'orders',
+    name: 'Open ones',
+    is_default: true,
+    settings: { filters: { status: 'confirmed' }, sortKey: 'created', sortDir: 'desc', hidden: ['lines'] },
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.is_default, true);
+  assert.equal(created.data.settings.filters.status, 'confirmed');
+  const second = await api('POST', '/api/saved-views', {
+    module: 'orders',
+    name: 'Drafts',
+    is_default: true,
+    settings: { filters: { status: 'draft' }, sortKey: 'number', sortDir: 'asc', hidden: [] },
+  });
+  assert.equal(second.status, 200, JSON.stringify(second.data));
+  const listed = await api('GET', '/api/saved-views?module=orders');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.data.length, 2);
+  assert.equal(listed.data.find(row => row.name === 'Open ones').is_default, false);
+  assert.equal(listed.data.find(row => row.name === 'Drafts').is_default, true);
+  const renamed = await api('PUT', '/api/saved-views/' + second.data.id, { name: 'Draft orders' });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.name, 'Draft orders');
+  const clash = await api('POST', '/api/saved-views', { module: 'orders', name: 'Draft orders', settings: {} });
+  assert.equal(clash.status, 400);
+  const removed = await api('DELETE', '/api/saved-views/' + created.data.id);
+  assert.equal(removed.status, 200);
+  const left = await api('GET', '/api/saved-views?module=orders');
+  assert.equal(left.data.length, 1);
+  const { store } = require('../server');
+  await store.migrate();
+  await store.migrate();
+  const still = await api('GET', '/api/saved-views?module=orders');
+  assert.equal(still.data[0].name, 'Draft orders');
+  assert.equal(still.data[0].settings.sortDir, 'asc');
+});
+
 });

@@ -594,19 +594,22 @@ app.get('/api/invoices', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(data.invoices.map(invoice => {
       const customer = data.customers.find(row => row.id === invoice.customer_id);
-      return Object.assign({}, invoice, { customer_name: customer ? customer.name : '-' });
+      return Object.assign({}, invoice, {
+        customer_name: customer ? customer.name : '-',
+        customer_number: customer ? (customer.number || '') : '',
+      });
     }));
   });
 });
 
 app.post('/api/invoices', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const { customer_id, total, notes } = req.body || {};
+    const { customer_id, total, notes, due_date } = req.body || {};
     const id = records.nextId(data.invoices);
     const invoice_number = 'INV-' + Date.now().toString().slice(-6);
     data.invoices.push({
       id, invoice_number, customer_id: customer_id ? Number(customer_id) : null,
-      status: 'unpaid', total: Number(total) || 0, notes: notes || '',
+      status: 'unpaid', total: Number(total) || 0, notes: notes || '', due_date: due_date || '',
       created_at: new Date().toISOString(),
     });
     res.json({ id, invoice_number });
@@ -872,7 +875,7 @@ app.get('/api/manufacturing-orders', authenticate, async (req, res) => {
 
 app.post('/api/manufacturing-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const { product, quantity, notes, part_id } = req.body || {};
+    const { product, quantity, notes, part_id, due_date } = req.body || {};
     const id = records.nextId(data.manufacturing_orders);
     const mo_number = 'MO-' + Date.now().toString().slice(-6);
     let productName = product || '';
@@ -883,9 +886,85 @@ app.post('/api/manufacturing-orders', authenticate, async (req, res) => {
     }
     data.manufacturing_orders.push({
       id, mo_number, product: productName, quantity: Number(quantity) || 1, status: 'planned',
-      notes: notes || '', part_id: linkedPart ? linkedPart.id : null, created_at: new Date().toISOString(),
+      notes: notes || '', part_id: linkedPart ? linkedPart.id : null, due_date: due_date || '', created_at: new Date().toISOString(),
     });
     res.json({ id, mo_number });
+  });
+});
+
+function viewSettings(body) {
+  const settings = body && body.settings;
+  if (settings == null) return {};
+  if (typeof settings !== 'object' || Array.isArray(settings)) throw records.httpError(400, 'View settings must be an object');
+  return {
+    filters: settings.filters && typeof settings.filters === 'object' ? settings.filters : {},
+    sortKey: String(settings.sortKey || ''),
+    sortDir: settings.sortDir === 'desc' ? 'desc' : 'asc',
+    hidden: Array.isArray(settings.hidden) ? settings.hidden.map(key => String(key)) : [],
+  };
+}
+
+app.get('/api/saved-views', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const moduleName = String(req.query.module || '');
+    const rows = (data.saved_views || []).filter(row => row.user_id === req.user.id && (!moduleName || row.module === moduleName));
+    res.json(rows);
+  });
+});
+
+app.post('/api/saved-views', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const body = req.body || {};
+    const moduleName = String(body.module || '').trim();
+    const name = String(body.name || '').trim();
+    if (!moduleName || !name) throw records.httpError(400, 'A view needs a list and a name');
+    data.saved_views = data.saved_views || [];
+    if (data.saved_views.some(row => row.user_id === req.user.id && row.module === moduleName && row.name === name)) {
+      throw records.httpError(400, 'A view with that name already exists');
+    }
+    const view = {
+      id: records.nextId(data.saved_views),
+      user_id: req.user.id,
+      module: moduleName,
+      name,
+      settings: viewSettings(body),
+      is_default: !!body.is_default,
+      created_at: new Date().toISOString(),
+    };
+    if (view.is_default) data.saved_views.forEach(row => { if (row.user_id === view.user_id && row.module === view.module) row.is_default = false; });
+    data.saved_views.push(view);
+    res.json(view);
+  });
+});
+
+app.put('/api/saved-views/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const view = (data.saved_views || []).find(row => row.id === parseInt(req.params.id, 10) && row.user_id === req.user.id);
+    if (!view) throw records.httpError(404, 'View not found');
+    const body = req.body || {};
+    if (body.name != null) {
+      const name = String(body.name).trim();
+      if (!name) throw records.httpError(400, 'A view needs a name');
+      if ((data.saved_views || []).some(row => row.id !== view.id && row.user_id === view.user_id && row.module === view.module && row.name === name)) {
+        throw records.httpError(400, 'A view with that name already exists');
+      }
+      view.name = name;
+    }
+    if (body.settings != null) view.settings = viewSettings(body);
+    if (body.is_default != null) {
+      view.is_default = !!body.is_default;
+      if (view.is_default) data.saved_views.forEach(row => { if (row.id !== view.id && row.user_id === view.user_id && row.module === view.module) row.is_default = false; });
+    }
+    res.json(view);
+  });
+});
+
+app.delete('/api/saved-views/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const before = (data.saved_views || []).length;
+    data.saved_views = (data.saved_views || []).filter(row => !(row.id === parseInt(req.params.id, 10) && row.user_id === req.user.id));
+    if (data.saved_views.length === before) throw records.httpError(404, 'View not found');
+    res.json({ deleted: true });
   });
 });
 

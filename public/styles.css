@@ -16,7 +16,22 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .sidebar a:hover { background: #2c5282; }
 
 .content { margin-left: 220px; padding: 2rem; }
+.page-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
+.page-head h1 { margin: 0; }
 .section h1 { margin-bottom: 1.5rem; color: #1e3a5f; }
+.sidebar a.active { background: #2c5282; color: white; }
+tr[data-open] { cursor: pointer; }
+tr[data-open]:hover td { background: #f7fafc; }
+th.sortable { cursor: pointer; white-space: nowrap; }
+tr.filters th { background: #fff; font-weight: 400; }
+tr.filters input, tr.filters select, .list-toolbar input, .list-toolbar select { width: 100%; padding: 0.3rem 0.4rem; border: 1px solid #e2e8f0; border-radius: 4px; font: inherit; }
+.list-toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: 0.75rem; }
+.list-toolbar input, .list-toolbar select { width: auto; background: white; }
+.date-filter { display: flex; flex-direction: column; gap: 0.25rem; }
+.columns-menu { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.35rem 0.7rem; }
+.columns-menu label { display: block; margin: 0.2rem 0; }
+.col-hidden { display: none; }
+.record-page { background: white; padding: 1rem 1.25rem; border-radius: 10px; margin-top: 1rem; }
 .hidden { display: none !important; }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }

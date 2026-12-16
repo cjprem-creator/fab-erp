@@ -1,0 +1,36 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Lists = require('../public/lists.js');
+
+const rows = [
+  { id: 1, number: 'SO03930', status: 'confirmed', total: 10, created_at: '2026-01-02' },
+  { id: 2, number: 'SO03931', status: 'draft', total: 200, created_at: '2026-03-15' },
+  { id: 3, number: 'SO04000', status: 'confirmed', total: 15, created_at: '2026-02-01' },
+];
+
+const columns = [
+  { key: 'number', value: row => row.number },
+  { key: 'status', type: 'status', value: row => row.status },
+  { key: 'total', type: 'number', value: row => 'AUD ' + row.total, sortValue: row => row.total },
+  { key: 'created', type: 'date', sortValue: row => row.created_at, value: row => row.created_at },
+];
+
+test('filters combine and status is an exact match', () => {
+  const matched = Lists.apply(rows, columns, { filters: { status: 'confirmed', number: 'so039' } });
+  assert.deepEqual(matched.map(row => row.id), [1]);
+});
+
+test('date filters are inclusive', () => {
+  const matched = Lists.apply(rows, columns, { filters: { 'created:from': '2026-02-01', 'created:to': '2026-03-01' } });
+  assert.deepEqual(matched.map(row => row.id), [3]);
+});
+
+test('numeric sort is not alphabetical', () => {
+  const matched = Lists.apply(rows, columns, { sortKey: 'total', sortDir: 'asc' });
+  assert.deepEqual(matched.map(row => row.total), [10, 15, 200]);
+});
+
+test('a second click of the same key is described as descending', () => {
+  const matched = Lists.apply(rows, columns, { sortKey: 'number', sortDir: 'desc' });
+  assert.equal(matched[0].number, 'SO04000');
+});
