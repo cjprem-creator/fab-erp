@@ -135,16 +135,11 @@
       </section>
       <section id="orders" class="section hidden">
         <h1>Orders</h1>
-        <button onclick="showAddOrder()">+ New</button>
-        <div id="add-order-form" class="hidden form-box">
-          <label class="field"><span>Customer</span><div id="o-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="o-customer"></div></label>
-          <label class="field"><span>Part</span><div id="o-part-search" class="typeahead-host" data-search="part" data-hidden-id="o-part"></div></label>
-          <input id="o-qty" type="number" value="1" min="1" step="any" placeholder="Qty">
-          <input id="o-total" type="number" step="0.01" placeholder="Total">
-          <input id="o-due" type="date">
-          <button onclick="addOrder()">Save</button>
+        <button type="button" onclick="showNewOrder()">+ New</button>
+        <div id="order-editor" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Lines</th><th>Quote</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
         </div>
-        <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Part</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
       </section>
       <section id="invoices" class="section hidden">
         <h1>Invoices</h1>
@@ -245,6 +240,16 @@
           <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Cancel</button>
           <button type="button" id="qc-save" onclick="saveCustomerFromModal()">Save customer</button>
         </div>
+      </div>
+    </div>
+  <div id="convert-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="convert-modal-title">
+        <div class="row-actions">
+          <h2 id="convert-modal-title">Convert to order</h2>
+          <button type="button" class="btn-secondary" onclick="closeConvertModal()">Close</button>
+        </div>
+        <div id="convert-body"></div>
       </div>
     </div>
   <div id="view-modal" class="modal hidden">

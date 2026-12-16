@@ -266,6 +266,9 @@ test('an order can reuse a saved part and pick up its cost', async () => {
   assert.equal(order.status, 200, JSON.stringify(order.data));
   assert.equal(order.data.part_number, 'AP04655');
   assert.equal(order.data.total, 1912.93);
+  assert.equal(order.data.lines.length, 1);
+  assert.equal(order.data.lines[0].part_number, 'AP04655');
+  assert.equal(order.data.lines[0].line_total, 1912.93);
 });
 
 test('pounds and inches convert once to kilograms and millimetres', async () => {
@@ -512,6 +515,76 @@ test('a part shows the customer from its quote, unless the quotes disagree', asy
   await store.applyPartCustomers();
   const again = await store.query(`SELECT customer_id FROM parts WHERE id = 9302`);
   assert.equal(Number(again.rows[0].customer_id), heidelberg.id);
+});
+
+test('an existing one-line order is kept and a quote can become an order', async () => {
+  const { store } = require('../server');
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  await store.query(`INSERT INTO orders (id, order_number, customer_id, status, total, due_date, part_id, part_number, part_name, quantity)
+    VALUES (9401, 'CO-LEGACY', $1, 'confirmed', 100, '2026-12-20', $2, 'AP04655', $3, 2)
+    ON CONFLICT (id) DO UPDATE SET total = 100, quantity = 2, part_id = $2`, [customer.id, part.id, part.name]);
+  await store.query('DELETE FROM order_items WHERE order_id = 9401');
+  await store.applyOrderItems();
+  const copied = await store.query('SELECT quantity, unit_price, line_total, part_number FROM order_items WHERE order_id = 9401');
+  assert.equal(copied.rows.length, 1);
+  assert.equal(Number(copied.rows[0].quantity), 2);
+  assert.equal(Number(copied.rows[0].unit_price), 50);
+  assert.equal(Number(copied.rows[0].line_total), 100);
+  assert.equal(copied.rows[0].part_number, 'AP04655');
+  await store.applyOrderItems();
+  const again = await store.query('SELECT count(*)::int AS n FROM order_items WHERE order_id = 9401');
+  assert.equal(again.rows[0].n, 1);
+
+  const quote = await api('POST', '/api/quotes', {
+    customer_id: customer.id,
+    notes: 'Ship together',
+    lines: [{ part_id: part.id, quantity: 2, pricing_mode: 'markup', markup_pct: 0 }],
+  });
+  assert.equal(quote.status, 200, JSON.stringify(quote.data));
+  const sell = quote.data.items[0].unit_price;
+  const converted = await api('POST', '/api/quotes/' + quote.data.id + '/convert', {
+    due_date: '2026-12-31',
+    customer_po: 'PO-44',
+    notes: 'Call before delivery',
+    lines: [{ quote_item_id: quote.data.items[0].id, part_id: part.id, quantity: 3, unit_price: sell, include: true }],
+  });
+  assert.equal(converted.status, 200, JSON.stringify(converted.data));
+  assert.match(converted.data.order_number, /^CO-/);
+  assert.equal(converted.data.quote_id, quote.data.id);
+  assert.equal(converted.data.customer_po, 'PO-44');
+  assert.equal(converted.data.lines.length, 1);
+  assert.equal(converted.data.lines[0].quantity, 3);
+  assert.equal(converted.data.lines[0].unit_price, sell);
+  assert.equal(converted.data.lines[0].line_total, Math.round(sell * 3 * 100) / 100);
+  assert.equal(converted.data.lines[0].quote_item_id, quote.data.items[0].id);
+  assert.equal(converted.data.total, converted.data.lines[0].line_total);
+  const accepted = await api('GET', '/api/quotes/' + quote.data.id);
+  assert.equal(accepted.data.status, 'accepted');
+  assert.equal(accepted.data.order_id, converted.data.id);
+  assert.equal(accepted.data.order_number, converted.data.order_number);
+  const blocked = await api('POST', '/api/quotes/' + quote.data.id + '/convert', {
+    lines: [{ part_id: part.id, quantity: 1, unit_price: sell }],
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.data.order_number, converted.data.order_number);
+  const second = await api('POST', '/api/quotes/' + quote.data.id + '/convert', {
+    another: true,
+    lines: [{ part_id: part.id, quantity: 1, unit_price: sell }],
+  });
+  assert.equal(second.status, 200, JSON.stringify(second.data));
+  assert.notEqual(second.data.id, converted.data.id);
+
+  const multi = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    lines: [
+      { part_id: part.id, quantity: 1, unit_price: 10 },
+      { part_id: part.id, quantity: 2, unit_price: 5 },
+    ],
+  });
+  assert.equal(multi.status, 200, JSON.stringify(multi.data));
+  assert.equal(multi.data.lines.length, 2);
+  assert.equal(multi.data.total, 20);
 });
 
 });

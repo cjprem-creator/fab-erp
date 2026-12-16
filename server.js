@@ -69,7 +69,10 @@ const authenticate = (req, res, next) => {
 function sendError(res, err) {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? 'Request failed' : err.message });
+  const body = { error: status >= 500 ? 'Request failed' : err.message };
+  if (err.order_id) body.order_id = err.order_id;
+  if (err.order_number) body.order_number = err.order_number;
+  res.status(status).json(body);
 }
 
 async function withDb(res, fn) {
@@ -482,9 +485,7 @@ app.get('/api/quotes', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(data.quotes.map(quote => {
       const customer = data.customers.find(row => row.id === quote.customer_id);
-      return Object.assign({}, quote, {
-        customer_name: customer ? customer.name : '-',
-        customer_number: customer ? (customer.number || '') : '',
+      return Object.assign({}, quote, records.presentQuote(data, quote), {
         line_count: data.quote_items.filter(row => row.quote_id === quote.id).length,
       });
     }));
@@ -548,49 +549,42 @@ app.delete('/api/quotes/:id', authenticate, async (req, res) => {
   });
 });
 
+app.post('/api/quotes/:id/convert', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const quote = data.quotes.find(row => row.id === parseInt(req.params.id, 10));
+    if (!quote) throw records.httpError(404, 'Quote not found');
+    const order = records.convertQuoteToOrder(data, quote, req.body || {});
+    res.json(records.presentOrder(data, order));
+  });
+});
+
 app.get('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.orders.map(order => {
-      const customer = data.customers.find(row => row.id === order.customer_id);
-      const part = order.part_id ? data.parts.find(row => row.id === order.part_id) : null;
-      return Object.assign({}, order, {
-        customer_name: customer ? customer.name : '-',
-        part_number: part ? part.number : (order.part_number || ''),
-        part_name: part ? part.name : (order.part_name || ''),
-      });
-    }));
+    res.json(data.orders.map(order => records.presentOrder(data, order)));
+  });
+});
+
+app.get('/api/orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = data.orders.find(row => row.id === parseInt(req.params.id, 10));
+    if (!order) throw records.httpError(404, 'Order not found');
+    res.json(records.presentOrder(data, order));
   });
 });
 
 app.post('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const body = req.body || {};
-    const id = records.nextId(data.orders);
-    const order_number = 'CO-' + Date.now().toString().slice(-6);
-    let total = Number(body.total) || 0;
-    let part_id = null;
-    let part_number = '';
-    let part_name = '';
-    const quantity = Number(body.quantity) > 0 ? Number(body.quantity) : null;
-    if (body.part_id) {
-      const part = data.parts.find(row => row.id === Number(body.part_id));
-      if (!part) throw records.httpError(400, 'Part not found');
-      part_id = part.id;
-      part_number = part.number;
-      part_name = part.name;
-      if (body.total == null || body.total === '') {
-        const cost = records.orderAmountForPart(data, part, quantity || 1);
-        total = cost.totalCost;
-      }
-    }
-    const order = {
-      id, order_number, customer_id: body.customer_id ? Number(body.customer_id) : null,
-      status: 'confirmed', total, notes: body.notes || '', due_date: body.due_date || '',
-      part_id, part_number, part_name, quantity,
-      created_at: new Date().toISOString(),
-    };
-    data.orders.push(order);
-    res.json({ id, order_number, total, part_number });
+    const order = records.saveOrder(data, null, req.body || {});
+    res.json(records.presentOrder(data, order));
+  });
+});
+
+app.put('/api/orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const existing = data.orders.find(row => row.id === parseInt(req.params.id, 10));
+    if (!existing) throw records.httpError(404, 'Order not found');
+    const order = records.saveOrder(data, existing, req.body || {});
+    res.json(records.presentOrder(data, order));
   });
 });
 
