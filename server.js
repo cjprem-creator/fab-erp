@@ -281,7 +281,11 @@ app.post('/api/customers', authenticate, async (req, res) => {
 
 app.get('/api/parts', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const matched = applySearch(req, data.parts, row => [row.number, row.name]);
+    const matched = applySearch(req, data.parts, row => {
+      const boms = data.boms.filter(item => item.part_id === row.id || item.id === row.bom_id).map(item => item.number);
+      const routings = data.routings.filter(item => item.part_id === row.id || item.id === row.routing_id).map(item => item.number);
+      return [row.number, row.name].concat(boms, routings);
+    });
     res.json(matched.map(part => records.presentPart(data, part)));
   });
 });
@@ -346,7 +350,7 @@ app.delete('/api/parts/:id/files/:fileId', authenticate, async (req, res) => {
 
 app.get('/api/boms', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.boms.map(bom => {
+    const rows = data.boms.map(bom => {
       const part = data.parts.find(row => row.id === bom.part_id);
       const presented = part ? records.presentPart(data, part) : null;
       return Object.assign({}, bom, {
@@ -354,7 +358,8 @@ app.get('/api/boms', authenticate, async (req, res) => {
         part_name: part ? part.name : '',
         cost: presented ? presented.bom_cost : 0,
       });
-    }));
+    });
+    res.json(applySearch(req, rows, row => [row.number, row.name, row.part_number, row.part_name]));
   });
 });
 
@@ -369,7 +374,7 @@ app.get('/api/boms/:id', authenticate, async (req, res) => {
 
 app.get('/api/routings', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.routings.map(routing => {
+    const rows = data.routings.map(routing => {
       const part = data.parts.find(row => row.id === routing.part_id);
       const presented = part ? records.presentPart(data, part) : null;
       return Object.assign({}, routing, {
@@ -378,7 +383,8 @@ app.get('/api/routings', authenticate, async (req, res) => {
         cost: presented ? presented.routing_cost : 0,
         minutes: presented ? presented.routing_minutes : 0,
       });
-    }));
+    });
+    res.json(applySearch(req, rows, row => [row.number, row.name, row.part_number, row.part_name]));
   });
 });
 
