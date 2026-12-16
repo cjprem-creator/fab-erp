@@ -10,6 +10,7 @@ const fs = require('fs');
 const DxfParser = require('dxf-parser');
 const { Low } = require('lowdb');
 const { JSONFile } = require('lowdb/node');
+const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -136,12 +137,17 @@ app.post('/api/ap-laser/parse-dxf', authenticate, upload.single('dxf'), (req, re
 
 app.get('/api/customers', authenticate, async (req, res) => { await db.read(); res.json(db.data.customers); });
 app.post('/api/customers', authenticate, async (req, res) => {
-  const { name, email, phone, company, address, notes } = req.body;
+  const data = normalizeCustomer(req.body);
+  const fields = customerFieldErrors(data);
+  if (Object.keys(fields).length) {
+    return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  }
   await db.read();
   const id = db.data.customers.length ? Math.max(...db.data.customers.map(c => c.id)) + 1 : 1;
-  db.data.customers.push({ id, name, email, phone, company, address, notes, created_at: new Date().toISOString() });
+  const customer = { id, ...data, created_at: new Date().toISOString() };
+  db.data.customers.push(customer);
   await db.write();
-  res.json({ id });
+  res.json(customer);
 });
 
 app.get('/api/quotes', authenticate, async (req, res) => {
