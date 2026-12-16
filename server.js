@@ -550,10 +550,11 @@ app.delete('/api/quotes/:id', authenticate, async (req, res) => {
 });
 
 app.post('/api/quotes/:id/convert', authenticate, async (req, res) => {
-  await withDb(res, async data => {
+  await withDb(res, async (data, client) => {
     const quote = data.quotes.find(row => row.id === parseInt(req.params.id, 10));
     if (!quote) throw records.httpError(404, 'Quote not found');
-    const order = records.convertQuoteToOrder(data, quote, req.body || {});
+    const orderNumber = await store.allocateOrderNumber(client);
+    const order = records.convertQuoteToOrder(data, quote, req.body || {}, orderNumber);
     res.json(records.presentOrder(data, order));
   });
 });
@@ -573,8 +574,9 @@ app.get('/api/orders/:id', authenticate, async (req, res) => {
 });
 
 app.post('/api/orders', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const order = records.saveOrder(data, null, req.body || {});
+  await withDb(res, async (data, client) => {
+    const orderNumber = await store.allocateOrderNumber(client);
+    const order = records.saveOrder(data, null, req.body || {}, orderNumber);
     res.json(records.presentOrder(data, order));
   });
 });

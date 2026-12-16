@@ -265,6 +265,7 @@ test('an order can reuse a saved part and pick up its cost', async () => {
   const order = await api('POST', '/api/orders', { customer_id: customer.id, part_id: part.id, quantity: 1 });
   assert.equal(order.status, 200, JSON.stringify(order.data));
   assert.equal(order.data.part_number, 'AP04655');
+  assert.equal(order.data.order_number, 'SO03930');
   assert.equal(order.data.total, 1912.93);
   assert.equal(order.data.lines.length, 1);
   assert.equal(order.data.lines[0].part_number, 'AP04655');
@@ -536,6 +537,20 @@ test('an existing one-line order is kept and a quote can become an order', async
   const again = await store.query('SELECT count(*)::int AS n FROM order_items WHERE order_id = 9401');
   assert.equal(again.rows[0].n, 1);
 
+  await store.query(`INSERT INTO orders (id, order_number, status, total, created_at) VALUES
+    (9402, 'CO-111111', 'confirmed', 1, '2026-01-01'),
+    (9403, 'CO-222222', 'confirmed', 1, '2026-02-01')
+    ON CONFLICT (id) DO UPDATE SET order_number = EXCLUDED.order_number, created_at = EXCLUDED.created_at`);
+  await store.applyOrderNumbers();
+  const renamed = await store.query(`SELECT id, order_number FROM orders WHERE id IN (9402, 9403) ORDER BY created_at, id`);
+  assert.equal(renamed.rows[0].order_number, 'SO03931');
+  assert.equal(renamed.rows[1].order_number, 'SO03932');
+  const kept = await store.query(`SELECT order_number FROM orders WHERE order_number = 'SO03930'`);
+  assert.equal(kept.rows.length, 1);
+  await store.applyOrderNumbers();
+  const stable = await store.query(`SELECT order_number FROM orders WHERE id = 9402`);
+  assert.equal(stable.rows[0].order_number, 'SO03931');
+
   const quote = await api('POST', '/api/quotes', {
     customer_id: customer.id,
     notes: 'Ship together',
@@ -550,7 +565,8 @@ test('an existing one-line order is kept and a quote can become an order', async
     lines: [{ quote_item_id: quote.data.items[0].id, part_id: part.id, quantity: 3, unit_price: sell, include: true }],
   });
   assert.equal(converted.status, 200, JSON.stringify(converted.data));
-  assert.match(converted.data.order_number, /^CO-/);
+  assert.match(converted.data.order_number, /^SO\d{5}$/);
+  assert.ok(Number(converted.data.order_number.slice(2)) >= 3930);
   assert.equal(converted.data.quote_id, quote.data.id);
   assert.equal(converted.data.customer_po, 'PO-44');
   assert.equal(converted.data.lines.length, 1);
