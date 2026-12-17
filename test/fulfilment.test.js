@@ -89,3 +89,48 @@ test('delivery and invoicing roll the sales order status forward and refuse a se
     err => err.status === 400
   );
 });
+
+test('an order can be invoiced before delivery and cannot be invoiced past the ordered quantity', () => {
+  const data = sample();
+  const order = data.orders[0];
+  assert.equal(fulfilment.rollupOrder(data, order), 'confirmed');
+  assert.throws(
+    () => fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 11 }] }),
+    err => err.status === 400 && /cannot be more than the ordered quantity/.test(err.message) && /10 left to invoice/.test(err.message)
+  );
+  const partial = fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 4 }], invoice_date: '2026-12-01' });
+  assert.equal(partial.lines[0].quantity, 4);
+  assert.equal(partial.lines[0].docket_id, null);
+  assert.deepEqual(partial.docket_ids, []);
+  assert.equal(order.status, 'confirmed');
+  const invoice = fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 6 }] });
+  assert.equal(invoice.subtotal, 600);
+  assert.equal(invoice.gst, 60);
+  assert.equal(order.status, 'invoiced');
+  assert.throws(
+    () => fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 1 }] }),
+    err => err.status === 400 && /0 left to invoice/.test(err.message)
+  );
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  fulfilment.finishWorksOrder(data, wo, { quantity: 10, finished_at: '2026-12-02' });
+  const docket = fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  docket.number = 'DEL03500';
+  assert.equal(order.status, 'invoiced');
+  assert.throws(
+    () => fulfilment.planInvoice(data, order, { docket_id: docket.id }),
+    err => err.status === 400 && /Nothing left to invoice/.test(err.message)
+  );
+});
+
+test('with a delivery, the sales order invoice defaults to the delivered quantity that is not yet invoiced', () => {
+  const data = sample();
+  const order = data.orders[0];
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  fulfilment.finishWorksOrder(data, wo, { quantity: 4, finished_at: '2026-12-01' });
+  fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 4 }] });
+  const invoice = fulfilment.planInvoice(data, order, { invoice_date: '2026-12-03' });
+  assert.equal(invoice.lines.length, 1);
+  assert.equal(invoice.lines[0].quantity, 4);
+  assert.equal(invoice.docket_ids.length, 0);
+  assert.equal(order.status, 'part_delivered');
+});

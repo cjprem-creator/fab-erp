@@ -3079,7 +3079,7 @@ function renderOrder() {
       <button type="button" data-action="save-order">Save order</button>
       ${order.id ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
       ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
-      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
+      ${order.id && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
     </div>
     ${quoteLink}
@@ -3230,7 +3230,7 @@ async function loadInvoices() {
   mountRows(document.getElementById('invoices-table'), 'invoices', [
     { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
     { key: 'order', label: 'SO number', value: row => row.order_number || '' },
-    { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers || []).join(', ') },
+    { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers && row.docket_numbers.length) ? row.docket_numbers.join(', ') : 'Not delivered' },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
     { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
@@ -3778,9 +3778,33 @@ function openDocketModal() {
 
 function openInvoiceModal(source) {
   state.flow = source || { kind: 'invoice' };
+  if (source && source.docketId) {
+    openFlowModal('Create invoice', `
+      <p class="hint">This invoices the quantities on this delivery docket that are not yet invoiced, at the sales order prices. It will not invoice a quantity that is already on an invoice. GST is 10%. The due date is 30 days after the invoice date.</p>
+      <label class="field"><span>Invoice date</span><input id="inv-date" type="date" value="${esc(todayInput())}"></label>
+      <p id="flow-warn" class="error"></p>
+      <button type="button" data-action="submit-flow">Create invoice</button>`);
+    return;
+  }
+  const order = state.order;
+  const rows = ((order && order.lines) || []).map(line => {
+    const ordered = Number(line.ordered != null ? line.ordered : line.quantity) || 0;
+    const invoiced = Number(line.invoiced) || 0;
+    const left = Math.max(0, Math.round((ordered - invoiced) * 100) / 100);
+    const delivered = Number(line.delivered) || 0;
+    const qty = delivered > 0 ? Math.max(0, Number(line.to_invoice) || 0) : left;
+    return `<tr data-line="${line.id}">
+      <td><input type="checkbox" class="flow-include" ${qty > 0 ? 'checked' : ''}></td>
+      <td>${esc(line.part_number || '')}</td>
+      <td>${esc(line.part_name || '')}</td>
+      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(qty)}"></td>
+      <td>${esc(left)}</td>
+    </tr>`;
+  }).join('');
   openFlowModal('Create invoice', `
-    <p class="hint">This invoices delivered quantities that are not yet on an invoice, at the sales order prices. GST is 10%. The due date is 30 days after the invoice date. Numbers run INV03600, INV03601, and so on.</p>
+    <p class="hint">Tick the lines to invoice. If a quantity has been delivered and not yet invoiced, that is the starting quantity. Otherwise it starts at the ordered quantity that is not yet invoiced. A delivery is not required. The total invoiced for a line cannot be more than the ordered quantity. GST is 10%. The due date is 30 days after the invoice date.</p>
     <label class="field"><span>Invoice date</span><input id="inv-date" type="date" value="${esc(todayInput())}"></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Left to invoice</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
     <button type="button" data-action="submit-flow">Create invoice</button>`);
 }
@@ -3818,6 +3842,7 @@ async function submitFlow(confirmed) {
       status('Created delivery docket ' + saved.number);
     } else {
       const payload = { invoice_date: document.getElementById('inv-date').value };
+      if (!flow.docketId) payload.lines = flowLines();
       const path = flow.docketId ? '/delivery-dockets/' + flow.docketId + '/invoice' : '/orders/' + flow.orderId + '/invoices';
       saved = await api(path, { method: 'POST', body: JSON.stringify(payload) });
       status('Created invoice ' + saved.invoice_number);
@@ -4062,7 +4087,9 @@ function invoiceSheet(row) {
     <td class="right">${aud(line.unit_price || 0)}</td>
     <td class="right">${aud(line.line_total || 0)}</td>
   </tr>`).join('');
-  const dockets = (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, (row.docket_numbers || [])[index] || 'Docket')).join(', ') || '—';
+  const dockets = (row.docket_numbers && row.docket_numbers.length)
+    ? (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, row.docket_numbers[index] || 'Docket')).join(', ')
+    : 'Not delivered';
   return `<div class="record-page print-sheet">
     ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
     <div class="row-actions no-print">
