@@ -72,16 +72,48 @@
       }
     });
     state.hidden = hidden;
+    state.mode = normalized(settings).mode;
     return state;
+  }
+
+  function listMode(settings, fallback) {
+    if (settings && settings.mode === 'lines') return 'lines';
+    if (settings && settings.mode === 'collated') return 'collated';
+    return fallback === 'lines' ? 'lines' : 'collated';
+  }
+
+  function columnsFor(spec, mode) {
+    if (spec.columnSets && spec.columnSets[mode]) return spec.columnSets[mode];
+    return spec.columns;
+  }
+
+  async function useMode(table, mode, settings, persist) {
+    const spec = table._list;
+    if (!spec || !spec.columnSets) return;
+    const next = mode === 'lines' ? 'lines' : 'collated';
+    spec.columns = columnsFor(spec, next);
+    spec.settings = adaptSettings(settings || spec.settings, spec.columns);
+    spec.settings.mode = next;
+    spec.rowMode = next;
+    if (spec.fetchRows) {
+      try { spec.rows = await spec.fetchRows(next); }
+      catch (err) { note(table, err.message, true); return; }
+    }
+    if (persist) remember(table);
+    repaint(table);
+    renderToolbar(table);
+    if (persist && spec.onMode) spec.onMode(next);
   }
 
   function normalized(settings) {
     const src = settings || {};
+    const mode = src.mode === 'lines' ? 'lines' : (src.mode === 'collated' ? 'collated' : '');
     return {
       filters: Object.assign({}, src.filters || {}),
       sortKey: src.sortKey || '',
       sortDir: src.sortDir === 'desc' ? 'desc' : 'asc',
       hidden: Array.isArray(src.hidden) ? src.hidden.filter(key => key).slice() : [],
+      mode,
     };
   }
 
@@ -230,7 +262,9 @@
     const nameFocus = tools.querySelector('.view-name');
     const nameValue = nameFocus ? nameFocus.value : '';
     const options = (spec.views || []).map(view => `<option value="${esc(view.id)}"${String(view.id) === String(spec.viewId) ? ' selected' : ''}>${esc(view.name)}${view.is_default ? ' (default)' : ''}</option>`).join('');
-    tools.innerHTML = `<label>View <select class="view-pick" aria-label="Saved views"><option value="">Current filters</option>${options}</select></label>
+    const mode = spec.settings.mode === 'lines' ? 'lines' : 'collated';
+    const toggle = spec.columnSets ? `<div class="mode-toggle" role="group" aria-label="List layout"><button type="button" data-mode="collated" class="${mode === 'collated' ? 'active' : ''}" aria-pressed="${mode === 'collated'}">Collated</button><button type="button" data-mode="lines" class="${mode === 'lines' ? 'active' : ''}" aria-pressed="${mode === 'lines'}">By line item</button></div>` : '';
+    tools.innerHTML = `${toggle}<label>View <select class="view-pick" aria-label="Saved views"><option value="">Current filters</option>${options}</select></label>
       <input class="view-name" placeholder="View name" value="${esc(nameValue)}" aria-label="View name">
       <button type="button" class="btn-small" data-view="save">Save view</button>
       <button type="button" class="btn-small btn-secondary" data-view="rename">Rename</button>
@@ -365,6 +399,18 @@
     renderBody(table);
   }
 
+  function onModeClick(event) {
+    const button = event.target.closest && event.target.closest('[data-mode]');
+    if (!button) return;
+    const tools = button.closest('.list-toolbar');
+    const table = tools && tools.nextElementSibling;
+    if (!table || !table._list || !table._list.columnSets) return;
+    const mode = button.dataset.mode === 'lines' ? 'lines' : 'collated';
+    if ((table._list.settings.mode === 'lines' ? 'lines' : 'collated') === mode) return;
+    const settings = Object.assign({}, table._list.settings, { mode });
+    useMode(table, mode, settings, true);
+  }
+
   function onOpen(event) {
     if (event.target.closest('a, button, input, select, textarea, label')) return;
     const row = event.target.closest && event.target.closest('tr[data-open]');
@@ -385,6 +431,14 @@
     if (!spec.viewId) return;
     const view = (spec.views || []).find(item => String(item.id) === String(spec.viewId));
     if (!view) return;
+    const mode = spec.columnSets ? listMode(view.settings) : '';
+    if (spec.columnSets) {
+      useMode(table, mode, view.settings, true).then(() => {
+        const name = tools.querySelector('.view-name');
+        if (name) name.value = view.name;
+      });
+      return;
+    }
     spec.settings = adaptSettings(view.settings, spec.columns);
     remember(table);
     repaint(table);
@@ -412,16 +466,24 @@
     listen();
     const session = readSession(spec.module);
     const touched = !!(session && session.touched);
+    const starting = spec.columnSets ? listMode(touched ? session.settings : { mode: spec.mode }) : '';
+    const columns = spec.columnSets ? columnsFor(spec, starting) : spec.columns;
+    const settings = adaptSettings(touched ? session.settings : { mode: starting }, columns);
+    if (spec.columnSets) settings.mode = starting;
     table._static = null;
     table._list = {
       module: spec.module,
-      columns: spec.columns,
+      columns,
+      columnSets: spec.columnSets || null,
       rows: spec.rows || [],
+      rowMode: starting,
+      fetchRows: spec.fetchRows,
+      onMode: spec.onMode,
       openHash: spec.openHash,
       onOpen: spec.onOpen,
       onStatus: spec.onStatus,
       api: spec.api,
-      settings: adaptSettings(touched ? session.settings : null, spec.columns),
+      settings,
       viewId: touched ? (session.viewId || '') : '',
       views: [],
       touched,
@@ -435,9 +497,15 @@
 if (!table._list.touched) {
           const def = (views || []).find(view => view.is_default);
           if (def) {
-            table._list.settings = adaptSettings(def.settings, table._list.columns);
             table._list.viewId = String(def.id);
-            repaint(table);
+            const mode = table._list.columnSets ? listMode(def.settings) : '';
+            if (table._list.columnSets && mode !== table._list.rowMode) useMode(table, mode, def.settings, false);
+            else {
+              if (table._list.columnSets) table._list.columns = columnsFor(table._list, mode);
+              table._list.settings = adaptSettings(def.settings, table._list.columns);
+              if (table._list.columnSets) table._list.settings.mode = mode;
+              repaint(table);
+            }
           }
         }
       renderToolbar(table);
@@ -586,10 +654,10 @@ if (!table._list.touched) {
     listening = true;
     document.addEventListener('input', onAnyFilter);
     document.addEventListener('change', event => { onColumnToggle(event); onPick(event); });
-    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onOpen(event); });
+    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onModeClick(event); onOpen(event); });
   }
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
 
-  return { esc, apply, normalized, adaptSettings, readSession, writeSession, mount, attachStatic };
+  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic };
 });
