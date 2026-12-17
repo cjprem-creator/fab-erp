@@ -4989,11 +4989,16 @@ async function loadXero() {
     document.getElementById('xero-client-secret').value = '';
     document.getElementById('xero-client-secret').placeholder = row.secret_set ? 'Saved — enter a new secret to replace it' : 'Client secret';
     document.getElementById('xero-redirect').value = row.redirect_uri || '';
+    const scopes = document.getElementById('xero-scopes');
+    if (scopes && row.scopes) scopes.textContent = 'Scopes: ' + row.scopes;
     document.getElementById('xero-auto').checked = !!row.auto_send;
     fillXeroSelect('xero-account', row.accounts, row.sales_account || '200', 'code', 'name');
     fillXeroSelect('xero-tax', row.tax_rates, row.tax_type || 'OUTPUT', 'tax_type', 'name');
     const reconnect = document.getElementById('xero-reconnect');
-    if (reconnect) reconnect.classList.toggle('hidden', !row.needs_reconnect);
+    if (reconnect) {
+      reconnect.textContent = row.needs_reconnect ? (row.last_error || 'Reconnect') : '';
+      reconnect.classList.toggle('hidden', !row.needs_reconnect);
+    }
     document.getElementById('xero-connect').textContent = row.needs_reconnect ? 'Reconnect' : 'Connect to Xero';
     document.getElementById('xero-org').textContent = row.connected ? ('Connected to ' + (row.tenant_name || 'Xero')) : 'Not connected';
     document.getElementById('xero-message').textContent = row.needs_reconnect ? '' : (row.last_error || '');

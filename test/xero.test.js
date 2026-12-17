@@ -196,8 +196,14 @@ test('payment sync marks a Xero paid invoice paid and leaves drafts alone', asyn
       { InvoiceID: 'aaa', InvoiceNumber: 'INV03600', Status: 'PAID', FullyPaidOnDate: '/Date(1765929600000+0000)/' },
       { InvoiceID: 'bbb', InvoiceNumber: 'INV03601', Status: 'AUTHORISED' },
     ] } },
+    { match: '/Payments?where=', body: { Payments: [
+      { PaymentID: 'pay-1', Status: 'AUTHORISED', Date: '2026-12-17', Invoice: { InvoiceID: 'aaa' } },
+    ] } },
   ]);
   const remote = await xero.syncPayments(io, settings);
+  assert.equal(calls[0].url.includes('/Invoices'), true);
+  assert.equal(calls[1].url.includes('/Payments'), true);
+  assert.equal(calls.some(call => call.url.includes('BankTransactions')), false);
   assert.equal(calls[0].url.includes('Type'), true);
   assert.equal(calls[0].url.includes('UpdatedDateUTC'), true);
   assert.equal(settings.last_payment_sync_at, '2026-12-17T00:00:00.000Z');
@@ -215,6 +221,24 @@ test('payment sync marks a Xero paid invoice paid and leaves drafts alone', asyn
   assert.equal(invoices[1].xero_status, 'AUTHORISED');
   assert.equal(invoices[2].status, 'draft');
   assert.equal(invoices[2].xero_status, 'DRAFT');
+});
+
+test('a 401 insufficient_scope asks to reconnect for the new permissions', async () => {
+  const settings = connected();
+  settings.access_expires_at = '2026-12-16T00:00:00.000Z';
+  const io = xero.createIo({
+    now: () => Date.parse('2026-12-17T00:00:00Z'),
+    sleep: async () => {},
+    fetch: async () => response(401, { error: 'insufficient_scope' }, { 'www-authenticate': 'Bearer error="insufficient_scope"' }),
+  });
+  await assert.rejects(() => xero.prepareAccess(io, settings), /Reconnect to Xero to update permissions/);
+  assert.equal(settings.needs_reconnect, true);
+  assert.equal(settings.last_error, 'Reconnect to Xero to update permissions');
+  assert.equal(xero.SCOPES, 'offline_access accounting.invoices accounting.payments.read accounting.contacts accounting.settings.read');
+  assert.equal(xero.SCOPES.includes('accounting.transactions'), false);
+  assert.equal(xero.CUSTOM_SCOPES.includes('offline_access'), false);
+  assert.equal(xero.CUSTOM_SCOPES.includes('accounting.invoices'), true);
+  assert.equal(xero.CUSTOM_SCOPES.includes('accounting.payments.read'), true);
 });
 
 test('a refresh token older than 60 days asks for reconnect without calling Xero', async () => {

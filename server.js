@@ -149,7 +149,11 @@ async function runXeroInvoice(id) {
         xero.copyConnection(data.xero, job.settings);
         const invoice = (data.invoices || []).find(row => row.id === id);
         if (!invoice) return;
-        invoice.last_error = err && err.code === 'reconnect' ? 'Reconnect' : ((err && err.message) || 'Xero sync failed');
+        invoice.last_error = err && err.code === 'insufficient_scope' ? xero.SCOPE_MESSAGE : (err && err.code === 'reconnect' ? 'Reconnect' : ((err && err.message) || 'Xero sync failed'));
+        if (err && err.code === 'insufficient_scope') {
+          data.xero.needs_reconnect = true;
+          data.xero.last_error = xero.SCOPE_MESSAGE;
+        }
         if (invoice.xero_status !== 'AUTHORISED' && invoice.xero_status !== 'PAID') invoice.xero_status = 'ERROR';
       });
     } catch (saveErr) {
@@ -188,7 +192,10 @@ async function pollXeroPayments() {
     console.error('Xero payment sync failed', err && err.message);
     try {
       await store.withData(async data => {
-        if (err && (err.code === 'reconnect' || err.code === 'invalid_grant')) {
+        if (err && err.code === 'insufficient_scope') {
+          data.xero.needs_reconnect = true;
+          data.xero.last_error = xero.SCOPE_MESSAGE;
+        } else if (err && (err.code === 'reconnect' || err.code === 'invalid_grant')) {
           data.xero.needs_reconnect = true;
           data.xero.last_error = 'Reconnect';
         }

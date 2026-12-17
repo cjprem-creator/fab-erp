@@ -300,7 +300,7 @@
           <label class="field"><span>Client secret</span><input id="xero-client-secret" type="password" autocomplete="new-password" placeholder="Client secret"></label>
           <p class="hint">The secret is write-only. Leave it blank to keep the saved secret.</p>
           <label class="field"><span>Redirect URI</span><input id="xero-redirect" readonly value=""></label>
-          <p class="hint">Scopes: offline_access accounting.transactions accounting.contacts accounting.settings.read</p>
+          <p class="hint" id="xero-scopes">Scopes: offline_access accounting.invoices accounting.payments.read accounting.contacts accounting.settings.read</p>
           <p id="xero-org" class="hint"></p>
           <label class="field"><span>Sales account</span><select id="xero-account"></select></label>
           <label class="field"><span>Tax type</span><select id="xero-tax"></select></label>
