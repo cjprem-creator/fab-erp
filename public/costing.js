@@ -20,6 +20,12 @@
     return Math.round(x * 100 + (x >= 0 ? 1e-8 : -1e-8)) / 100;
   }
 
+  function documentTotals(amounts) {
+    const subtotal = round2((amounts || []).reduce((sum, value) => sum + num(value), 0));
+    const gst = round2(subtotal * 0.1);
+    return { subtotal, gst, total: round2(subtotal + gst), rate: 0.1 };
+  }
+
   function lookup(map, id) {
     if (!map || id == null || id === '') return null;
     return map[id] || map[String(id)] || map[Number(id)] || null;
@@ -227,6 +233,7 @@
 
   return {
     round2,
+    documentTotals,
     operationCost,
     priceLine,
     quoteLineCost,

@@ -103,6 +103,18 @@ test('fixed BOM quantity is consumed once, not per parent unit', () => {
   assert.equal(cost.unitCost, 30);
 });
 
+test('a document adds 10 percent GST to the ex-GST line totals', () => {
+  const totals = Costing.documentTotals([100, 50.5]);
+  assert.equal(totals.subtotal, 150.5);
+  assert.equal(totals.gst, 15.05);
+  assert.equal(totals.total, 165.55);
+  assert.equal(totals.rate, 0.1);
+  const empty = Costing.documentTotals([]);
+  assert.equal(empty.subtotal, 0);
+  assert.equal(empty.gst, 0);
+  assert.equal(empty.total, 0);
+});
+
 test('markup and margin both price the same unit cost', () => {
   const markup = costAt(1, { pricing_mode: 'markup', markup_pct: 20 });
   assert.equal(markup.unitPrice, 2295.52);

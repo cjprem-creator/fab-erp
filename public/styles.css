@@ -98,7 +98,8 @@ button.linkish:hover { background: none; text-decoration: underline; }
 .laser-box { background: white; border: 1px dashed #90cdf4; border-radius: 8px; padding: 0.6rem; margin-top: 0.35rem; }
 .inline-customer { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; margin: 0.5rem 0 1rem; }
 .inline-customer select, .inline-customer input { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-radius: 6px; }
-.quote-total { font-size: 1.25rem; font-weight: 700; color: #1e3a5f; margin: 0.5rem 0; }
+.quote-total { font-size: 1.05rem; font-weight: 650; color: #1e3a5f; margin: 0.25rem 0; }
+input[readonly] { background: #f8fafc; }
 
 .field-label { display: block; }
 .req { color: #c53030; }

@@ -284,6 +284,7 @@ function statusLabel(value) {
     finished: 'Finished',
     cancelled: 'Cancelled',
     draft: 'Draft',
+    accepted: 'Accepted',
     dispatched: 'Dispatched',
     sent: 'Sent',
     paid: 'Paid',
@@ -403,7 +404,7 @@ async function searchRecords(kind, q) {
   const query = '?q=' + encodeURIComponent(q || '') + '&limit=15';
   if (kind === 'customer') {
     const rows = await api('/customers' + query);
-    return rows.map(row => ({ id: row.id, label: customerOptionLabel(row), raw: row }));
+    return rows.map(row => ({ id: row.id, label: row.number || row.name || '', number: row.number || '', description: row.name || '', raw: row }));
   }
   if (kind === 'part') {
     const rows = await api('/parts' + query);
@@ -423,19 +424,30 @@ async function searchRecords(kind, q) {
   }
   if (kind === 'supplier') {
     const rows = await api('/suppliers' + query);
-    return rows.map(row => ({ id: row.id, label: customerOptionLabel(row), raw: row }));
+    return rows.map(row => ({ id: row.id, label: row.number || row.name || '', number: row.number || '', description: row.name || '', raw: row }));
   }
   return [];
 }
 
 function onSearchPick(host, item) {
+  if (host.dataset.split === 'name' && host._typeahead) {
+    const number = item ? (item.number || (item.raw && item.raw.number) || '') : '';
+    host._typeahead.set(item ? item.id : '', number, '');
+  }
   const kind = host.dataset.search;
   const prefix = host.dataset.prefix;
   const field = host.dataset.field;
   const hiddenId = host.dataset.hiddenId;
   if (hiddenId === 'q-customer' && state.quote) {
     state.quote.customer_id = item ? item.id : '';
+    const name = document.getElementById('q-customer-name');
+    if (name) name.value = item && item.raw ? (item.raw.name || '') : '';
     refreshQuoteCustomerDrive();
+  }
+  if (hiddenId === 'ord-customer' && state.order) {
+    state.order.customer_id = item ? Number(item.id) : null;
+    const name = document.getElementById('ord-customer-name');
+    if (name) name.value = item && item.raw ? (item.raw.name || '') : '';
   }
   if (hiddenId === 'part-customer' && state.partDraft) {
     state.partDraft.customer_id = item ? item.id : '';
@@ -514,16 +526,22 @@ function bindRecordSearches(root) {
   root.querySelectorAll('.typeahead-host').forEach(host => {
     const kind = host.dataset.search;
     const value = host.dataset.value || '';
-    const identity = kind === 'part'
-      ? (state.parts || []).find(row => row.id === Number(value))
-      : kind === 'stock'
-        ? (state.stock || []).find(row => row.id === Number(value))
-        : null;
-    const description = identity ? (kind === 'part' ? (identity.name || '') : (identity.sku ? (identity.name || '') : '')) : '';
+    const lists = { part: state.parts, stock: state.stock, customer: state.customers, supplier: state.suppliers };
+    const identity = (lists[kind] || []).find(row => row.id === Number(value));
+    let label = recordLabel(kind, value);
+    let description = '';
+    if (identity && (kind === 'part' || kind === 'customer' || kind === 'supplier')) {
+      label = identity.number || identity.name || '';
+      description = identity.number ? (identity.name || '') : '';
+    } else if (identity && kind === 'stock') {
+      label = identity.sku || identity.name || '';
+      description = identity.sku ? (identity.name || '') : '';
+    }
+    if (host.dataset.split === 'name') description = '';
     Typeahead.mount(host, {
       hiddenId: host.dataset.hiddenId || '',
       value,
-      label: recordLabel(kind, value),
+      label,
       description,
       placeholder: ({
         customer: 'Customer number or name',
@@ -1165,6 +1183,8 @@ function openNewPart() {
 }
 
 async function openPart(id, focus) {
+  if (!state.keepReturn) state.returnHash = '';
+  state.keepReturn = false;
   revealSection('parts');
   setRecordMode('parts', true);
   const part = await api('/parts/' + id);
@@ -1279,8 +1299,11 @@ function quoteStateFromServer(saved) {
     id: saved.id,
     quote_number: saved.quote_number,
     customer_id: saved.customer_id,
+    customer_number: saved.customer_number || '',
+    customer_name: saved.customer_name || '',
     status: saved.status || 'draft',
     notes: saved.notes || '',
+    created_at: saved.created_at || '',
     order_id: saved.order_id || null,
     order_number: saved.order_number || '',
     lines: (saved.items || []).map(item => {
@@ -1291,7 +1314,8 @@ function quoteStateFromServer(saved) {
       draft.markup_pct = item.markup_pct;
       draft.margin_pct = item.margin_pct;
       draft.unit_price = item.unit_price;
-      draft.expanded = true;
+      draft.expanded = false;
+      draft.editing = false;
       return draft;
     }),
   };
@@ -1329,28 +1353,64 @@ async function openNewQuote() {
       quote_number: '',
       customer_id: state.customers[0] ? state.customers[0].id : '',
       notes: '',
-      lines: [emptyLine()],
+      lines: [Object.assign(emptyLine(), { editing: true, expanded: false })],
     };
   }
   document.getElementById('quote-editor').classList.remove('hidden');
   renderQuote();
 }
 
+function refreshQuoteLineFromPart(line) {
+  if (!line || !line.part_id) return line;
+  const part = (state.parts || []).find(row => row.id === Number(line.part_id));
+  if (!part || !part.bom) return line;
+  const fresh = draftFromPart(part);
+  fresh.quote_item_id = line.quote_item_id;
+  fresh.quantity = line.quantity;
+  fresh.pricing_mode = line.pricing_mode;
+  fresh.markup_pct = line.markup_pct;
+  fresh.margin_pct = line.margin_pct;
+  fresh.unit_price = line.unit_price;
+  fresh.editing = !!line.editing;
+  fresh.expanded = false;
+  return fresh;
+}
+
 async function openQuote(id) {
   revealSection('quotes');
   setRecordMode('quotes', true);
   await loadRefs();
-  const saved = await api('/quotes/' + id);
-  state.quote = quoteStateFromServer(saved);
+  if (!state.quote || String(state.quote.id) !== String(id)) {
+    const saved = await api('/quotes/' + id);
+    state.quote = quoteStateFromServer(saved);
+  } else {
+    state.quote.lines = (state.quote.lines || []).map(refreshQuoteLineFromPart);
+  }
   document.getElementById('quote-editor').classList.remove('hidden');
   renderQuote();
   document.getElementById('quote-editor').scrollIntoView({ block: 'start' });
+}
+
+function namedCustomer(id, fallback) {
+  const customer = (state.customers || []).find(row => row.id === Number(id));
+  if (customer) return { number: customer.number || '', name: customer.name || '' };
+  return {
+    number: fallback && fallback.customer_number ? fallback.customer_number : '',
+    name: fallback && fallback.customer_name && fallback.customer_name !== '-' ? fallback.customer_name : '',
+  };
+}
+
+function partPageLink(id, label) {
+  const text = label == null || label === '' ? '—' : label;
+  if (!id) return esc(text);
+  return `<a href="#part/${id}" data-action="open-part-page" data-id="${id}">${esc(text)}</a>`;
 }
 
 function renderQuote() {
   const quote = state.quote;
   if (!quote) return;
   const root = document.getElementById('quote-editor');
+  const customer = namedCustomer(quote.customer_id, quote);
   const orderBit = quote.order_id
     ? recordAnchor('order', quote.order_id, quote.order_number || 'Order')
     : '';
@@ -1360,53 +1420,46 @@ function renderQuote() {
       : `<button type="button" data-action="convert-quote">Convert to order</button>`)
     : '';
   root.innerHTML = `<div class="editor">
-    <div class="row-actions"><h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2><span class="hint">${esc(quote.status || 'draft')}</span>${convertBit}</div>
+    <div class="row-actions">
+      <h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2>
+      <span class="tag">${esc(statusLabel(quote.status || 'draft'))}</span>
+      ${convertBit}
+      <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
+      <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
+    </div>
     <div class="inline-row">
-      <label class="field"><span>Customer</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-value="${esc(quote.customer_id || '')}"></div></label>
+      <label class="field"><span>Customer number</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-split="name" data-value="${esc(quote.customer_id || '')}"></div></label>
+      <label class="field"><span>Customer name</span><input id="q-customer-name" readonly value="${esc(customer.name)}"></label>
+      <label class="field"><span>Date</span><input readonly value="${esc(formatDateAU(quote.created_at) || 'Today')}"></label>
       <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
       <div id="q-customer-drive" class="drive-row"></div>
     </div>
     <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
     <div id="quote-lines-root"></div>
-    <p class="quote-total">Quote total <span id="quote-total" data-testid="quote-total">AUD 0.00</span></p>
-    <div class="row-actions">
-      <button type="button" class="btn-secondary" data-action="add-quote-line">+ Part line</button>
-      <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
-      <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
-    </div>
-    <p class="hint">Saving stores the part, its BOM and its routing, so the next quote or order can pick the same part. Setup on the routing is spread across this line's quantity.</p>
+    <div id="quote-totals"></div>
+    <button type="button" class="btn-secondary" data-action="add-quote-line">+ Add line</button>
   </div>`;
   renderQuoteLines();
-  bindRecordSearches(root.querySelector('.inline-row'));
+  bindRecordSearches(root);
   refreshQuoteCustomerDrive();
 }
 
 function renderQuoteLines() {
   const root = document.getElementById('quote-lines-root');
   if (!root || !state.quote) return;
-  root.innerHTML = state.quote.lines.map((line, index) => quoteLineHtml(line, index)).join('');
+  const rows = state.quote.lines.map((line, index) => quoteLineHtml(line, index)).join('');
+  root.innerHTML = `<div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   bindRecordSearches(root);
-  state.quote.lines.forEach((line, index) => refreshCosts('ql-' + index));
-  const total = document.getElementById('quote-total');
-  if (total) total.textContent = aud(state.quote.lines.reduce((sum, line) => sum + lineCost(line).lineTotal, 0));
+  paintMoneyTotals('quote-totals', state.quote.lines.map(line => lineCost(line).lineTotal));
 }
 
-function quoteRecordLinks(line, prefix) {
-  const id = line.part_id;
-  const number = line.number || 'Not saved yet';
-  const bomLabel = line.bomNumber || 'New BOM';
-  const routingLabel = line.routingNumber || 'New routing';
-  const edit = kind => `<button type="button" class="btn-small btn-secondary" data-action="edit-record" data-kind="${kind}" data-prefix="${prefix}" data-id="${id || ''}">Edit</button>`;
-  const note = id
-    ? 'Edit opens the saved part. Saving it changes the part, its BOM and its routing for every quote that uses it. The lines below are those same records.'
-    : 'This part is not saved yet. Edit stays on this quote until you save it.';
-  return `<div class="record-links">
-      <span>Part number ${id ? recordAnchor('part', id, line.number || number) : esc(number)} ${edit('part')}</span>
-      <span>Description ${esc(line.name || '')}</span>
-      <span>BOM ${id ? recordAnchor('bom', id, bomLabel) : esc(bomLabel)} ${edit('bom')}</span>
-      <span>Routing ${id ? recordAnchor('routing', id, routingLabel) : esc(routingLabel)} ${edit('routing')}</span>
-    </div>
-    <p class="hint">${note}</p>`;
+function paintMoneyTotals(id, amounts) {
+  const host = document.getElementById(id);
+  if (!host) return;
+  const totals = Costing.documentTotals(amounts);
+  host.innerHTML = `<p class="quote-total">Subtotal (ex GST) <span>${aud(totals.subtotal)}</span></p>
+    <p class="quote-total">GST 10% <span>${aud(totals.gst)}</span></p>
+    <p class="quote-total">Total (inc GST) <span data-testid="quote-total">${aud(totals.total)}</span> AUD</p>`;
 }
 
 function applySavedPartToOpenQuote(saved) {
@@ -1419,7 +1472,8 @@ function applySavedPartToOpenQuote(saved) {
     fresh.markup_pct = line.markup_pct;
     fresh.margin_pct = line.margin_pct;
     fresh.unit_price = line.unit_price;
-    fresh.expanded = line.expanded;
+    fresh.expanded = false;
+    fresh.editing = !!line.editing;
     state.quote.lines[index] = fresh;
   });
   if (document.getElementById('quote-lines-root')) renderQuoteLines();
@@ -1538,34 +1592,27 @@ async function openFromHash() {
 function quoteLineHtml(line, index) {
   const prefix = 'ql-' + index;
   const cost = lineCost(line);
-  const tier = Costing.sellingPriceForQty(line.selling_prices, Number(line.quantity) || 0);
-  return `<article class="line-card" data-testid="quote-line-${index}">
-    <div class="row-actions">
-      <strong>Line ${index + 1}</strong>
-      <label class="field"><span>Part</span><div class="typeahead-host" data-search="part" data-prefix="${prefix}" data-field="part" data-value="${esc(line.part_id || '')}"></div></label>
-      <button type="button" class="btn-small btn-secondary" data-action="clear-part" data-prefix="${prefix}">New part</button>
-      <label class="field"><span>Quantity</span>${inputHtml(prefix, 'quantity', line.quantity, { kind: 'number', id: prefix + '-qty' })}</label>
-      <button type="button" class="btn-small btn-secondary" data-action="toggle-line" data-prefix="${prefix}">${line.expanded ? 'Hide BOM & routing' : 'Show BOM & routing'}</button>
-      <button type="button" class="btn-small btn-danger" data-action="remove-quote-line" data-prefix="${prefix}">Remove line</button>
-    </div>
-    ${quoteRecordLinks(line, prefix)}
-    <div class="grid-2">
-      ${fieldWrap('Description', inputHtml(prefix, 'name', line.name, { id: prefix + '-name', placeholder: line.part_id ? '' : 'Description for the new part' }))}
-      <p class="hint">${line.number ? esc(line.number) : 'A number is assigned when you save.'}${line.revision ? ' · Rev ' + esc(line.revision) : ''} ${driveFolderHtml(line.drive_url, line.file_location)}</p>
-    </div>
-    <div class="${line.expanded ? '' : 'hidden'}" id="${prefix}-body">
-      ${partFieldsHtml(line, prefix)}
-      ${bomRoutingHtml(line, prefix)}
-    </div>
-    <p class="hint">Cost at quantity ${cost.qty || 0}. Material is the BOM. When a material has supplier prices, the lowest one is used. Labour is in-house variable cost. Subcontract is the vendor cost. Setup is fixed cost ÷ quantity.</p>
-    ${breakdownHtml(prefix, cost, true)}
-    <div class="price-row">
-      <label>Markup %<input id="${prefix}-markup" data-prefix="${prefix}" data-bind="markup_pct" data-kind="number" type="number" step="0.01" value="${esc(line.markup_pct)}"></label>
-      <label>Margin %<input id="${prefix}-margin" data-prefix="${prefix}" data-bind="margin_pct" data-kind="number" type="number" step="0.01" value="${esc(line.margin_pct)}"></label>
-      <label>Unit sell AUD<input id="${prefix}-price" data-prefix="${prefix}" data-bind="unit_price" data-kind="number" type="number" step="0.01" value="${esc(cost.unitPrice)}"></label>
-      ${tier != null ? `<button type="button" class="btn-small btn-secondary" data-action="use-tier" data-prefix="${prefix}">Use selling price ${aud(tier)}</button>` : ''}
-    </div>
-  </article>`;
+  if (line.editing) {
+    return `<tr data-testid="quote-line-${index}">
+      <td><div class="typeahead-host" data-search="part" data-prefix="${prefix}" data-field="part" data-value="${esc(line.part_id || '')}"></div></td>
+      <td>${line.part_id ? esc(line.name || '') : `<input id="${prefix}-name" value="${esc(line.name || '')}" placeholder="Description">`}</td>
+      <td><input id="${prefix}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
+      <td><input id="${prefix}-price" type="number" step="0.01" value="${esc(cost.unitPrice)}"></td>
+      <td class="right">${aud(cost.lineTotal)}</td>
+      <td class="row-actions">
+        <button type="button" class="btn-small" data-action="done-quote-line" data-row="${index}">Done</button>
+        <button type="button" class="btn-small btn-danger" data-action="remove-quote-line" data-prefix="${prefix}">Remove</button>
+      </td>
+    </tr>`;
+  }
+  return `<tr data-testid="quote-line-${index}">
+    <td>${partPageLink(line.part_id, line.number || '')}</td>
+    <td>${partPageLink(line.part_id, line.name || '')}</td>
+    <td>${partPageLink(line.part_id, line.quantity)}</td>
+    <td class="right">${partPageLink(line.part_id, aud(cost.unitPrice))}</td>
+    <td class="right">${partPageLink(line.part_id, aud(cost.lineTotal))}</td>
+    <td><button type="button" class="btn-small btn-secondary" data-action="edit-quote-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
+  </tr>`;
 }
 
 function refreshCosts(prefix) {
@@ -1755,6 +1802,8 @@ async function pickPart(prefix, partId) {
     fresh.quantity = current.quantity || 1;
     fresh.pricing_mode = current.pricing_mode;
     fresh.markup_pct = current.markup_pct;
+    fresh.editing = !!current.editing;
+    fresh.quote_item_id = current.quote_item_id;
     state.quote.lines[index] = fresh;
   } else {
     let part = state.parts.find(row => row.id === Number(partId));
@@ -1764,6 +1813,9 @@ async function pickPart(prefix, partId) {
     draft.pricing_mode = current.pricing_mode || 'markup';
     draft.markup_pct = current.markup_pct || 0;
     draft.margin_pct = current.margin_pct || 0;
+    draft.editing = !!current.editing;
+    draft.quote_item_id = current.quote_item_id;
+    draft.expanded = false;
     if (current.pricing_mode === 'manual') {
       draft.pricing_mode = 'manual';
       draft.unit_price = current.unit_price;
@@ -2091,7 +2143,32 @@ document.addEventListener('keydown', event => {
   }
 });
 
+function readQuoteEditor() {
+  const quote = state.quote;
+  if (!quote) return;
+  const notes = document.getElementById('q-notes');
+  if (notes) quote.notes = notes.value;
+  const customer = document.getElementById('q-customer');
+  if (customer) quote.customer_id = customer.value ? Number(customer.value) : quote.customer_id;
+  (quote.lines || []).forEach((line, index) => {
+    const qty = document.getElementById('ql-' + index + '-qty');
+    const price = document.getElementById('ql-' + index + '-price');
+    const name = document.getElementById('ql-' + index + '-name');
+    if (qty) line.quantity = Number(qty.value);
+    if (name) line.name = name.value;
+    if (price) {
+      const next = Number(price.value);
+      const shown = lineCost(line).unitPrice;
+      if (Math.abs(next - Number(shown)) > 0.001) {
+        line.pricing_mode = 'manual';
+        line.unit_price = next;
+      }
+    }
+  });
+}
+
 async function saveQuote() {
+  readQuoteEditor();
   const quote = state.quote;
   if (!quote) return;
   if (!quote.customer_id) { status('Choose a customer, or add one from the quote.', true); return; }
@@ -2165,7 +2242,24 @@ async function onClick(event) {
     if (action === 'close-part') {
       if (state.recordModal) return closeRecordModal();
       closePart();
+      if (state.returnHash && /^#(quote|order)\//.test(state.returnHash)) {
+        const hash = state.returnHash;
+        state.returnHash = '';
+        return navigate(hash);
+      }
       return navigate('#parts');
+    }
+    if (action === 'open-part-page') {
+      event.preventDefault();
+      readQuoteEditor();
+      readOrderEditor();
+      if (!button.dataset.id) {
+        status('Choose a part on this line first.', true);
+        return;
+      }
+      state.keepReturn = true;
+      state.returnHash = location.hash || '#dashboard';
+      return navigate('#part/' + button.dataset.id);
     }
     if (action === 'edit-record') {
       const kind = button.dataset.kind || 'part';
@@ -2217,7 +2311,21 @@ async function onClick(event) {
     if (action === 'close-order') return navigate('#orders');
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
-      state.order.lines.push(emptyOrderLine());
+      const line = emptyOrderLine();
+      line.editing = true;
+      state.order.lines.push(line);
+      return renderOrder();
+    }
+    if (action === 'edit-order-line' && state.order) {
+      readOrderEditor();
+      const line = state.order.lines[Number(button.dataset.row)];
+      if (line) line.editing = true;
+      return renderOrder();
+    }
+    if (action === 'done-order-line' && state.order) {
+      readOrderEditor();
+      const line = state.order.lines[Number(button.dataset.row)];
+      if (line) line.editing = false;
       return renderOrder();
     }
     if (action === 'remove-order-line' && state.order) {
@@ -2227,13 +2335,34 @@ async function onClick(event) {
       return renderOrder();
     }
     if (action === 'add-quote-line') {
-      state.quote.lines.push(emptyLine());
+      readQuoteEditor();
+      const line = emptyLine();
+      line.editing = true;
+      line.expanded = false;
+      state.quote.lines.push(line);
+      return renderQuoteLines();
+    }
+    if (action === 'edit-quote-line') {
+      readQuoteEditor();
+      const line = state.quote.lines[Number(button.dataset.row)];
+      if (line) line.editing = true;
+      return renderQuoteLines();
+    }
+    if (action === 'done-quote-line') {
+      readQuoteEditor();
+      const line = state.quote.lines[Number(button.dataset.row)];
+      if (line) line.editing = false;
       return renderQuoteLines();
     }
     if (action === 'remove-quote-line') {
+      readQuoteEditor();
       const index = Number(prefix.slice(3));
       state.quote.lines.splice(index, 1);
-      if (!state.quote.lines.length) state.quote.lines.push(emptyLine());
+      if (!state.quote.lines.length) {
+        const blank = emptyLine();
+        blank.editing = true;
+        state.quote.lines.push(blank);
+      }
       return renderQuoteLines();
     }
     if (action === 'toggle-line' && draft) {
@@ -2692,7 +2821,7 @@ async function loadOrders() {
 }
 
 function emptyOrderLine() {
-  return { part_id: null, part_number: '', part_name: '', quantity: 1, unit_price: 0, line_total: 0 };
+  return { part_id: null, part_number: '', part_name: '', quantity: 1, unit_price: 0, line_total: 0, editing: false };
 }
 
 function showNewOrder() {
@@ -2703,21 +2832,36 @@ function openNewOrder() {
   revealSection('orders');
   setRecordMode('orders', true);
   if (!state.order || state.order.id) {
-    state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [emptyOrderLine()] };
+    const first = emptyOrderLine();
+    first.editing = true;
+    state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [first] };
   }
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
 }
 
 async function openOrder(id) {
-  const order = await api('/orders/' + id);
-  state.order = order;
-  if (!state.order.lines || !state.order.lines.length) state.order.lines = [emptyOrderLine()];
   revealSection('orders');
   setRecordMode('orders', true);
+  if (!state.order || String(state.order.id) !== String(id)) {
+    state.order = await api('/orders/' + id);
+  } else {
+    await loadRefs();
+    (state.order.lines || []).forEach(line => {
+      const part = (state.parts || []).find(row => row.id === Number(line.part_id));
+      if (!part) return;
+      line.part_number = part.number || line.part_number;
+      line.part_name = part.name || line.part_name;
+    });
+  }
+  if (!state.order.lines || !state.order.lines.length) state.order.lines = [emptyOrderLine()];
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
   document.getElementById('order-editor').scrollIntoView({ block: 'start' });
+}
+
+function orderLineAmount(line) {
+  return Costing.round2((Number(line.quantity) || 0) * (Number(line.unit_price) || 0));
 }
 
 function renderOrder() {
@@ -2725,29 +2869,42 @@ function renderOrder() {
   const root = document.getElementById('order-editor');
   if (!order || !root) return;
   root.classList.remove('hidden');
+  const customer = namedCustomer(order.customer_id, order);
   const lines = (order.lines || []).map((line, index) => {
-    const total = Costing.round2((Number(line.quantity) || 0) * (Number(line.unit_price) || 0));
+    const total = orderLineAmount(line);
+    if (line.editing) {
+      return `<tr>
+        <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div></td>
+        <td id="ol-${index}-desc">${esc(line.part_name || '')}</td>
+        <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
+        <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
+        <td class="right">${aud(total)}</td>
+        <td class="row-actions">
+          <button type="button" class="btn-small" data-action="done-order-line" data-row="${index}">Done</button>
+          <button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">Remove</button>
+        </td>
+      </tr>`;
+    }
     return `<tr>
-      <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div>
-        ${line.part_id ? '<div>' + recordAnchor('part', line.part_id, line.part_number || 'Part') + '</div>' : ''}</td>
-      <td id="ol-${index}-desc">${esc(line.part_name || '')}</td>
-      <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
-      <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
-      <td class="right" id="ol-${index}-total">${aud(total)}</td>
-      <td><button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">×</button></td>
+      <td>${partPageLink(line.part_id, line.part_number || '')}</td>
+      <td>${partPageLink(line.part_id, line.part_name || '')}</td>
+      <td>${partPageLink(line.part_id, line.quantity)}</td>
+      <td class="right">${partPageLink(line.part_id, aud(line.unit_price || 0))}</td>
+      <td class="right">${partPageLink(line.part_id, aud(total))}</td>
+      <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
   }).join('');
   const quoteLink = order.quote_id
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
   const related = order.id ? `<div class="related-docs">
-      <p><strong>Status</strong> ${esc(statusLabel(order.status))}</p>
       <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
       <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
       <p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>
     </div>` : '';
   root.innerHTML = `<div class="editor">
     <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
+      <span class="tag">${esc(statusLabel(order.status || 'confirmed'))}</span>
       <button type="button" data-action="save-order">Save order</button>
       ${order.id ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
       ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
@@ -2755,33 +2912,42 @@ function renderOrder() {
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
     </div>
     ${quoteLink}
-    ${related}
     <div class="inline-row">
-      <label class="field"><span>Customer</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-value="${esc(order.customer_id || '')}"></div></label>
+      <label class="field"><span>Customer number</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-split="name" data-value="${esc(order.customer_id || '')}"></div></label>
+      <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
       <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
+      <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
     </div>
     <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit price AUD</th><th>Line total</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
-    <button type="button" class="btn-small" data-action="add-order-line">+ Line</button>
-    <p class="quote-total">Order total <span id="order-total">${aud((order.lines || []).reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0), 0))}</span></p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+    <button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>
+    <div id="order-totals"></div>
+    ${related}
   </div>`;
+  paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
 }
 
 function readOrderEditor() {
   const order = state.order;
+  if (!order) return;
   const customer = document.getElementById('ord-customer');
-  order.customer_id = customer && customer.value ? Number(customer.value) : null;
-  order.due_date = document.getElementById('ord-due').value;
-  order.customer_po = document.getElementById('ord-po').value;
-  order.notes = document.getElementById('ord-notes').value;
-  order.lines.forEach((line, index) => {
+  if (customer) order.customer_id = customer.value ? Number(customer.value) : order.customer_id;
+  const due = document.getElementById('ord-due');
+  if (due) order.due_date = due.value;
+  const po = document.getElementById('ord-po');
+  if (po) order.customer_po = po.value;
+  const notes = document.getElementById('ord-notes');
+  if (notes) order.notes = notes.value;
+  (order.lines || []).forEach((line, index) => {
     const part = document.getElementById('ol-' + index + '-part');
-    line.part_id = part && part.value ? Number(part.value) : null;
-    line.quantity = Number(document.getElementById('ol-' + index + '-qty').value);
-    line.unit_price = Number(document.getElementById('ol-' + index + '-price').value) || 0;
-    line.line_total = Costing.round2((line.quantity || 0) * line.unit_price);
+    const qty = document.getElementById('ol-' + index + '-qty');
+    const price = document.getElementById('ol-' + index + '-price');
+    if (part) line.part_id = part.value ? Number(part.value) : null;
+    if (qty) line.quantity = Number(qty.value);
+    if (price) line.unit_price = Number(price.value) || 0;
+    line.line_total = orderLineAmount(line);
   });
 }
 
