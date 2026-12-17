@@ -9,6 +9,7 @@ const path = require('path');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
 const documentLines = require('./lib/document-lines');
+const pdf = require('./lib/pdf');
 const { applyCompanyUpdate } = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
@@ -1218,6 +1219,23 @@ function viewSettings(body) {
   if (settings.mode === 'lines' || settings.mode === 'collated') saved.mode = settings.mode;
   return saved;
 }
+
+app.post('/api/print/pdf', authenticate, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const filename = pdf.safePdfName(body.filename);
+    const html = String(body.html || '');
+    if (!html.includes('aston-doc') || html.length > 1500000) {
+      return res.status(400).json({ error: 'Print content is not valid' });
+    }
+    const file = await pdf.htmlToPdf(html);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+    res.send(file);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
 
 app.get('/api/list-modes', authenticate, async (req, res) => {
   await withDb(res, async data => {

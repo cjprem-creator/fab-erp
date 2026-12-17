@@ -10,6 +10,12 @@ function normalizeCustomer(body) {
     phone: trim(source.phone),
     address: trim(source.address),
     notes: trim(source.notes),
+    accounts_name: trim(source.accounts_name),
+    accounts_email: trim(source.accounts_email),
+    purchasing_name: trim(source.purchasing_name),
+    purchasing_email: trim(source.purchasing_email),
+    sales_name: trim(source.sales_name),
+    sales_email: trim(source.sales_email),
     drive_url: trim(source.drive_url),
     drive_path: trim(source.drive_path)
   };
@@ -18,9 +24,9 @@ function normalizeCustomer(body) {
 function customerFieldErrors(data) {
   const fields = {};
   if (!data.name) fields.name = 'Name is required';
-  if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
-    fields.email = 'Enter a valid email';
-  }
+  ['email', 'accounts_email', 'purchasing_email', 'sales_email'].forEach(key => {
+    if (data[key] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data[key])) fields[key] = 'Enter a valid email';
+  });
   if (data.phone) {
     const digits = data.phone.replace(/\D/g, '');
     if (digits.length < 6 || digits.length > 15 || /[a-z]/i.test(data.phone)) {

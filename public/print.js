@@ -69,5 +69,82 @@
     </article>`;
   }
 
-  return { esc, money, documentHtml };
+  const PAGE_CSS = `
+    @page { size: A4 landscape; margin: 0; }
+    html, body { margin: 0; padding: 0; background: white; }
+    body { font-family: Helvetica, Arial, sans-serif; color: #111; }
+    .aston-doc { background: white; padding: 12mm 12mm 14mm; }
+    .doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+    .doc-top h1 { margin: 0; font-size: 22pt; font-weight: 700; }
+    .doc-top img { height: 22mm; width: auto; }
+    .doc-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1rem 0 1.1rem; }
+    .pair { display: grid; grid-template-columns: 8.2rem 1fr; gap: 0.35rem; margin: 0.12rem 0; font-size: 10pt; }
+    .pair .lbl { font-weight: 700; }
+    .pair .val { white-space: pre-line; }
+    .doc-lines { width: 100%; border-collapse: collapse; font-size: 10pt; }
+    .doc-lines th { background: #ececec; text-align: left; font-weight: 700; padding: 0.35rem 0.4rem; }
+    .doc-lines td { padding: 0.32rem 0.4rem; border-bottom: 1px solid #e4e4e4; vertical-align: top; }
+    .doc-lines .num, .doc-lines th.num { text-align: right; white-space: nowrap; }
+    .doc-lines tr.section td { font-weight: 700; background: #f7f7f7; }
+    .doc-totals { margin-left: auto; width: 420px; margin-top: 0.35rem; break-inside: avoid; page-break-inside: avoid; }
+    .total-row { display: grid; grid-template-columns: 1fr auto auto; gap: 1rem; padding: 0.28rem 0.4rem; font-size: 10pt; }
+    .total-row:nth-child(odd) { background: #f3f3f3; }
+    .total-row.bold { font-weight: 700; }
+    .signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1.5rem; margin-top: 1.4rem; break-inside: avoid; }
+    .sign-line { border-bottom: 1px solid #222; height: 1.6rem; margin-top: 0.35rem; }
+    .doc-foot { display: flex; justify-content: space-between; gap: 1rem; margin-top: 10mm; font-size: 9pt; break-inside: avoid; page-break-inside: avoid; }
+    .doc-foot .thanks { font-weight: 700; }
+    .page-no::after { content: counter(page) " of " counter(pages); }
+  `;
+
+  function pageHtml(model) {
+    const number = (model && model.docNumber) || '';
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(number || 'Document')}</title><style>${PAGE_CSS}</style></head><body>${documentHtml(model)}</body></html>`;
+  }
+
+  function fileName(number) {
+    const clean = String(number || 'document').replace(/[\\/:*?"<>|]+/g, '').trim();
+    return (clean || 'document') + '.pdf';
+  }
+
+  function firstName(value) {
+    return String(value || '').trim().split(/\s+/)[0] || '';
+  }
+
+  function recipient(kind, party) {
+    const row = party || {};
+    if (kind === 'invoice') return { email: row.accounts_email || row.email || '', name: row.accounts_name || row.contact || '' };
+    if (kind === 'docket') return { email: row.purchasing_email || row.email || '', name: row.purchasing_name || row.contact || '' };
+    if (kind === 'po') return { email: row.sales_email || row.email || '', name: row.sales_name || row.contact || '' };
+    return { email: row.email || '', name: row.contact || '' };
+  }
+
+  const MAIL_LABELS = {
+    quote: 'Quotation',
+    order: 'Order confirmation',
+    invoice: 'Tax Invoice',
+    docket: 'Delivery docket',
+    po: 'Purchase order',
+  };
+
+  function emailDraft(options) {
+    const opts = options || {};
+    const label = MAIL_LABELS[opts.kind] || 'Document';
+    const number = opts.number || '';
+    const subject = label + ' ' + number + ' - Aston Precision';
+    const who = firstName(opts.contactName);
+    const lines = [who ? 'Hello ' + who + ',' : 'Hello,', '', 'Please find ' + label.toLowerCase() + ' ' + number + ' attached.'];
+    if (opts.total) lines.push('The total including GST is ' + opts.total + '.');
+    lines.push('The PDF is attached.', '', 'Best regards,', 'CJ', 'Aston Precision');
+    const body = lines.join('\n');
+    const params = new URLSearchParams();
+    params.set('view', 'cm');
+    params.set('fs', '1');
+    if (opts.to) params.set('to', opts.to);
+    params.set('su', subject);
+    params.set('body', body);
+    return { to: opts.to || '', subject, body, url: 'https://mail.google.com/mail/?' + params.toString() };
+  }
+
+  return { esc, money, documentHtml, pageHtml, PAGE_CSS, fileName, recipient, emailDraft };
 });

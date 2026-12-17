@@ -1142,4 +1142,48 @@ test('line lists split part number from description and a saved view keeps the m
   assert.equal(found.settings.filters.customer_po, 'PO-LINE');
 });
 
+test('document contacts are stored and a PDF downloads under the document number', async () => {
+  const customer = await api('POST', '/api/customers', {
+    name: 'Mail Co',
+    contact: 'Sam Buyer',
+    email: 'sam@example.com',
+    accounts_name: 'Ada Accounts',
+    accounts_email: 'ada@example.com',
+    purchasing_name: 'Pat Purchasing',
+    purchasing_email: 'pat@example.com',
+  });
+  assert.equal(customer.status, 200, JSON.stringify(customer.data));
+  assert.equal(customer.data.accounts_email, 'ada@example.com');
+  assert.equal(customer.data.purchasing_email, 'pat@example.com');
+  const listed = await api('GET', '/api/customers');
+  const stored = listed.data.find(row => row.id === customer.data.id);
+  assert.equal(stored.accounts_email, 'ada@example.com');
+  const supplier = await api('POST', '/api/suppliers', {
+    name: 'Steel Mail',
+    email: 'office@steel.example',
+    sales_name: 'Lee Sales',
+    sales_email: 'lee@steel.example',
+  });
+  assert.equal(supplier.status, 200, JSON.stringify(supplier.data));
+  assert.equal(supplier.data.sales_email, 'lee@steel.example');
+  const Print = require('../public/print');
+  const html = Print.pageHtml({
+    title: 'Quotation GRQ190009',
+    docNumber: 'GRQ190009',
+    columns: [{ key: 'part', label: 'Part #' }, { key: 'description', label: 'Part description' }],
+    rows: [{ part: 'AP1', description: 'Plate' }],
+    footerTerms: 'For the trading terms visit www.astonprecision.com/trading-terms',
+    footerThanks: 'From Aston Team.',
+  });
+  const res = await fetch(base + '/api/print/pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ filename: 'GRQ190009.pdf', html }),
+  });
+  if (res.status !== 200) assert.equal(res.status, 200, await res.text());
+  assert.match(res.headers.get('content-disposition') || '', /filename="GRQ190009.pdf"/);
+  const buf = Buffer.from(await res.arrayBuffer());
+  assert.equal(buf.slice(0, 4).toString(), '%PDF');
+});
+
 });

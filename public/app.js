@@ -632,7 +632,8 @@ async function loadCustomers() {
 }
 
 const PARTY_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address', 'notes'];
-const CUSTOMER_FIELDS = PARTY_FIELDS.concat(['drive_url', 'drive_path']);
+const CUSTOMER_FIELDS = PARTY_FIELDS.concat(['accounts_name', 'accounts_email', 'purchasing_name', 'purchasing_email', 'drive_url', 'drive_path']);
+const SUPPLIER_FIELDS = PARTY_FIELDS.concat(['sales_name', 'sales_email']);
 
 function customerOptionLabel(customer) {
   const number = customer.number ? customer.number + ' ' : '';
@@ -899,7 +900,7 @@ async function submitNewCustomer(prefix) {
 }
 
 function fillPartyForm(prefix, row) {
-  const keys = prefix === 'sup' || prefix === 'ns' ? PARTY_FIELDS : CUSTOMER_FIELDS;
+  const keys = prefix === 'sup' || prefix === 'ns' ? SUPPLIER_FIELDS : CUSTOMER_FIELDS;
   keys.forEach(key => {
     const input = document.getElementById(prefix + '-' + key);
     if (input) input.value = row && row[key] ? row[key] : '';
@@ -1628,7 +1629,7 @@ function renderQuote() {
       <span class="tag">${esc(statusLabel(quote.status || 'draft'))}</span>
       ${convertBit}
       <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
-      ${quote.id ? '<button type="button" class="btn-secondary" data-action="print-doc" data-kind="quote">Print / Save PDF</button>' : ''}
+      ${quote.id ? docActions('quote') : ''}
       <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
     </div>
     <div class="inline-row">
@@ -2076,16 +2077,23 @@ function snapshotCreateForm() {
 function partyFieldsHtml(prefix, withDrive) {
   const fields = [
     ['name', 'Name', 'text', true],
-    ['contact', 'Contact', 'text', false],
+    ['contact', 'Main contact', 'text', false],
     ['company', 'Company', 'text', false],
-    ['email', 'Email', 'email', false],
+    ['email', 'Main email', 'email', false],
     ['phone', 'Phone', 'tel', false],
     ['address', 'Address', 'text', false],
     ['notes', 'Notes', 'text', false],
   ];
   if (withDrive) {
+    fields.push(['accounts_name', 'Accounts contact', 'text', false]);
+    fields.push(['accounts_email', 'Accounts email', 'email', false]);
+    fields.push(['purchasing_name', 'Purchasing contact', 'text', false]);
+    fields.push(['purchasing_email', 'Purchasing email', 'email', false]);
     fields.push(['drive_url', 'Google Drive folder', 'text', false]);
     fields.push(['drive_path', 'Drive path', 'text', false]);
+  } else {
+    fields.push(['sales_name', 'Sales person', 'text', false]);
+    fields.push(['sales_email', 'Sales email', 'email', false]);
   }
   return fields.map(([key, label, type, required]) => `<label class="field"><span class="field-label">${label}${required ? ' <span class="req">*</span>' : ''}</span><input id="${prefix}-${key}" type="${type}" placeholder="${label}"><span class="field-error" id="${prefix}-${key}-error"></span></label>`).join('');
 }
@@ -2180,7 +2188,7 @@ async function saveTypeaheadCreate() {
   try {
     let item = null;
     if (kind === 'customer' || kind === 'supplier') {
-      const keys = kind === 'customer' ? CUSTOMER_FIELDS : PARTY_FIELDS;
+      const keys = kind === 'customer' ? CUSTOMER_FIELDS : SUPPLIER_FIELDS;
       const data = readPartyFields('cr', keys);
       const fields = customerFieldErrors(data);
       if (Object.keys(fields).length) {
@@ -2548,6 +2556,12 @@ async function onClick(event) {
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
     if (action === 'print-doc') { await printDocument(button.dataset.kind); return; }
+    if (action === 'save-pdf') { await downloadPdf(button.dataset.kind); return; }
+    if (action === 'email-doc') {
+      const popup = window.open('about:blank', '_blank');
+      await emailDocument(button.dataset.kind, popup);
+      return;
+    }
     if (action === 'print-record') { window.print(); return; }
     if (action === 'close-order') return navigate('#orders');
     if (action === 'add-order-line' && state.order) {
@@ -3136,7 +3150,7 @@ function renderOrder() {
       ${order.id ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
       ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
       ${order.id && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
-      ${order.id ? '<button type="button" class="btn-secondary" data-action="print-doc" data-kind="order">Print / Save PDF</button>' : ''}
+      ${order.id ? docActions('order') : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
     </div>
     ${quoteLink}
@@ -3383,7 +3397,7 @@ async function addSupplier() {
   const button = document.getElementById('sup-save');
   if (button) button.disabled = true;
   try {
-    const data = readPartyFields('sup', PARTY_FIELDS);
+    const data = readPartyFields('sup', SUPPLIER_FIELDS);
     const fields = customerFieldErrors(data);
     if (Object.keys(fields).length) {
       applyCustomerErrors('sup', fields, 'Please fix the highlighted fields.');
@@ -3419,7 +3433,7 @@ async function saveSupplierFromModal() {
   const button = document.getElementById('ns-save');
   if (button) button.disabled = true;
   try {
-    const data = readPartyFields('ns', PARTY_FIELDS);
+    const data = readPartyFields('ns', SUPPLIER_FIELDS);
     const fields = customerFieldErrors(data);
     if (Object.keys(fields).length) {
       applyCustomerErrors('ns', fields, 'Please fix the highlighted fields.');
@@ -3587,14 +3601,21 @@ async function loadPOs() {
   mountDocumentList(document.getElementById('po-table'), 'purchase-orders', DocumentLists.purchaseSets(listHelpers()), shown, row => '#po/' + row.id, mode);
 }
 
+function docActions(kind) {
+  return `<button type="button" class="btn-secondary" data-action="print-doc" data-kind="${kind}">Print</button>
+    <button type="button" class="btn-secondary" data-action="save-pdf" data-kind="${kind}">Save as PDF</button>
+    <button type="button" class="btn-secondary" data-action="email-doc" data-kind="${kind}">Email</button>`;
+}
+
 function renderPoDetail(row) {
   const root = document.getElementById('po-detail');
   if (!root || !row) return;
+  state.poDocument = row;
   setRecordMode('procurement', true);
   hideEl('add-po-form');
   root.classList.remove('hidden');
   const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
-  root.innerHTML = `<div class="record-page"><h2>${esc(row.po_number)}</h2>
+  root.innerHTML = `<div class="record-page"><div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${docActions('po')}</div>
     <p>Supplier number ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
     <p>Supplier name ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(row.status || '')}</p>
@@ -4080,7 +4101,7 @@ function renderDocketDetail() {
       <span class="tag">${esc(statusLabel(docket.status))}</span>
       <button type="button" data-action="save-docket">Save</button>
       <button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>
-      <button type="button" class="btn-secondary" data-action="print-doc" data-kind="docket">Print / Save PDF</button>
+      ${docActions('docket')}
     </div>
     <div class="grid-2">
       <p>Customer number ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_number || '—') : '—'}</p>
@@ -4154,7 +4175,7 @@ function invoiceSheet(row) {
     ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
     <div class="row-actions">
       <button type="button" data-action="save-invoice">Save</button>
-      <button type="button" class="btn-secondary" data-action="print-doc" data-kind="invoice">Print / Save PDF</button>
+      ${docActions('invoice')}
     </div>
     <div class="grid-2">
       <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
@@ -4285,15 +4306,6 @@ function readOpenPrintFields(kind) {
   }
 }
 
-async function printDocument(kind) {
-  readOpenPrintFields(kind);
-  if (!state.company || !state.company.address) {
-    state.company = await api('/company');
-  }
-  renderDocPrint(kind);
-  window.print();
-}
-
 function renderDocPrint(kind) {
   if (typeof Print === 'undefined') return;
   const company = state.company || {};
@@ -4319,6 +4331,9 @@ function renderDocPrint(kind) {
     const totals = Costing.documentTotals([subtotal]);
     model = {
       title: 'Quotation ' + (quote.quote_number || ''),
+      docNumber: quote.quote_number || '',
+      party: customer,
+      totalInc: Print.money(totals.total),
       left: [
         { label: 'Date', value: formatDateAU(quote.created_at) },
         { label: 'Due date', value: formatDateAU(quote.valid_until) },
@@ -4351,6 +4366,9 @@ function renderDocPrint(kind) {
     const totals = Costing.documentTotals([subtotal]);
     model = {
       title: 'Order confirmation ' + (order.order_number || ''),
+      docNumber: order.order_number || '',
+      party: customer,
+      totalInc: Print.money(totals.total),
       left: [
         { label: 'Date', value: formatDateAU(order.created_at) },
         { label: 'Due date', value: formatDateAU(order.due_date) },
@@ -4396,6 +4414,9 @@ function renderDocPrint(kind) {
     const money = moneyTotals(row.subtotal, row.discount_pct);
     model = {
       title: 'Tax Invoice ' + (row.invoice_number || ''),
+      docNumber: row.invoice_number || '',
+      party: (state.customers || []).find(item => item.id === Number(row.customer_id)) || {},
+      totalInc: Print.money(row.total || 0),
       left: [
         { label: 'Date', value: formatDateAU(row.invoice_date) },
         { label: 'Due date', value: formatDateAU(row.due_date) },
@@ -4428,6 +4449,8 @@ function renderDocPrint(kind) {
     const docket = state.docket;
     model = {
       title: 'Delivery docket ' + (docket.number || ''),
+      docNumber: docket.number || '',
+      party: (state.customers || []).find(item => item.id === Number(docket.customer_id)) || {},
       left: [
         { label: 'Date', value: formatDateAU(docket.docket_date) },
         { label: 'Customer', value: docket.customer_name || '' },
@@ -4456,6 +4479,44 @@ function renderDocPrint(kind) {
       })),
       signatures: true,
     };
+  } else if (kind === 'po' && state.poDocument) {
+    const po = state.poDocument;
+    const supplier = (state.suppliers || []).find(item => item.id === Number(po.supplier_id)) || {};
+    let subtotal = 0;
+    const rows = (po.lines || []).map(line => {
+      const total = Number(line.line_total) || (Number(line.quantity) || 0) * (Number(line.unit_price) || 0);
+      subtotal += total;
+      return { part: line.sku || '', description: line.name || '', qty: line.quantity, unit: line.unit || '', price: line.unit_price, total };
+    });
+    const totals = Costing.documentTotals([subtotal]);
+    model = {
+      title: 'Purchase order ' + (po.po_number || ''),
+      docNumber: po.po_number || '',
+      party: supplier,
+      totalInc: Print.money(totals.total),
+      left: [
+        { label: 'Date', value: formatDateAU(po.created_at) },
+        { label: 'Due date', value: formatDateAU(po.expected_date) },
+        { label: 'Supplier', value: po.supplier || supplier.name || '' },
+        { label: 'Address', value: supplier.address || '' },
+        { label: 'Phone', value: supplier.phone || '' },
+      ],
+      right: vendorPairs(company, false).filter(item => item.label !== 'Payment details'),
+      columns: [
+        { key: 'part', label: 'Part #' },
+        { key: 'description', label: 'Part description' },
+        { key: 'qty', label: 'Quantity', align: 'right' },
+        { key: 'unit', label: 'Unit' },
+        { key: 'price', label: 'Price per UoM', align: 'right', money: true },
+        { key: 'total', label: 'Subtotal', align: 'right', money: true },
+      ],
+      rows,
+      totals: [
+        { label: 'Subtotal (ex GST)', amount: Print.money(totals.subtotal) },
+        { label: 'GST 10%', amount: Print.money(totals.gst) },
+        { label: 'Total (inc GST)', amount: Print.money(totals.total), bold: true },
+      ],
+    };
   }
   if (!host || !model) return;
   model.logo = '/img/aston-logo.png';
@@ -4465,7 +4526,77 @@ function renderDocPrint(kind) {
     model.footerTerms = state.invoice.company.trading_terms;
     model.footerThanks = state.invoice.company.footer_thanks || '';
   }
+  model.fileName = Print.fileName(model.docNumber);
+  state.printModel = model;
   host.innerHTML = Print.documentHtml(model);
+  return model;
+}
+
+async function ensurePrint(kind) {
+  readOpenPrintFields(kind);
+  if (!state.company || !state.company.address) state.company = await api('/company');
+  if (!state.customers || !state.customers.length) {
+    try { state.customers = await api('/customers'); } catch (err) { /* email falls back to a blank recipient */ }
+  }
+  if (kind === 'po' && (!state.suppliers || !state.suppliers.length)) {
+    try { state.suppliers = await api('/suppliers'); } catch (err) { /* sales email falls back to the main supplier email */ }
+  }
+  return renderDocPrint(kind);
+}
+
+async function printDocument(kind) {
+  const model = await ensurePrint(kind);
+  if (!model) return;
+  const previous = document.title;
+  document.title = model.docNumber || previous;
+  const restore = () => {
+    document.title = previous;
+    window.removeEventListener('afterprint', restore);
+  };
+  window.addEventListener('afterprint', restore);
+  window.print();
+}
+
+async function downloadPdf(kind) {
+  const model = await ensurePrint(kind);
+  if (!model) return;
+  const res = await fetch('/api/print/pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ filename: model.fileName, html: Print.pageHtml(model) }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    status(err.error || 'Could not save the PDF', true);
+    return;
+  }
+  const blob = await res.blob();
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = model.fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+async function emailDocument(kind, popup) {
+  const model = await ensurePrint(kind);
+  if (!model) {
+    if (popup) popup.close();
+    return;
+  }
+  const who = Print.recipient(kind, model.party);
+  const draft = Print.emailDraft({
+    kind,
+    number: model.docNumber,
+    contactName: who.name,
+    total: kind === 'docket' ? '' : model.totalInc,
+    to: who.email,
+  });
+  if (popup) popup.location = draft.url;
+  else window.open(draft.url, '_blank', 'noopener');
+  await downloadPdf(kind);
 }
 
 async function loadCompany() {
