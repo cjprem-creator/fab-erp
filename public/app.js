@@ -1610,10 +1610,8 @@ function renderQuote() {
     <div id="quote-lines-root"></div>
     <div id="quote-totals"></div>
     <button type="button" class="btn-secondary" data-action="add-quote-line">+ Add line</button>
-    <div id="quote-print" class="print-sheet"></div>
   </div>`;
   renderQuoteLines();
-  renderDocPrint('quote');
   bindRecordSearches(root);
   refreshQuoteCustomerDrive();
 }
@@ -2511,11 +2509,7 @@ async function onClick(event) {
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
-    if (action === 'print-doc') {
-      renderDocPrint(button.dataset.kind);
-      window.print();
-      return;
-    }
+    if (action === 'print-doc') { await printDocument(button.dataset.kind); return; }
     if (action === 'print-record') { window.print(); return; }
     if (action === 'close-order') return navigate('#orders');
     if (action === 'add-order-line' && state.order) {
@@ -3140,10 +3134,8 @@ function renderOrder() {
     <button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>
     <div id="order-totals"></div>
     ${related}
-    <div id="order-print" class="print-sheet"></div>
   </div>`;
   paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
-  renderDocPrint('order');
   bindRecordSearches(root);
 }
 
@@ -3303,7 +3295,6 @@ function renderInvoiceDetail(row) {
   hideEl('add-invoice-form');
   root.classList.remove('hidden');
   root.innerHTML = invoiceSheet(row);
-  renderDocPrint('invoice');
   root.scrollIntoView({ block: 'start' });
 }
 
@@ -4068,7 +4059,7 @@ function renderDocketDetail() {
     <td>${esc(line.quantity)}</td>
     <td>${esc(line.unit || '')}</td>
   </tr>`).join('');
-  root.innerHTML = `<div class="record-page print-sheet">
+  root.innerHTML = `<div class="record-page">
     ${docHead(docket.company, 'Delivery docket', docket.number)}
     <div class="row-actions no-print">
       <span class="tag">${esc(statusLabel(docket.status))}</span>
@@ -4099,9 +4090,7 @@ function renderDocketDetail() {
     <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
-    <div id="docket-print" class="print-sheet"></div>
   </div>`;
-  renderDocPrint('docket');
   root.scrollIntoView({ block: 'start' });
 }
 
@@ -4134,12 +4123,32 @@ async function openInvoice(id) {
 }
 
 function invoiceSheet(row) {
+  const lines = (row.lines || []).map(line => `<tr>
+    <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
+    <td>${esc(line.part_name || '')}</td>
+    <td>${esc(line.quantity)}</td>
+    <td>${esc(line.unit || '')}</td>
+    <td class="right">${aud(line.unit_price || 0)}</td>
+    <td class="right">${aud(line.line_total || 0)}</td>
+  </tr>`).join('');
   const dates = (row.lines || []).map(line => `<label class="field"><span>${esc(line.part_number || 'Line')}</span><input class="inv-line-date" data-id="${line.id || ''}" type="date" value="${esc((line.delivery_date || '').slice(0, 10))}"></label>`).join('');
-  const dockets = (row.docket_numbers && row.docket_numbers.length) ? row.docket_numbers.join(', ') : 'Not delivered';
-  return `<div class="no-print record-page">
+  const dockets = (row.docket_numbers && row.docket_numbers.length)
+    ? (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, row.docket_numbers[index] || 'Docket')).join(', ')
+    : 'Not delivered';
+  return `<div class="record-page">
+    ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
     <div class="row-actions">
       <button type="button" data-action="save-invoice">Save</button>
       <button type="button" class="btn-secondary" data-action="print-doc" data-kind="invoice">Print / Save PDF</button>
+    </div>
+    <div class="grid-2">
+      <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
+      <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
+      <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
+      <p>Dockets ${dockets}</p>
+      <p>Customer PO ${esc(row.customer_po || '—')}</p>
+      <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>
+      <p>Invoice date ${esc(formatDateAU(row.invoice_date) || '—')}</p>
     </div>
     <div class="inline-row">
       <label class="field"><span>Status</span><select id="invoice-status">
@@ -4156,11 +4165,13 @@ function invoiceSheet(row) {
     </div>
     <label class="field"><span>Billing address</span><textarea id="invoice-billing">${esc(row.billing_address || '')}</textarea></label>
     <label class="field"><span>Shipping address</span><textarea id="invoice-shipping">${esc(row.shipping_address || '')}</textarea></label>
-    <div class="inline-row"><span>Delivery dates</span>${dates}</div>
-    <p class="hint">Dockets ${esc(dockets)}</p>
-    <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>
-  </div>
-  <div id="invoice-print" class="print-sheet"></div>`;
+    <div class="inline-row">${dates}</div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price AUD</th><th>Line total</th></tr></thead><tbody>${lines || '<tr><td colspan="6">' + esc(row.notes || '') + '</td></tr>'}</tbody></table></div>
+    <p class="quote-total">Subtotal ${aud(row.subtotal || 0)}</p>
+    <p class="quote-total">GST 10% ${aud(row.gst || 0)}</p>
+    <p class="quote-total">Total AUD ${aud(row.total || 0)}</p>
+    <p>${esc(row.notes || '')}</p>
+  </div>`;
 }
 
 async function saveInvoice() {
@@ -4223,23 +4234,57 @@ function moneyTotals(subtotal, discountPct) {
   return { discount, net, gst, total: Costing.round2(net + gst) };
 }
 
+function readOpenPrintFields(kind) {
+  if (kind === 'quote') readQuoteEditor();
+  if (kind === 'order') readOrderEditor();
+  if (kind === 'docket' && state.docket) {
+    const date = document.getElementById('docket-date');
+    const po = document.getElementById('docket-po');
+    const packages = document.getElementById('docket-packages');
+    const by = document.getElementById('docket-by');
+    const terms = document.getElementById('docket-terms');
+    const address = document.getElementById('docket-address');
+    if (date) state.docket.docket_date = date.value;
+    if (po) state.docket.customer_po = po.value;
+    if (packages) state.docket.packages = packages.value;
+    if (by) state.docket.delivered_by = by.value;
+    if (terms) state.docket.delivery_terms = terms.value;
+    if (address) state.docket.address = address.value;
+  }
+  if (kind === 'invoice' && state.invoice) {
+    const set = (id, key, numeric) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      state.invoice[key] = numeric ? (Number(el.value) || 0) : el.value;
+    };
+    set('invoice-due', 'due_date');
+    set('invoice-discount', 'discount_pct', true);
+    set('invoice-terms', 'delivery_terms');
+    set('invoice-reference', 'reference');
+    set('invoice-billing', 'billing_address');
+    set('invoice-shipping', 'shipping_address');
+    document.querySelectorAll('.inv-line-date').forEach(input => {
+      const line = (state.invoice.lines || []).find(row => row.id === Number(input.dataset.id));
+      if (line) line.delivery_date = input.value;
+    });
+  }
+}
+
+async function printDocument(kind) {
+  readOpenPrintFields(kind);
+  if (!state.company || !state.company.address) {
+    state.company = await api('/company');
+  }
+  renderDocPrint(kind);
+  window.print();
+}
+
 function renderDocPrint(kind) {
   if (typeof Print === 'undefined') return;
-  if (!state.company || !state.company.address) {
-    if (!state.companyLoading) {
-      state.companyLoading = api('/company').then(company => {
-        state.company = company;
-        state.companyLoading = null;
-        ['quote', 'order', 'invoice', 'docket'].forEach(name => renderDocPrint(name));
-      }).catch(() => { state.companyLoading = null; });
-    }
-    return;
-  }
   const company = state.company || {};
-  let host = null;
+  const host = document.getElementById('print-root');
   let model = null;
   if (kind === 'quote' && state.quote && state.quote.id) {
-    host = document.getElementById('quote-print');
     const quote = state.quote;
     const customer = (state.customers || []).find(row => row.id === Number(quote.customer_id)) || {};
     const rows = [];
@@ -4280,7 +4325,6 @@ function renderDocPrint(kind) {
       ],
     };
   } else if (kind === 'order' && state.order && state.order.id) {
-    host = document.getElementById('order-print');
     const order = state.order;
     const customer = (state.customers || []).find(row => row.id === Number(order.customer_id)) || {};
     let subtotal = 0;
@@ -4320,7 +4364,6 @@ function renderDocPrint(kind) {
       ],
     };
   } else if (kind === 'invoice' && state.invoice) {
-    host = document.getElementById('invoice-print');
     const row = state.invoice;
     const companyNow = row.company && row.company.address ? row.company : company;
     let qty = 0;
@@ -4367,7 +4410,6 @@ function renderDocPrint(kind) {
       ],
     };
   } else if (kind === 'docket' && state.docket) {
-    host = document.getElementById('docket-print');
     const docket = state.docket;
     model = {
       title: 'Delivery docket ' + (docket.number || ''),
