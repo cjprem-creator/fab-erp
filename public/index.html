@@ -32,6 +32,8 @@
         <li><a href="#routings">Routings</a></li>
         <li><a href="#quotes">Quotes</a></li>
         <li><a href="#orders">Orders</a></li>
+        <li><a href="#works">Works orders</a></li>
+        <li><a href="#dockets">Delivery dockets</a></li>
         <li><a href="#invoices">Invoices</a></li>
         <li><a href="#stock">Stock</a></li>
         <li><a href="#procurement">Procurement</a></li>
@@ -144,6 +146,20 @@
           <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Lines</th><th>Quote</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
         </div>
       </section>
+      <section id="works" class="section hidden">
+        <h1>Works orders</h1>
+        <div id="works-detail" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="works-table"><thead><tr><th>WO number</th><th>SO number</th><th>Customer number</th><th>Customer name</th><th>Part number</th><th>Description</th><th>Qty</th><th>Due date</th><th>Status</th><th>Created</th></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
+      <section id="dockets" class="section hidden">
+        <h1>Delivery dockets</h1>
+        <div id="docket-detail" class="hidden"></div>
+        <div class="table-scroll">
+          <table id="dockets-table"><thead><tr><th>Docket</th><th>SO number</th><th>Customer number</th><th>Customer name</th><th>Part number</th><th>Description</th><th>Date</th><th>Status</th></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
       <section id="invoices" class="section hidden">
         <h1>Invoices</h1>
         <button onclick="showAddInvoice()">+ New</button>
@@ -228,6 +244,13 @@
         <h1>Rates</h1>
         <p class="hint">Laser and material rates feed AP Laser estimates and reference costs. Workstation groups below are the hourly rates used by routings.</p>
         <table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table>
+        <h2>Company</h2>
+        <p class="hint">Aston Precision is printed on delivery dockets and tax invoices. Leave ABN blank until the number is known.</p>
+        <div class="form-box inline-form">
+          <label class="field"><span>Name</span><input id="company-name" value="Aston Precision" autocomplete="organization"></label>
+          <label class="field"><span>ABN</span><input id="company-abn" placeholder="ABN" autocomplete="off"></label>
+          <button type="button" onclick="saveCompany()">Save</button>
+        </div>
         <h2>Quote numbers</h2>
         <p class="hint">New quotes are the prefix plus the next number, with no dash. Quotes that already have a number keep it. The next number is the start, or one past the highest quote that already uses this prefix.</p>
         <div class="form-box inline-form">
@@ -281,6 +304,16 @@
           <button type="button" class="btn-secondary" onclick="closeCreateModal()">Close</button>
         </div>
         <div id="create-body"></div>
+      </div>
+    </div>
+  <div id="flow-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="flow-title">
+        <div class="row-actions">
+          <h2 id="flow-title">Release</h2>
+          <button type="button" class="btn-secondary" onclick="closeFlowModal()">Close</button>
+        </div>
+        <div id="flow-body"></div>
       </div>
     </div>
   <div id="convert-modal" class="modal hidden">
