@@ -16,6 +16,7 @@ const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
 const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
+const xero = require('./lib/xero');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -93,6 +94,115 @@ const authenticate = async (req, res, next) => {
   }
 };
 
+const xeroIo = xero.createIo({});
+let xeroChain = Promise.resolve();
+
+function xeroExclusive(fn) {
+  const run = xeroChain.then(fn, fn);
+  xeroChain = run.then(() => {}, () => {});
+  return run;
+}
+
+function queueXeroInvoice(id) {
+  if (!id || process.env.NODE_ENV === 'test') return;
+  setImmediate(() => {
+    xeroExclusive(() => runXeroInvoice(id)).catch(err => {
+      console.error('Xero invoice sync failed', id, err && err.message);
+    });
+  });
+}
+
+async function runXeroInvoice(id) {
+  let job = null;
+  await store.withData(async data => {
+    const invoice = (data.invoices || []).find(row => row.id === id);
+    if (!invoice) return;
+    const customer = (data.customers || []).find(row => row.id === invoice.customer_id) || {};
+    job = { settings: xero.clone(data.xero), invoice: xero.clone(invoice), customer: xero.clone(customer) };
+  });
+  if (!job) return;
+  try {
+    const access = await xero.prepareAccess(xeroIo, job.settings);
+    await store.withData(async data => { xero.copyConnection(data.xero, job.settings); });
+    const result = await xero.pushInvoice(xeroIo, job.settings, job.invoice, job.customer, access);
+    await store.withData(async data => {
+      xero.copyConnection(data.xero, job.settings);
+      const invoice = (data.invoices || []).find(row => row.id === id);
+      if (!invoice) return;
+      invoice.xero_invoice_id = result.xero_invoice_id || invoice.xero_invoice_id || '';
+      invoice.xero_contact_id = result.xero_contact_id || invoice.xero_contact_id || '';
+      invoice.xero_status = result.xero_status || '';
+      invoice.last_error = result.last_error || '';
+      if (result.last_synced_at) invoice.last_synced_at = result.last_synced_at;
+      const customer = (data.customers || []).find(row => row.id === invoice.customer_id);
+      if (customer && result.xero_contact_id) customer.xero_contact_id = result.xero_contact_id;
+      if (result.paid && invoice.status !== 'paid') {
+        invoice.status = 'paid';
+        invoice.paid_at = result.paid_at || new Date().toISOString().slice(0, 10);
+        const order = invoice.order_id && (data.orders || []).find(row => row.id === invoice.order_id);
+        if (order) fulfilment.rollupOrder(data, order);
+      }
+    });
+  } catch (err) {
+    try {
+      await store.withData(async data => {
+        xero.copyConnection(data.xero, job.settings);
+        const invoice = (data.invoices || []).find(row => row.id === id);
+        if (!invoice) return;
+        invoice.last_error = err && err.code === 'reconnect' ? 'Reconnect' : ((err && err.message) || 'Xero sync failed');
+        if (invoice.xero_status !== 'AUTHORISED' && invoice.xero_status !== 'PAID') invoice.xero_status = 'ERROR';
+      });
+    } catch (saveErr) {
+      console.error('Xero error could not be saved', id);
+    }
+    throw err;
+  }
+}
+
+async function pollXeroPayments() {
+  try {
+    return await xeroExclusive(async () => {
+      let job = null;
+      await store.withData(async data => {
+        if (!xero.isConnected(data.xero)) return;
+        job = { settings: xero.clone(data.xero) };
+      });
+      if (!job) return { updated: 0 };
+      const access = await xero.prepareAccess(xeroIo, job.settings);
+      await store.withData(async data => { xero.copyConnection(data.xero, job.settings); });
+      const remote = await xero.syncPayments(xeroIo, job.settings, access);
+      let updated = 0;
+      await store.withData(async data => {
+        xero.copyConnection(data.xero, job.settings);
+        const paid = xero.applyRemoteInvoices(data.invoices || [], remote, () => Date.now());
+        updated = paid.length;
+        paid.forEach(invoiceId => {
+          const invoice = (data.invoices || []).find(row => row.id === invoiceId);
+          const order = invoice && invoice.order_id && (data.orders || []).find(row => row.id === invoice.order_id);
+          if (order) fulfilment.rollupOrder(data, order);
+        });
+      });
+      return { updated };
+    });
+  } catch (err) {
+    console.error('Xero payment sync failed', err && err.message);
+    try {
+      await store.withData(async data => {
+        if (err && (err.code === 'reconnect' || err.code === 'invalid_grant')) {
+          data.xero.needs_reconnect = true;
+          data.xero.last_error = 'Reconnect';
+        }
+      });
+    } catch (saveErr) { /* the next poll can try again */ }
+    return { updated: 0, error: err && err.message };
+  }
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  next();
+}
+
 function sendError(res, err) {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
@@ -166,6 +276,82 @@ app.put('/api/company', authenticate, async (req, res) => {
     data.company = applyCompanyUpdate(data.company, req.body || {});
     res.json(data.company);
   });
+});
+
+app.get('/api/xero', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => { res.json(xero.publicView(data.xero)); });
+});
+
+app.put('/api/xero', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    data.xero = xero.applySettings(data.xero, req.body || {});
+    res.json(xero.publicView(data.xero));
+  });
+});
+
+app.post('/api/xero/connect', authenticate, requireAdmin, async (req, res) => {
+  let settings = null;
+  let started = false;
+  await withDb(res, async data => {
+    data.xero = xero.applySettings(data.xero, req.body || {});
+    if (data.xero.mode === 'standard') {
+      const begun = xero.beginStandard(data.xero);
+      started = true;
+      res.json({ url: begun.url });
+      return;
+    }
+    settings = xero.clone(data.xero);
+  });
+  if (started || !settings) return;
+  try {
+    await xero.connectCustom(xeroIo, settings);
+    await store.withData(async data => { xero.copyConnection(data.xero, settings); });
+    res.json(xero.publicView(settings));
+  } catch (err) {
+    if (!res.headersSent) sendError(res, err);
+  }
+});
+
+app.get('/api/xero/callback', async (req, res) => {
+  try {
+    let settings;
+    await store.withData(async data => { settings = xero.clone(data.xero); });
+    if (!xero.safeEqual(settings.oauth_state, req.query.state || '')) {
+      res.status(400).type('text').send('Xero connection was not completed.');
+      return;
+    }
+    await xero.exchangeCode(xeroIo, settings, req.query.code || '');
+    await store.withData(async data => {
+      xero.copyConnection(data.xero, settings);
+      data.xero.oauth_state = '';
+    });
+    res.redirect('/#xero');
+  } catch (err) {
+    console.error('Xero callback failed', err && err.message);
+    try {
+      await store.withData(async data => {
+        data.xero.last_error = 'Reconnect';
+        data.xero.oauth_state = '';
+      });
+    } catch (saveErr) { /* ignore */ }
+    res.redirect('/#xero');
+  }
+});
+
+app.post('/api/xero/test', authenticate, requireAdmin, async (req, res) => {
+  try {
+    let settings;
+    await store.withData(async data => { settings = xero.clone(data.xero); });
+    await xero.testConnection(xeroIo, settings);
+    await store.withData(async data => { xero.copyConnection(data.xero, settings); });
+    res.json(xero.publicView(settings));
+  } catch (err) {
+    if (!res.headersSent) sendError(res, err);
+  }
+});
+
+app.post('/api/xero/payments', authenticate, requireAdmin, async (req, res) => {
+  res.json(await pollXeroPayments());
 });
 
 app.get('/api/rates', authenticate, async (req, res) => {
@@ -846,20 +1032,30 @@ async function createFulfilmentInvoice(data, client, order, body) {
 }
 
 app.post('/api/orders/:id/invoices', authenticate, async (req, res) => {
+  let syncId = null;
   await withDb(res, async (data, client) => {
     const order = orderById(data, req.params.id);
-    res.json(await createFulfilmentInvoice(data, client, order, req.body || {}));
+    const presented = await createFulfilmentInvoice(data, client, order, req.body || {});
+    const invoice = (data.invoices || []).find(row => row.id === presented.id);
+    syncId = xero.markForSync(data.xero, invoice, false);
+    res.json(presentInvoice(data, invoice));
   });
+  if (syncId) queueXeroInvoice(syncId);
 });
 
 app.post('/api/delivery-dockets/:id/invoice', authenticate, async (req, res) => {
+  let syncId = null;
   await withDb(res, async (data, client) => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
     const order = orderById(data, docket.order_id);
     const body = Object.assign({}, req.body || {}, { docket_id: docket.id });
-    res.json(await createFulfilmentInvoice(data, client, order, body));
+    const presented = await createFulfilmentInvoice(data, client, order, body);
+    const invoice = (data.invoices || []).find(row => row.id === presented.id);
+    syncId = xero.markForSync(data.xero, invoice, false);
+    res.json(presentInvoice(data, invoice));
   });
+  if (syncId) queueXeroInvoice(syncId);
 });
 
 app.get('/api/invoices', authenticate, async (req, res) => {
@@ -877,11 +1073,15 @@ app.get('/api/invoices/:id', authenticate, async (req, res) => {
 });
 
 app.post('/api/invoices', authenticate, async (req, res) => {
+  let syncId = null;
   await withDb(res, async (data, client) => {
     const body = req.body || {};
     if (body.order_id) {
       const order = orderById(data, body.order_id);
-      res.json(await createFulfilmentInvoice(data, client, order, body));
+      const presented = await createFulfilmentInvoice(data, client, order, body);
+      const invoice = (data.invoices || []).find(row => row.id === presented.id);
+      syncId = xero.markForSync(data.xero, invoice, false);
+      res.json(presentInvoice(data, invoice));
       return;
     }
     const id = records.nextId(data.invoices);
@@ -893,17 +1093,33 @@ app.post('/api/invoices', authenticate, async (req, res) => {
       customer_po: '', invoice_date: '', created_at: new Date().toISOString(), lines: [], docket_ids: [],
     };
     data.invoices.push(invoice);
+    syncId = xero.markForSync(data.xero, invoice, false);
     res.json(presentInvoice(data, invoice));
   });
+  if (syncId) queueXeroInvoice(syncId);
 });
 
 app.put('/api/invoices/:id', authenticate, async (req, res) => {
+  let syncId = null;
   await withDb(res, async data => {
     const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
     if (!invoice) throw records.httpError(404, 'Invoice not found');
     fulfilment.editInvoice(data, invoice, req.body || {});
+    syncId = xero.markForSync(data.xero, invoice, false);
     res.json(presentInvoice(data, invoice));
   });
+  if (syncId) queueXeroInvoice(syncId);
+});
+
+app.post('/api/invoices/:id/xero', authenticate, async (req, res) => {
+  let syncId = null;
+  await withDb(res, async data => {
+    const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
+    if (!invoice) throw records.httpError(404, 'Invoice not found');
+    syncId = xero.markForSync(data.xero, invoice, true);
+    res.json(presentInvoice(data, invoice));
+  });
+  if (syncId) queueXeroInvoice(syncId);
 });
 
 function presentStock(data, item) {
@@ -1217,7 +1433,7 @@ app.post('/api/print/pdf', authenticate, async (req, res) => {
     const body = req.body || {};
     const filename = pdf.safePdfName(body.filename);
     const html = String(body.html || '');
-    if (!html.includes('aston-doc') || html.length > 1500000) {
+    if ((!html.includes('aston-doc') && !html.includes('sheet-page')) || html.length > 1500000) {
       return res.status(400).json({ error: 'Print content is not valid' });
     }
     const file = await pdf.htmlToPdf(html);
@@ -1327,6 +1543,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 if (require.main === module) {
   ready.then(() => {
     app.listen(PORT, '0.0.0.0', () => console.log('APRP running on port ' + PORT));
+    setInterval(() => { pollXeroPayments(); }, 15 * 60 * 1000);
   }).catch(err => {
     console.error(err);
     process.exit(1);

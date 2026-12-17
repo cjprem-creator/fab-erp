@@ -217,3 +217,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .content { margin-left: 0; }
   .sidebar ul { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 }
+.xero-badge { display: inline-block; padding: 0.15rem 0.55rem; border-radius: 999px; background: #edf2f7; font-size: 0.85rem; }
+.xero-badge.ok { background: #c6f6d5; color: #276749; }
+.xero-badge.wait { background: #feebc8; color: #7b341e; }
+.xero-badge.error { background: #fed7d7; color: #9b2c2c; }
