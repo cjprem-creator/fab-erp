@@ -307,6 +307,52 @@ function formatDateAU(value) {
   return formatDay(value);
 }
 
+function listHelpers() {
+  return {
+    aud,
+    date: formatDateAU,
+    status: statusLabel,
+    orderLink: row => row.order_id ? `<a href="#order/${row.order_id}">${esc(row.order_number)}</a>` : '',
+    quoteLink: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '',
+    deleteQuote: row => `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>`,
+    poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
+  };
+}
+
+async function documentListMode(moduleName) {
+  const session = typeof Lists !== 'undefined' ? Lists.readSession(moduleName) : null;
+  if (session && session.touched) return session.settings && session.settings.mode === 'lines' ? 'lines' : 'collated';
+  try {
+    const modes = await api('/list-modes');
+    if (modes[moduleName] === 'lines') return 'lines';
+  } catch (err) { /* collated until the preference is available */ }
+  return 'collated';
+}
+
+function documentListPath(moduleName, mode) {
+  const base = moduleName === 'purchase-orders' ? '/purchase-orders' : '/' + moduleName;
+  return mode === 'lines' ? base + '/lines' : base;
+}
+
+function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) {
+  if (!table || typeof Lists === 'undefined') return;
+  Lists.mount(table, {
+    module: moduleName,
+    columnSets,
+    columns: columnSets[mode] || columnSets.collated,
+    rows,
+    mode,
+    openHash,
+    onOpen: navigate,
+    onStatus: status,
+    api: listApi(),
+    fetchRows: next => api(documentListPath(moduleName, next)),
+    onMode: next => api('/list-modes', { method: 'PUT', body: JSON.stringify({ module: moduleName, mode: next }) }).catch(() => {}),
+  });
+  const section = table.closest('.section');
+  if (section) restoreScroll(section.id, false);
+}
+
 function mountRows(table, moduleName, columns, rows, openHash) {
   if (!table || typeof Lists === 'undefined') return;
   Lists.mount(table, {
@@ -1488,19 +1534,11 @@ function quoteStateFromServer(saved) {
 
 async function loadQuotes() {
   try {
+    const mode = await documentListMode('quotes');
     const rows = await api('/quotes');
     state.quotes = rows;
-    mountRows(document.getElementById('quotes-table'), 'quotes', [
-      { key: 'number', label: 'Quote', value: row => row.quote_number || '' },
-      { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
-      { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
-      { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
-      { key: 'order', label: 'Order', value: row => row.order_number || '', html: row => row.order_id ? `<a href="#order/${row.order_id}">${esc(row.order_number)}</a>` : '' },
-      { key: 'lines', label: 'Lines', type: 'number', value: row => row.line_count || 0, sortValue: row => Number(row.line_count) || 0 },
-      { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
-      { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-      { key: 'actions', label: '', value: () => '', html: row => `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` },
-    ], rows, row => '#quote/' + row.id);
+    const shown = mode === 'lines' ? await api('/quotes/lines') : rows;
+    mountDocumentList(document.getElementById('quotes-table'), 'quotes', DocumentLists.quoteSets(listHelpers()), shown, row => '#quote/' + row.id, mode);
   } catch (err) { status(err.message, true); }
 }
 
@@ -3001,27 +3039,12 @@ async function addProductGroup() {
   } catch (err) { status(err.message, true); }
 }
 
-function orderLines(order) {
-  return order.lines && order.lines.length ? order.lines : [{ part_number: order.part_number, part_name: order.part_name }];
-}
-
 async function loadOrders() {
+  const mode = await documentListMode('orders');
   const rows = await api('/orders');
   state.orders = rows;
-  mountRows(document.getElementById('orders-table'), 'orders', [
-    { key: 'number', label: 'Order', value: row => row.order_number || '' },
-    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
-    { key: 'customer_po', label: 'Customer PO', value: row => row.customer_po || '' },
-    { key: 'po_attached', label: 'PO attached', type: 'status', value: row => (row.po_files && row.po_files.length) ? 'Yes' : 'No', html: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No' },
-    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
-    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
-    { key: 'part_number', label: 'Part number', value: row => orderLines(row).map(line => line.part_number || '').filter(Boolean).join(', ') },
-    { key: 'description', label: 'Description', value: row => orderLines(row).map(line => line.part_name || '').filter(Boolean).join(', ') },
-    { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '' },
-    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
-    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
-  ], rows, row => '#order/' + row.id);
+  const shown = mode === 'lines' ? await api('/orders/lines') : rows;
+  mountDocumentList(document.getElementById('orders-table'), 'orders', DocumentLists.orderSets(listHelpers()), shown, row => '#order/' + row.id, mode);
 }
 
 function emptyOrderLine() {
@@ -3557,19 +3580,11 @@ function addPoLine() {
 }
 
 async function loadPOs() {
+  const mode = await documentListMode('purchase-orders');
   const rows = await api('/purchase-orders');
   state.purchaseOrders = rows;
-  mountRows(document.getElementById('po-table'), 'purchase-orders', [
-    { key: 'number', label: 'PO', value: row => row.po_number || '' },
-    { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '' },
-    { key: 'supplier_name', label: 'Supplier name', value: row => row.supplier || '' },
-    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
-    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
-    { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.expected_date), sortValue: row => row.expected_date || '' },
-    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.sku || '').filter(Boolean).join(', ') },
-    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.name || '').filter(Boolean).join(', ') },
-  ], rows, row => '#po/' + row.id);
+  const shown = mode === 'lines' ? await api('/purchase-orders/lines') : rows;
+  mountDocumentList(document.getElementById('po-table'), 'purchase-orders', DocumentLists.purchaseSets(listHelpers()), shown, row => '#po/' + row.id, mode);
 }
 
 function renderPoDetail(row) {

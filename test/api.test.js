@@ -1066,4 +1066,80 @@ test('company print details are seeded and an invoice copies the order reference
   assert.equal(discounted.data.total, 9.9);
 });
 
+test('line lists split part number from description and a saved view keeps the mode', async () => {
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const quote = await api('POST', '/api/quotes', {
+    customer_id: customer.id,
+    reference: 'PO-LINE',
+    valid_until: '2026-12-31',
+    lines: [
+      { part_id: part.id, quantity: 2, pricing_mode: 'manual', unit_price: 10 },
+      { part_id: part.id, quantity: 1, pricing_mode: 'manual', unit_price: 4 },
+    ],
+  });
+  assert.equal(quote.status, 200, JSON.stringify(quote.data));
+  const quoteLines = await api('GET', '/api/quotes/lines');
+  const quoteRows = quoteLines.data.filter(row => row.id === quote.data.id);
+  assert.equal(quoteLines.status, 200);
+  assert.equal(quoteRows.length, 2);
+  assert.deepEqual(quoteRows.map(row => row.line_no), [1, 2]);
+  assert.equal(quoteRows[0].part_number, 'AP04655');
+  assert.notEqual(quoteRows[0].part_number, quoteRows[0].description);
+  assert.equal(quoteRows[0].customer_po, 'PO-LINE');
+  assert.equal(quoteRows[0].line_total, 20);
+  const order = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    customer_po: 'PO-LINE',
+    due_date: '2026-12-20',
+    lines: [
+      { part_id: part.id, quantity: 3, unit_price: 10 },
+      { part_id: part.id, quantity: 1, unit_price: 5 },
+    ],
+  });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  const orderLines = await api('GET', '/api/orders/lines');
+  const orderRows = orderLines.data.filter(row => row.id === order.data.id);
+  assert.equal(orderRows.length, 2);
+  assert.equal(orderRows[0].part_number, 'AP04655');
+  assert.notEqual(orderRows[0].part_number, orderRows[0].description);
+  assert.equal(orderRows[0].released, 0);
+  assert.equal(orderRows[1].line_total, 5);
+  assert.equal(orderRows[0].customer_po, 'PO-LINE');
+  const stock = await api('GET', '/api/stock');
+  const materials = stock.data.filter(row => row.suppliers && row.suppliers.length).slice(0, 2);
+  assert.ok(materials.length >= 1);
+  const po = await api('POST', '/api/purchase-orders', {
+    supplier_id: materials[0].suppliers[0].supplier_id,
+    lines: materials.map(row => ({ stock_id: row.id, quantity: 2 })),
+  });
+  assert.equal(po.status, 200, JSON.stringify(po.data));
+  const poLines = await api('GET', '/api/purchase-orders/lines');
+  const poRows = poLines.data.filter(row => row.id === po.data.id);
+  assert.equal(poRows.length, materials.length);
+  assert.equal(poRows[0].part_number, materials[0].sku || '');
+  assert.equal(poRows[0].description, materials[0].name || '');
+  assert.equal(typeof poRows[0].part_number, 'string');
+  assert.equal(typeof poRows[0].description, 'string');
+  const remembered = await api('PUT', '/api/list-modes', { module: 'orders', mode: 'lines' });
+  assert.equal(remembered.status, 200, JSON.stringify(remembered.data));
+  assert.equal(remembered.data.orders, 'lines');
+  assert.equal(remembered.data.quotes, 'collated');
+  const again = await api('GET', '/api/list-modes');
+  assert.equal(again.data.orders, 'lines');
+  const rejected = await api('PUT', '/api/list-modes', { module: 'orders', mode: 'grid' });
+  assert.equal(rejected.status, 400);
+  const view = await api('POST', '/api/saved-views', {
+    module: 'orders',
+    name: 'Open lines',
+    settings: { mode: 'lines', filters: { customer_po: 'PO-LINE' }, sortKey: 'line_no', sortDir: 'asc', hidden: [] },
+  });
+  assert.equal(view.status, 200, JSON.stringify(view.data));
+  assert.equal(view.data.settings.mode, 'lines');
+  const stored = await api('GET', '/api/saved-views?module=orders');
+  const found = stored.data.find(row => row.id === view.data.id);
+  assert.equal(found.settings.mode, 'lines');
+  assert.equal(found.settings.filters.customer_po, 'PO-LINE');
+});
+
 });

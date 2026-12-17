@@ -66,6 +66,20 @@ test('an old combined part column becomes number or description', () => {
   assert.equal(described.sortKey, 'part_number');
 });
 
+test('a saved list mode stays with the view when the columns change', () => {
+  const next = Lists.adaptSettings({
+    mode: 'lines',
+    filters: { part_number: 'AP04655', number: 'SO' },
+    sortKey: 'part_number',
+  }, [{ key: 'number' }]);
+  assert.equal(next.mode, 'lines');
+  assert.equal(next.filters.number, 'SO');
+  assert.equal(next.filters.part_number, undefined);
+  assert.equal(next.sortKey, '');
+  assert.equal(Lists.listMode({ mode: 'lines' }), 'lines');
+  assert.equal(Lists.listMode({}), 'collated');
+});
+
 test('a second click of the same key is described as descending', () => {
   const matched = Lists.apply(rows, columns, { sortKey: 'number', sortDir: 'desc' });
   assert.equal(matched[0].number, 'SO04000');

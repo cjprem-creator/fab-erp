@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
+const documentLines = require('./lib/document-lines');
 const { applyCompanyUpdate } = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
@@ -550,6 +551,12 @@ app.get('/api/quotes', authenticate, async (req, res) => {
   });
 });
 
+app.get('/api/quotes/lines', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(documentLines.quoteLineRows(data));
+  });
+});
+
 app.get('/api/quotes/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const quote = data.quotes.find(row => row.id === parseInt(req.params.id, 10));
@@ -624,6 +631,12 @@ function presentOrder(data, order) {
 app.get('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(data.orders.map(order => presentOrder(data, order)));
+  });
+});
+
+app.get('/api/orders/lines', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(documentLines.orderLineRows(data));
   });
 });
 
@@ -1110,6 +1123,12 @@ app.get('/api/purchase-orders', authenticate, async (req, res) => {
   });
 });
 
+app.get('/api/purchase-orders/lines', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(documentLines.purchaseLineRows(data));
+  });
+});
+
 app.post('/api/purchase-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const body = req.body || {};
@@ -1190,13 +1209,31 @@ function viewSettings(body) {
   const settings = body && body.settings;
   if (settings == null) return {};
   if (typeof settings !== 'object' || Array.isArray(settings)) throw records.httpError(400, 'View settings must be an object');
-  return {
+  const saved = {
     filters: settings.filters && typeof settings.filters === 'object' ? settings.filters : {},
     sortKey: String(settings.sortKey || ''),
     sortDir: settings.sortDir === 'desc' ? 'desc' : 'asc',
     hidden: Array.isArray(settings.hidden) ? settings.hidden.map(key => String(key)) : [],
   };
+  if (settings.mode === 'lines' || settings.mode === 'collated') saved.mode = settings.mode;
+  return saved;
 }
+
+app.get('/api/list-modes', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const user = (data.users || []).find(row => row.id === req.user.id);
+    res.json(documentLines.listModesOf(user));
+  });
+});
+
+app.put('/api/list-modes', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const user = (data.users || []).find(row => row.id === req.user.id);
+    if (!user) throw records.httpError(404, 'User not found');
+    const body = req.body || {};
+    res.json(documentLines.applyListMode(user, String(body.module || ''), String(body.mode || '')));
+  });
+});
 
 app.get('/api/saved-views', authenticate, async (req, res) => {
   await withDb(res, async data => {

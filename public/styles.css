@@ -27,6 +27,9 @@ th.sortable { cursor: pointer; white-space: nowrap; }
 tr.filters th { background: #fff; font-weight: 400; }
 tr.filters input, tr.filters select, .list-toolbar input, .list-toolbar select { width: 100%; padding: 0.3rem 0.4rem; border: 1px solid #e2e8f0; border-radius: 4px; font: inherit; }
 .list-toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: 0.75rem; }
+.mode-toggle { display: inline-flex; border: 1px solid #cbd5e0; border-radius: 8px; overflow: hidden; }
+.mode-toggle button { border: 0; background: white; color: #1e3a5f; padding: 0.35rem 0.75rem; cursor: pointer; }
+.mode-toggle button.active { background: #1e3a5f; color: white; }
 .list-toolbar input, .list-toolbar select { width: auto; background: white; }
 .date-filter { display: flex; flex-direction: column; gap: 0.25rem; }
 .columns-menu { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.35rem 0.7rem; }
