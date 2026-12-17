@@ -33,6 +33,19 @@ function customerFieldErrors(data) {
   return fields;
 }
 
+function googleDriveDocError(url) {
+  const value = String(url == null ? '' : url).trim();
+  if (!value) return 'A Google Drive link is required';
+  let parsed;
+  try { parsed = new URL(value); } catch (err) { return 'Enter an https link to Google Drive or Google Docs'; }
+  if (parsed.protocol !== 'https:') return 'Enter an https link to Google Drive or Google Docs';
+  const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  if (host !== 'drive.google.com' && host !== 'docs.google.com') {
+    return 'Enter an https link to Google Drive or Google Docs';
+  }
+  return '';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { normalizeCustomer, customerFieldErrors };
+  module.exports = { normalizeCustomer, customerFieldErrors, googleDriveDocError };
 }

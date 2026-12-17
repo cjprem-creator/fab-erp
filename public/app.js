@@ -629,6 +629,162 @@ function driveFolderHtml(url, path) {
   return [link, copy].filter(Boolean).join(' ');
 }
 
+function poFileRows(files, editable, prefix) {
+  const list = files || [];
+  if (!list.length) return '<p class="hint">No customer PO attached. The file stays in Google Drive.</p>';
+  return list.map(file => {
+    const link = `<a class="drive-link" href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || file.drive_url)}</a>`;
+    const path = file.drive_path
+      ? ` <span class="drive-path">${esc(file.drive_path)}</span> <button type="button" class="btn-small btn-secondary" data-action="copy-path" data-path="${esc(file.drive_path)}">Copy</button>`
+      : '';
+    const actions = editable
+      ? ` <button type="button" class="btn-small btn-secondary" data-action="edit-po-file" data-prefix="${prefix}" data-id="${file.id}">Edit</button> <button type="button" class="btn-small btn-danger" data-action="remove-po-file" data-prefix="${prefix}" data-id="${file.id}">Remove</button>`
+      : '';
+    return `<div class="drive-row">${link}${path}${actions}</div>`;
+  }).join('');
+}
+
+function poAttachSection(prefix, files) {
+  return `<div class="po-files">
+    <div class="row-actions"><strong>Customer PO</strong>
+      <button type="button" class="btn-small" data-action="show-po-file" data-prefix="${prefix}">Attach PO</button>
+    </div>
+    <div id="${prefix}-list">${poFileRows(files, true, prefix)}</div>
+    <div id="${prefix}-form" class="hidden form-box">
+      <label class="field"><span>Drive link</span><input id="${prefix}-url" placeholder="https://drive.google.com/file/d/..."><span class="field-error" id="${prefix}-url-error"></span></label>
+      <label class="field"><span>Name</span><input id="${prefix}-name" placeholder="Optional label"></label>
+      <label class="field"><span>Drive path</span><input id="${prefix}-path" placeholder="G:\\My Drive\\..."></label>
+      <p class="hint">The link opens in Google Drive. The G:\\ path is text you can copy. APRP does not store the file.</p>
+      <p id="${prefix}-error" class="error" role="alert"></p>
+      <div class="row-actions">
+        <button type="button" class="btn-small" data-action="save-po-file" data-prefix="${prefix}">Save link</button>
+        <button type="button" class="btn-small btn-secondary" data-action="cancel-po-file" data-prefix="${prefix}">Cancel</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function poBucket(prefix) {
+  if (prefix === 'cpo') {
+    if (!state.convertPoFiles) state.convertPoFiles = [];
+    return state.convertPoFiles;
+  }
+  if (!state.order) return [];
+  if (!state.order.po_files) state.order.po_files = [];
+  return state.order.po_files;
+}
+
+function paintPoList(prefix) {
+  const host = document.getElementById(prefix + '-list');
+  if (host) host.innerHTML = poFileRows(poBucket(prefix), true, prefix);
+}
+
+function readPoForm(prefix) {
+  const form = document.getElementById(prefix + '-form');
+  const url = document.getElementById(prefix + '-url');
+  if (!form || !url || form.classList.contains('hidden')) return null;
+  const drive_url = url.value.trim();
+  if (!drive_url) return null;
+  return {
+    id: state.poEdit && state.poEdit.prefix === prefix ? state.poEdit.id : undefined,
+    name: document.getElementById(prefix + '-name').value.trim(),
+    drive_url,
+    drive_path: document.getElementById(prefix + '-path').value.trim(),
+  };
+}
+
+function poFilesForSubmit(prefix) {
+  const files = poBucket(prefix).map(file => Object.assign({}, file));
+  const pending = readPoForm(prefix);
+  if (!pending) return files;
+  const message = googleDriveDocError(pending.drive_url);
+  if (message) {
+    const fieldError = document.getElementById(prefix + '-url-error');
+    const error = document.getElementById(prefix + '-error');
+    if (fieldError) fieldError.textContent = message;
+    if (error) error.textContent = message;
+    throw new Error(message);
+  }
+  if (pending.id) {
+    const index = files.findIndex(file => String(file.id) === String(pending.id));
+    if (index >= 0) files[index] = Object.assign({}, files[index], pending);
+    else files.push(pending);
+  } else files.push(pending);
+  return files;
+}
+
+async function commitPoFile(prefix) {
+  const urlEl = document.getElementById(prefix + '-url');
+  const drive_url = urlEl ? urlEl.value.trim() : '';
+  const message = googleDriveDocError(drive_url);
+  const fieldError = document.getElementById(prefix + '-url-error');
+  const error = document.getElementById(prefix + '-error');
+  if (fieldError) fieldError.textContent = message;
+  if (message) {
+    if (error) error.textContent = message;
+    if (urlEl) urlEl.classList.add('invalid');
+    return;
+  }
+  if (urlEl) urlEl.classList.remove('invalid');
+  if (error) error.textContent = '';
+  const body = {
+    name: document.getElementById(prefix + '-name').value.trim(),
+    drive_url,
+    drive_path: document.getElementById(prefix + '-path').value.trim(),
+  };
+  const editingId = state.poEdit && state.poEdit.prefix === prefix ? state.poEdit.id : null;
+  if (prefix === 'po' && state.order && state.order.id) {
+    const path = editingId
+      ? '/orders/' + state.order.id + '/po-files/' + editingId
+      : '/orders/' + state.order.id + '/po-files';
+    const saved = await api(path, { method: editingId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    state.order.po_files = saved.po_files;
+  } else {
+    const files = poBucket(prefix);
+    if (editingId) {
+      const index = files.findIndex(file => String(file.id) === String(editingId));
+      if (index >= 0) Object.assign(files[index], body);
+    } else {
+      const nextId = files.reduce((max, file) => Math.max(max, Number(file.id) || 0), 0) + 1;
+      files.push({ id: nextId, created_at: new Date().toISOString(), name: body.name, drive_url: body.drive_url, drive_path: body.drive_path });
+    }
+  }
+  state.poEdit = null;
+  paintPoList(prefix);
+  const form = document.getElementById(prefix + '-form');
+  if (form) form.classList.add('hidden');
+  status('Customer PO link saved');
+}
+
+async function removePoLink(prefix, id) {
+  if (prefix === 'po' && state.order && state.order.id) {
+    const saved = await api('/orders/' + state.order.id + '/po-files/' + id, { method: 'DELETE' });
+    state.order.po_files = saved.po_files;
+  } else {
+    const files = poBucket(prefix);
+    const index = files.findIndex(file => String(file.id) === String(id));
+    if (index >= 0) files.splice(index, 1);
+  }
+  if (state.poEdit && state.poEdit.prefix === prefix && String(state.poEdit.id) === String(id)) state.poEdit = null;
+  paintPoList(prefix);
+}
+
+function showPoForm(prefix, file) {
+  const form = document.getElementById(prefix + '-form');
+  if (!form) return;
+  form.classList.remove('hidden');
+  document.getElementById(prefix + '-url').value = file ? file.drive_url : '';
+  document.getElementById(prefix + '-name').value = file ? (file.name || '') : '';
+  document.getElementById(prefix + '-path').value = file ? (file.drive_path || '') : '';
+  const fieldError = document.getElementById(prefix + '-url-error');
+  const error = document.getElementById(prefix + '-error');
+  if (fieldError) fieldError.textContent = '';
+  if (error) error.textContent = '';
+  document.getElementById(prefix + '-url').classList.remove('invalid');
+  state.poEdit = file ? { prefix, id: file.id } : null;
+  document.getElementById(prefix + '-url').focus();
+}
+
 function refreshDrivePreview(prefix) {
   const slot = document.getElementById(prefix + '-drive-preview');
   if (!slot) return;
@@ -2297,6 +2453,20 @@ async function onClick(event) {
     if (action === 'create-order-from-quote') return createOrderFromQuote();
     if (action === 'open-order') return navigate('#order/' + button.dataset.id);
     if (action === 'save-order') return saveOrderEditor();
+    if (action === 'show-po-file') return showPoForm(button.dataset.prefix, null);
+    if (action === 'cancel-po-file') {
+      state.poEdit = null;
+      const form = document.getElementById(button.dataset.prefix + '-form');
+      if (form) form.classList.add('hidden');
+      return;
+    }
+    if (action === 'save-po-file') return commitPoFile(button.dataset.prefix);
+    if (action === 'edit-po-file') {
+      const file = poBucket(button.dataset.prefix).find(row => String(row.id) === String(button.dataset.id));
+      if (file) showPoForm(button.dataset.prefix, file);
+      return;
+    }
+    if (action === 'remove-po-file') return removePoLink(button.dataset.prefix, button.dataset.id);
     if (action === 'release-works') return openReleaseModal();
     if (action === 'create-docket') return openDocketModal();
     if (action === 'create-invoice') return openInvoiceModal({ kind: 'invoice', orderId: state.order && state.order.id });
@@ -2810,6 +2980,7 @@ async function loadOrders() {
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'customer_po', label: 'Customer PO', value: row => row.customer_po || '' },
+    { key: 'po_attached', label: 'PO attached', type: 'status', value: row => (row.po_files && row.po_files.length) ? 'Yes' : 'No', html: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No' },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
     { key: 'part_number', label: 'Part number', value: row => orderLines(row).map(line => line.part_number || '').filter(Boolean).join(', ') },
@@ -2834,7 +3005,7 @@ function openNewOrder() {
   if (!state.order || state.order.id) {
     const first = emptyOrderLine();
     first.editing = true;
-    state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [first] };
+    state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [first], po_files: [] };
   }
   document.getElementById('order-editor').classList.remove('hidden');
   renderOrder();
@@ -2917,6 +3088,9 @@ function renderOrder() {
       <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
       <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
+    </div>
+    ${poAttachSection('po', order.po_files)}
+    <div class="inline-row po-continued">
       <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
     </div>
     <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
@@ -2960,6 +3134,7 @@ async function saveOrderEditor() {
     customer_po: order.customer_po,
     notes: order.notes,
     quote_id: order.quote_id,
+    po_files: poFilesForSubmit('po'),
     lines: order.lines.map(line => ({
       part_id: line.part_id,
       quantity: line.quantity,
@@ -2989,6 +3164,8 @@ function openConvertModal(another) {
     return;
   }
   state.convertAnother = !!another;
+  state.convertPoFiles = [];
+  state.poEdit = null;
   const rows = quote.lines.map((line, index) => {
     if (!line.part_id) return '';
     const label = ((line.number || '') + ' ' + (line.name || '')).trim();
@@ -3008,6 +3185,7 @@ function openConvertModal(another) {
       <label class="field"><span>Due date</span><input id="conv-due" type="date"></label>
       <label class="field"><span>Customer PO</span><input id="conv-po" placeholder="Customer PO number"></label>
     </div>
+    ${poAttachSection('cpo', state.convertPoFiles)}
     <label class="field"><span>Notes</span><input id="conv-notes" value="${esc(quote.notes || '')}"></label>
     <button type="button" data-action="create-order-from-quote">Create order</button>`;
   document.getElementById('convert-modal').classList.remove('hidden');
@@ -3034,6 +3212,7 @@ async function createOrderFromQuote() {
       due_date: document.getElementById('conv-due').value,
       customer_po: document.getElementById('conv-po').value,
       notes: document.getElementById('conv-notes').value,
+      po_files: poFilesForSubmit('cpo'),
       lines,
     }),
   });
@@ -3829,6 +4008,9 @@ function renderDocketDetail() {
     <div class="inline-row">
       <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>
+    </div>
+    <div><strong>Customer PO files</strong>${poFileRows(docket.po_files, false)}</div>
+    <div class="inline-row po-continued">
       <label class="field"><span>Packages</span><input id="docket-packages" type="number" min="0" step="1" value="${esc(docket.packages || 0)}"></label>
       <label class="field"><span>Delivered by</span><input id="docket-by" value="${esc(docket.delivered_by || '')}"></label>
       <label class="field"><span>Status</span><select id="docket-status">
@@ -3893,6 +4075,7 @@ function invoiceSheet(row) {
       <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
       <p>Dockets ${dockets}</p>
       <p>Customer PO ${esc(row.customer_po || '—')}</p>
+      <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>
       <p>Invoice date ${esc(formatDateAU(row.invoice_date) || '—')}</p>
     </div>
     <label class="field"><span>Billing address</span><div>${esc(row.billing_address || '—')}</div></label>

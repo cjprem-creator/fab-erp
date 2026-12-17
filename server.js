@@ -675,6 +675,7 @@ function presentDocket(data, docket) {
   return Object.assign({}, docket, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     company: data.company || { name: 'Aston Precision', abn: '' },
+    po_files: order ? (order.po_files || []) : [],
   });
 }
 
@@ -688,6 +689,7 @@ function presentInvoice(data, invoice) {
     order_number: order ? (order.order_number || '') : '',
     docket_numbers: numbers,
     company: data.company || { name: 'Aston Precision', abn: '' },
+    po_files: order ? (order.po_files || []) : [],
   });
 }
 
@@ -696,6 +698,30 @@ function orderById(data, id) {
   if (!order) throw records.httpError(404, 'Order not found');
   return order;
 }
+
+app.post('/api/orders/:id/po-files', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = orderById(data, req.params.id);
+    records.addPoFile(data, order, req.body || {});
+    res.json({ po_files: order.po_files });
+  });
+});
+
+app.put('/api/orders/:id/po-files/:fileId', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = orderById(data, req.params.id);
+    records.updatePoFile(order, req.params.fileId, req.body || {});
+    res.json({ po_files: order.po_files });
+  });
+});
+
+app.delete('/api/orders/:id/po-files/:fileId', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = orderById(data, req.params.id);
+    records.removePoFile(order, req.params.fileId);
+    res.json({ po_files: order.po_files });
+  });
+});
 
 app.post('/api/orders/:id/works-orders', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
