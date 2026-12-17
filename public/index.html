@@ -52,6 +52,14 @@
       <p id="status" class="status"></p>
       <section id="dashboard" class="section">
         <h1>Dashboard</h1>
+        <div id="floor-board" class="floor-board">
+          <blockquote id="floor-quote" class="floor-quote"><p></p><cite></cite></blockquote>
+          <div id="floor-tiles" class="floor-tiles"></div>
+          <div class="table-scroll">
+            <table id="floor-works" class="dense"><thead><tr><th>WO</th><th>Part number</th><th>Description</th><th>Qty</th><th>Done</th><th>Customer number</th><th>Customer name</th><th>SO</th><th>Status</th><th>Due</th></tr></thead><tbody></tbody></table>
+          </div>
+        </div>
+        <div class="office-dashboard">
         <div class="cards">
           <div class="card"><h3>Quotes</h3><p id="open-quotes">-</p></div>
           <div class="card"><h3>Customers</h3><p id="customer-count">-</p></div>
@@ -59,6 +67,7 @@
           <div class="card"><h3>AP04655 net cost</h3><p id="example-cost">-</p></div>
         </div>
         <p class="hint lead">A quote line is a part. The part's net cost is its BOM (material) plus its routing (labour, subcontract and setup).</p>
+        </div>
       </section>
       <section id="customers" class="section hidden">
         <h1>Customers</h1>

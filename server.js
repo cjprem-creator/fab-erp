@@ -21,6 +21,7 @@ const xero = require('./lib/xero');
 const backup = require('./lib/backup');
 const access = require('./lib/access');
 const receiving = require('./lib/receiving');
+const floor = require('./lib/floor');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -325,6 +326,33 @@ function normalRole(value) {
   if (role !== 'admin' && role !== 'office' && role !== 'workshop') throw records.httpError(400, 'Choose Admin, Office or Workshop.');
   return role;
 }
+
+app.get('/api/dashboard', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const today = floor.melbourneDate(new Date());
+    const works = (data.works_orders || []).map(row => {
+      const customer = (data.customers || []).find(item => item.id === row.customer_id);
+      const order = (data.orders || []).find(item => item.id === row.order_id);
+      return {
+        id: row.id,
+        number: row.number || '',
+        part_number: row.part_number || '',
+        part_name: row.part_name || '',
+        quantity: row.quantity,
+        finished_qty: row.finished_qty || 0,
+        customer_number: customer ? (customer.number || '') : '',
+        customer_name: customer ? (customer.name || '') : '',
+        order_number: order ? (order.order_number || '') : '',
+        status: row.status || '',
+        due_date: row.due_date || '',
+      };
+    });
+    res.json({
+      quote: floor.quoteForDate(today),
+      ...floor.snapshot(works, today),
+    });
+  });
+});
 
 app.get('/api/me', authenticate, async (req, res) => {
   const data = await store.loadState();
