@@ -223,6 +223,7 @@
           <button type="button" class="btn-small" onclick="addPoLine()">+ Material</button>
           <div id="po-hints" class="hint"></div>
           <label class="field"><span>Due date</span><input id="po-due" type="date"></label>
+          <label class="field"><span>Delivery terms</span><select id="po-terms"><option value="">—</option></select></label>
           <input id="po-total" type="number" placeholder="Total">
           <button type="button" onclick="addPO()">Save</button>
         </div>
@@ -279,6 +280,9 @@
           <label class="field"><span>Thank-you line</span><textarea id="co-thanks"></textarea></label>
           <button type="button" onclick="saveCompany()">Save</button>
         </div>
+        <h2>Delivery terms</h2>
+        <p class="hint">These options appear in the Delivery terms dropdown on quotes, orders, purchase orders, delivery dockets and invoices. Removing an option does not change documents that already use it.</p>
+        <div id="delivery-terms-editor"></div>
       </section>
       <section id="password" class="section hidden">
         <h1>Change password</h1>

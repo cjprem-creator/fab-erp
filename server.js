@@ -10,6 +10,7 @@ const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
 const documentLines = require('./lib/document-lines');
 const pdf = require('./lib/pdf');
+const deliveryTerms = require('./lib/delivery-terms');
 const { applyCompanyUpdate } = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
@@ -1124,6 +1125,15 @@ app.get('/api/purchase-orders', authenticate, async (req, res) => {
   });
 });
 
+app.put('/api/purchase-orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
+    if (!order) throw records.httpError(404, 'Purchase order not found');
+    if (req.body && req.body.delivery_terms != null) order.delivery_terms = String(req.body.delivery_terms);
+    res.json(presentPurchaseOrder(data, order));
+  });
+});
+
 app.get('/api/purchase-orders/lines', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(documentLines.purchaseLineRows(data));
@@ -1154,7 +1164,8 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
       : (Number(body.total) || 0);
     const order = {
       id, po_number, supplier: supplier.name, supplier_id: supplier.id, status: 'draft',
-      total, expected_date: body.expected_date || '', notes: body.notes || '', lines,
+      total, expected_date: body.expected_date || '', notes: body.notes || '',
+      delivery_terms: body.delivery_terms != null ? String(body.delivery_terms) : '', lines,
       created_at: new Date().toISOString(),
     };
     data.purchase_orders.push(order);
@@ -1235,6 +1246,18 @@ app.post('/api/print/pdf', authenticate, async (req, res) => {
   } catch (err) {
     sendError(res, err);
   }
+});
+
+app.get('/api/delivery-terms', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(deliveryTerms.listDeliveryTerms(data));
+  });
+});
+
+app.put('/api/delivery-terms', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(deliveryTerms.replaceDeliveryTerms(data, (req.body && req.body.terms) || []));
+  });
 });
 
 app.get('/api/list-modes', authenticate, async (req, res) => {
