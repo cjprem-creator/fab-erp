@@ -1056,7 +1056,7 @@ test('company print details are seeded and an invoice copies the order reference
   assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
   assert.equal(invoice.data.reference, 'PO "001"');
   assert.equal(invoice.data.delivery_terms, 'CUSTOMER PICKUP');
-  assert.equal(invoice.data.lines[0].delivery_date, '2026-12-18');
+  assert.equal(invoice.data.lines[0].delivery_date, '');
   assert.equal(invoice.data.phone, customer.phone || '');
   assert.equal(invoice.data.discount_pct, 0);
   const discounted = await api('PUT', '/api/invoices/' + invoice.data.id, { discount_pct: 10 });
@@ -1064,6 +1064,95 @@ test('company print details are seeded and an invoice copies the order reference
   assert.equal(discounted.data.discount_amount, 1);
   assert.equal(discounted.data.gst, 0.9);
   assert.equal(discounted.data.total, 9.9);
+});
+
+test('an unpaid invoice can be edited until it is paid, and a docket sets the line delivery date', async () => {
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const order = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    customer_po: 'PO-EDIT',
+    due_date: '2026-12-18',
+    lines: [{ part_id: part.id, quantity: 2, unit_price: 10 }],
+  });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  const created = await api('POST', '/api/orders/' + order.data.id + '/invoices', {
+    invoice_date: '2026-12-17',
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 2 }],
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.lines[0].delivery_date, '');
+  const number = created.data.invoice_number;
+  const line = created.data.lines[0];
+  const edited = await api('PUT', '/api/invoices/' + created.data.id, {
+    invoice_number: 'INV00001',
+    invoice_date: '2026-12-19',
+    due_date: '2027-01-19',
+    discount_pct: 10,
+    notes: 'Call before delivery',
+    reference: 'REF-9',
+    customer_po: 'PO-EDIT',
+    billing_address: '1 Bill St',
+    shipping_address: '2 Ship St',
+    delivery_terms: 'FIS - Free into store',
+    lines: [{ id: line.id, part_number: line.part_number, part_name: 'Edited plate', quantity: 2, unit_price: 20, unit: 'pcs' }],
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.data));
+  assert.equal(edited.data.invoice_number, number);
+  assert.equal(edited.data.invoice_date, '2026-12-19');
+  assert.equal(edited.data.due_date, '2027-01-19');
+  assert.equal(edited.data.notes, 'Call before delivery');
+  assert.equal(edited.data.reference, 'REF-9');
+  assert.equal(edited.data.billing_address, '1 Bill St');
+  assert.equal(edited.data.lines[0].part_name, 'Edited plate');
+  assert.equal(edited.data.lines[0].delivery_date, '');
+  assert.equal(edited.data.subtotal, 40);
+  assert.equal(edited.data.discount_amount, 4);
+  assert.equal(edited.data.gst, 3.6);
+  assert.equal(edited.data.total, 39.6);
+  const added = await api('PUT', '/api/invoices/' + created.data.id, {
+    lines: [
+      { id: line.id, part_number: line.part_number, part_name: 'Edited plate', quantity: 2, unit_price: 20 },
+      { part_number: 'EXTRA', part_name: 'Extra item', quantity: 1, unit_price: 5 },
+    ],
+  });
+  assert.equal(added.status, 200, JSON.stringify(added.data));
+  assert.equal(added.data.lines.length, 2);
+  assert.equal(added.data.invoice_number, number);
+  const removed = await api('PUT', '/api/invoices/' + created.data.id, {
+    lines: [{ id: line.id, part_number: line.part_number, part_name: 'Edited plate', quantity: 2, unit_price: 20 }],
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.lines.length, 1);
+  const paid = await api('PUT', '/api/invoices/' + created.data.id, { status: 'paid', paid_at: '2026-12-20' });
+  assert.equal(paid.status, 200, JSON.stringify(paid.data));
+  assert.equal(paid.data.status, 'paid');
+  const blocked = await api('PUT', '/api/invoices/' + created.data.id, { notes: 'Should not stick' });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.data.error, /paid and cannot be edited/);
+  const unchanged = await api('GET', '/api/invoices/' + created.data.id);
+  assert.equal(unchanged.data.notes, 'Call before delivery');
+  const opened = await api('PUT', '/api/invoices/' + created.data.id, { status: 'sent', paid_at: '' });
+  assert.equal(opened.status, 200, JSON.stringify(opened.data));
+  assert.equal(opened.data.status, 'sent');
+  assert.equal(opened.data.paid_at, '');
+  const released = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 2 }],
+  });
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  const finished = await api('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 2 });
+  assert.equal(finished.status, 200);
+  const docket = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    docket_date: '2026-12-21',
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 2 }],
+  });
+  assert.equal(docket.status, 200, JSON.stringify(docket.data));
+  const stamped = await api('GET', '/api/invoices/' + created.data.id);
+  assert.equal(stamped.data.lines[0].delivery_date, '2026-12-21');
+  const moved = await api('PUT', '/api/delivery-dockets/' + docket.data.id, { docket_date: '2026-12-22' });
+  assert.equal(moved.status, 200);
+  const shifted = await api('GET', '/api/invoices/' + created.data.id);
+  assert.equal(shifted.data.lines[0].delivery_date, '2026-12-22');
 });
 
 test('line lists split part number from description and a saved view keeps the mode', async () => {

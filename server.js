@@ -828,6 +828,7 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
       if (body[key] != null) docket[key] = String(body[key]);
     });
     if (body.packages != null) docket.packages = Math.max(0, Math.round(Number(body.packages) || 0));
+    if (body.docket_date != null) fulfilment.refreshInvoiceDeliveryDates(data, docket.order_id);
     if (body.status) {
       if (!['draft', 'dispatched', 'delivered'].includes(body.status)) throw records.httpError(400, 'Unknown delivery docket status');
       docket.status = body.status;
@@ -900,27 +901,7 @@ app.put('/api/invoices/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
     if (!invoice) throw records.httpError(404, 'Invoice not found');
-    const body = req.body || {};
-    if (body.status) {
-      const allowed = invoice.order_id ? ['draft', 'sent', 'paid'] : ['draft', 'sent', 'paid', 'unpaid'];
-      if (!allowed.includes(body.status)) throw records.httpError(400, 'Unknown invoice status');
-      invoice.status = body.status;
-      if (body.status === 'paid' && !invoice.paid_at) invoice.paid_at = body.paid_at || new Date().toISOString().slice(0, 10);
-    }
-    if (body.paid_at != null) invoice.paid_at = String(body.paid_at);
-    if (body.notes != null) invoice.notes = String(body.notes);
-    if (body.due_date != null) invoice.due_date = String(body.due_date);
-    ['billing_address', 'shipping_address', 'delivery_terms', 'reference', 'phone'].forEach(key => {
-      if (body[key] != null) invoice[key] = String(body[key]);
-    });
-    if (body.discount_pct != null) invoice.discount_pct = Number(body.discount_pct) || 0;
-    if (Array.isArray(body.lines)) {
-      body.lines.forEach(line => {
-        const found = (invoice.lines || []).find(row => row.id === Number(line.id));
-        if (found && line.delivery_date != null) found.delivery_date = String(line.delivery_date);
-      });
-    }
-    if (invoice.lines && invoice.lines.length) fulfilment.applyInvoiceTotals(invoice);
+    fulfilment.editInvoice(data, invoice, req.body || {});
     res.json(presentInvoice(data, invoice));
   });
 });
