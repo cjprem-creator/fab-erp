@@ -135,7 +135,7 @@ test('workshop can use the floor and receives no prices or costs', async () => {
   assert.equal(routingKeys.has('hourly_rate'), false);
   assert.equal(routingKeys.has('fixed_cost'), false);
   assert.equal(routingKeys.has('variable_cost'), false);
-  for (const path of ['/api/quotes', '/api/invoices', '/api/purchase-orders', '/api/customers', '/api/users', '/api/orders', '/api/xero']) {
+  for (const path of ['/api/quotes', '/api/invoices', '/api/purchase-orders', '/api/customers', '/api/users', '/api/xero']) {
     const denied = await call('GET', path, null, token);
     assert.equal(denied.status, 403, path);
   }
@@ -167,7 +167,9 @@ test('workshop can use the floor and receives no prices or costs', async () => {
   assert.equal(seen.status, 200);
   assert.equal(keysOf(seen.data).has('unit_price'), false);
   const lines = await call('GET', '/api/orders/lines', null, token);
-  assert.equal(lines.status, 403);
+  assert.equal(lines.status, 200);
+  assert.equal(keysOf(lines.data).has('unit_price'), false);
+  assert.equal(keysOf(lines.data).has('line_total'), false);
   const docket = await call('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
     confirm: true,
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
@@ -222,6 +224,74 @@ test('a deactivated user cannot log in or keep using an old token, and a role ch
   const loginAgain = await call('POST', '/api/login', { username: 'temp.user', password: 'temp-user-pass' });
   assert.equal(loginAgain.status, 401);
   assert.match(loginAgain.data.error, /deactivated/);
+});
+
+test('workshop can read sales orders without money and can prepare a delivery docket', async () => {
+  const created = await call('POST', '/api/users', {
+    username: 'floor.orders', full_name: 'Floor Orders', role: 'workshop', password: 'floor-orders-1',
+  }, adminToken);
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const token = await login('floor.orders', 'floor-orders-1');
+  const customer = await call('POST', '/api/customers', {
+    name: 'Yard Dispatch',
+    email: 'main@yard.example',
+    contact: 'Main Desk',
+    purchasing_name: 'Pat Buyer',
+    purchasing_email: 'pat@yard.example',
+  }, adminToken);
+  assert.equal(customer.status, 200, JSON.stringify(customer.data));
+  const part = (await call('GET', '/api/parts', null, adminToken)).data.find(row => row.number === 'AP04655');
+  const order = await call('POST', '/api/orders', {
+    customer_id: customer.data.id,
+    due_date: '2026-12-31',
+    customer_po: 'PO-FLOOR',
+    lines: [{ part_id: part.id, quantity: 2, unit_price: 125 }],
+  }, adminToken);
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  const blocked = await call('POST', '/api/orders', {
+    customer_id: customer.data.id,
+    lines: [{ part_id: part.id, quantity: 1, unit_price: 10 }],
+  }, token);
+  assert.equal(blocked.status, 403);
+  const changed = await call('PUT', '/api/orders/' + order.data.id, { notes: 'changed on the floor', row_version: order.data.row_version }, token);
+  assert.equal(changed.status, 403);
+  const removed = await call('DELETE', '/api/orders/' + order.data.id, null, token);
+  assert.equal(removed.status, 403);
+  const list = await call('GET', '/api/orders', null, token);
+  assert.equal(list.status, 200);
+  const lines = await call('GET', '/api/orders/lines', null, token);
+  assert.equal(lines.status, 200);
+  const seen = await call('GET', '/api/orders/' + order.data.id, null, token);
+  assert.equal(seen.status, 200);
+  const money = ['unit_price', 'unit_cost', 'price', 'cost', 'total', 'line_total', 'subtotal', 'gst', 'discount_pct', 'discount_amount', 'payment_details'];
+  for (const payload of [list.data, lines.data, seen.data]) {
+    const found = keysOf(payload);
+    money.forEach(key => assert.equal(found.has(key), false, key));
+  }
+  assert.equal(seen.data.customer_number, customer.data.number);
+  assert.equal(seen.data.customer_name, 'Yard Dispatch');
+  assert.equal(seen.data.customer_po, 'PO-FLOOR');
+  assert.equal(seen.data.lines[0].part_number, 'AP04655');
+  assert.equal(Number(seen.data.lines[0].quantity), 2);
+  const docket = await call('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    confirm: true,
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+  }, token);
+  assert.equal(docket.status, 200, JSON.stringify(docket.data));
+  assert.equal(docket.data.purchasing_email, 'pat@yard.example');
+  assert.equal(docket.data.email, 'main@yard.example');
+  assert.equal(docket.data.purchasing_name, 'Pat Buyer');
+  assert.equal(keysOf(docket.data).has('unit_price'), false);
+  assert.equal(keysOf(docket.data).has('payment_details'), false);
+  const company = await call('GET', '/api/company', null, token);
+  assert.equal(company.status, 200);
+  assert.equal(company.data.email, 'sales@astonprecision.com');
+  assert.equal(company.data.payment_details, undefined);
+  const pdf = await call('POST', '/api/print/pdf', {
+    filename: 'DEL03500.pdf',
+    html: '<section class="sheet-page"><h1>Delivery docket</h1></section>',
+  }, token);
+  assert.equal(pdf.status, 200);
 });
 
 test('a saved customer records who created it', async () => {

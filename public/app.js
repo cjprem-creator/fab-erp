@@ -132,7 +132,7 @@ const MENU_ROLES = {
   boms: ['admin', 'office', 'workshop'],
   routings: ['admin', 'office', 'workshop'],
   quotes: ['admin', 'office'],
-  orders: ['admin', 'office'],
+  orders: ['admin', 'office', 'workshop'],
   works: ['admin', 'office', 'workshop'],
   dockets: ['admin', 'office', 'workshop'],
   invoices: ['admin', 'office'],
@@ -165,6 +165,8 @@ function applyRoleNav() {
       ? (sessionUser.full_name || sessionUser.username) + ' · ' + (sessionUser.role_label || roleLabel(sessionUser.role))
       : '';
   }
+  const newOrder = document.getElementById('new-order');
+  if (newOrder) newOrder.classList.toggle('hidden', role === 'workshop');
 }
 
 function logout() {
@@ -386,7 +388,12 @@ function listHelpers() {
     date: formatDateAU,
     status: statusLabel,
     orderLink: row => row.order_id ? `<a href="#order/${row.order_id}">${esc(row.order_number)}</a>` : '',
-    quoteLink: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '',
+    quoteLink: row => {
+      const label = row.quote_number || '';
+      if (!label) return '';
+      if (currentRole() === 'workshop') return esc(label);
+      return row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(label)}</a>` : esc(label);
+    },
     deleteQuote: row => `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>`,
     poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
   };
@@ -407,8 +414,18 @@ function documentListPath(moduleName, mode) {
   return mode === 'lines' ? base + '/lines' : base;
 }
 
+function withoutMoneyColumns(columns) {
+  return (columns || []).filter(column => !/price|cost|total|gst|margin|markup|discount/i.test(column.key || ''));
+}
+
 function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) {
   if (!table || typeof Lists === 'undefined') return;
+  if (currentRole() === 'workshop' && columnSets) {
+    columnSets = {
+      collated: withoutMoneyColumns(columnSets.collated),
+      lines: withoutMoneyColumns(columnSets.lines),
+    };
+  }
   Lists.mount(table, {
     module: moduleName,
     columnSets,
@@ -427,9 +444,7 @@ function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) 
 }
 
 function mountRows(table, moduleName, columns, rows, openHash) {
-  if (currentRole() === 'workshop') {
-    columns = (columns || []).filter(column => !/price|cost|total|gst|margin|markup/i.test(column.key || ''));
-  }
+  if (currentRole() === 'workshop') columns = withoutMoneyColumns(columns);
   if (!table || typeof Lists === 'undefined') return;
   Lists.mount(table, {
     module: moduleName,
@@ -456,7 +471,10 @@ async function applyRoute() {
   const hash = location.hash || '#dashboard';
   routeHash = hash;
   if (hash === '#quote/new') return sectionAllowed('quotes') ? openNewQuote() : showSection('dashboard');
-  if (hash === '#order/new') return sectionAllowed('orders') ? openNewOrder() : showSection('dashboard');
+  if (hash === '#order/new') {
+    if (currentRole() === 'workshop') return showSection('orders');
+    return sectionAllowed('orders') ? openNewOrder() : showSection('dashboard');
+  }
   if (hash === '#part/new') return sectionAllowed('parts') ? openNewPart() : showSection('dashboard');
   const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket|user)\/(\d+)$/);
   if (record) {
@@ -3222,6 +3240,7 @@ function showNewOrder() {
 }
 
 async function openNewOrder() {
+  if (currentRole() === 'workshop') return showSection('orders');
   revealSection('orders');
   setRecordMode('orders', true);
   await ensureDeliveryTerms();
@@ -3265,8 +3284,18 @@ function renderOrder() {
   if (!order || !root) return;
   root.classList.remove('hidden');
   const customer = namedCustomer(order.customer_id, order);
+  const floor = currentRole() === 'workshop';
   const lines = (order.lines || []).map((line, index) => {
     const total = orderLineAmount(line);
+    if (floor) {
+      return `<tr>
+        <td>${partPageLink(line.part_id, line.part_number || '')}</td>
+        <td>${partPageLink(line.part_id, line.part_name || '')}</td>
+        <td>${esc(line.quantity)}</td>
+        <td>${esc(line.delivered || 0)}</td>
+        <td>${esc(formatDateAU(order.due_date) || '—')}</td>
+      </tr>`;
+    }
     if (line.editing) {
       return `<tr>
         <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div></td>
@@ -3289,45 +3318,55 @@ function renderOrder() {
       <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
   }).join('');
-  const quoteLink = order.quote_id
+  const quoteLink = !floor && order.quote_id
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
+  const invoiceLinks = floor ? '' : `<p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>`;
   const related = order.id ? `<div class="related-docs">
       <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
       <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
-      <p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>
+      ${invoiceLinks}
     </div>` : '';
+  const lineHead = floor
+    ? '<th>Part number</th><th>Description</th><th>Qty</th><th>Delivered</th><th>Due date</th>'
+    : '<th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th>';
+  const customerFields = floor
+    ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
+      <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"></label>
+      <label class="field"><span>Due date</span><input readonly value="${esc(formatDateAU(order.due_date) || '')}"></label>
+      <label class="field"><span>Customer PO</span><input readonly value="${esc(order.customer_po || '')}"></label>`
+    : `<label class="field"><span>Customer number</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-split="name" data-value="${esc(order.customer_id || '')}"></div></label>
+      <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
+      <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
+      <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>`;
   root.innerHTML = `<div class="editor">
     ${auditNote(order)}
     <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
       <span class="tag">${esc(statusLabel(order.status || 'confirmed'))}</span>
-      <button type="button" data-action="save-order">Save order</button>
-      ${order.id ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
+      ${floor ? '' : '<button type="button" data-action="save-order">Save order</button>'}
+      ${order.id && !floor ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
       ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
-      ${order.id && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
-      ${order.id ? docActions('order') : ''}
+      ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
+      ${order.id && !floor ? docActions('order') : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
     </div>
     ${quoteLink}
     <div class="inline-row">
-      <label class="field"><span>Customer number</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-split="name" data-value="${esc(order.customer_id || '')}"></div></label>
-      <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
-      <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
-      <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
+      ${customerFields}
     </div>
-    ${poAttachSection('po', order.po_files)}
+    ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
     <div class="inline-row po-continued">
       <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
-      <label class="field"><span>Shipping address</span><textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea></label>
-      <label class="field"><span>Delivery terms</span>${termsSelect('ord-terms', order.delivery_terms)}</label>
+      <label class="field"><span>Shipping address</span>${floor ? `<textarea readonly>${esc(order.shipping_address || order.customer_address || '')}</textarea>` : `<textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea>`}</label>
+      <label class="field"><span>Delivery terms</span>${floor ? `<input readonly value="${esc(order.delivery_terms || '')}">` : termsSelect('ord-terms', order.delivery_terms)}</label>
     </div>
-    <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
-    <button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>
+    <label class="field"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
+    <div class="table-scroll"><table class="dense"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
+    ${floor ? '' : '<button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>'}
     <div id="order-totals"></div>
     ${related}
   </div>`;
-  paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
+  if (!floor) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
 }
 
@@ -4278,8 +4317,8 @@ function renderDocketDetail() {
     ${auditNote(docket)}
     <div class="row-actions no-print">
       <span class="tag">${esc(statusLabel(docket.status))}</span>
-      <button type="button" data-action="save-docket">Save</button>
-      <button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>
+      ${currentRole() === 'workshop' ? '' : '<button type="button" data-action="save-docket">Save</button>'}
+      ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>'}
       ${docActions('docket')}
     </div>
     <div class="grid-2">
@@ -4701,10 +4740,16 @@ async function renderDocPrint(kind) {
     };
   } else if (kind === 'docket' && state.docket) {
     const docket = state.docket;
+    const stored = (state.customers || []).find(item => item.id === Number(docket.customer_id)) || {};
     model = {
       title: 'Delivery docket ' + (docket.number || ''),
       docNumber: docket.number || '',
-      party: (state.customers || []).find(item => item.id === Number(docket.customer_id)) || {},
+      party: Object.assign({
+        purchasing_email: docket.purchasing_email || '',
+        purchasing_name: docket.purchasing_name || '',
+        email: docket.email || '',
+        contact: docket.contact || '',
+      }, stored),
       left: [
         { label: 'Date', value: formatDateAU(docket.docket_date) },
         { label: 'Customer', value: docket.customer_name || '' },
@@ -4898,6 +4943,7 @@ async function emailDocument(kind, popup) {
     contactName: who.name,
     total: kind === 'docket' ? '' : model.totalInc,
     to: who.email,
+    cc: kind === 'docket' ? Print.docketCc(currentRole(), state.company) : '',
   });
   if (popup) popup.location = draft.url;
   else window.open(draft.url, '_blank', 'noopener');

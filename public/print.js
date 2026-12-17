@@ -228,10 +228,16 @@
     params.set('view', 'cm');
     params.set('fs', '1');
     if (opts.to) params.set('to', opts.to);
+    if (opts.cc) params.set('cc', opts.cc);
     params.set('su', subject);
     params.set('body', body);
-    return { to: opts.to || '', subject, body, url: 'https://mail.google.com/mail/?' + params.toString() };
+    return { to: opts.to || '', cc: opts.cc || '', subject, body, url: 'https://mail.google.com/mail/?' + params.toString() };
   }
 
-  return { esc, money, documentHtml, measureHtml, pagesHtml, planSlices, pageHtml, PAGE_CSS, fileName, recipient, emailDraft };
+  function docketCc(role, company) {
+    if (role !== 'workshop') return '';
+    return String((company && company.email) || '').trim();
+  }
+
+  return { esc, money, documentHtml, measureHtml, pagesHtml, planSlices, pageHtml, PAGE_CSS, fileName, recipient, emailDraft, docketCc };
 });
