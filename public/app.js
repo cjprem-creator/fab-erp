@@ -76,7 +76,7 @@ async function api(path, options = {}) {
   if (token) headers.Authorization = 'Bearer ' + token;
   const res = await fetch('/api' + path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/login') { logout(); throw new Error('Unauthorized'); }
+  if (res.status === 401 && path !== '/login' && path !== '/me/password') { logout(); throw new Error('Unauthorized'); }
   if (!res.ok) {
     const err = new Error(data.error || ('Request failed (' + res.status + ')'));
     err.fields = data.fields || {};
@@ -115,7 +115,45 @@ function logout() {
   document.getElementById('login-screen').classList.remove('hidden');
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'invoices', 'stock', 'procurement', 'production', 'rates'];
+async function changePassword() {
+  const error = document.getElementById('pw-error');
+  const current = document.getElementById('pw-current').value;
+  const next = document.getElementById('pw-new').value;
+  const confirm = document.getElementById('pw-confirm').value;
+  if (error) error.textContent = '';
+  if (next.length < 10) {
+    if (error) error.textContent = 'New password must be at least 10 characters.';
+    return;
+  }
+  if (next !== confirm) {
+    if (error) error.textContent = 'New password and confirmation do not match.';
+    return;
+  }
+  const button = document.getElementById('pw-save');
+  if (button) button.disabled = true;
+  try {
+    await api('/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password: current, new_password: next, confirm_password: confirm }),
+    });
+    document.getElementById('pw-current').value = '';
+    document.getElementById('pw-new').value = '';
+    document.getElementById('pw-confirm').value = '';
+    const message = document.getElementById('login-message');
+    if (message) message.textContent = 'Password changed. Log in with your new password.';
+    const loginError = document.getElementById('login-error');
+    if (loginError) loginError.textContent = '';
+    const loginPassword = document.getElementById('password');
+    if (loginPassword) loginPassword.value = '';
+    logout();
+  } catch (err) {
+    if (error) error.textContent = err.message || 'Could not change password';
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'invoices', 'stock', 'procurement', 'production', 'rates', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
