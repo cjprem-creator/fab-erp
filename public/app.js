@@ -1974,6 +1974,12 @@ function readControl(el, draft) {
 function onField(event) {
   const el = event.target;
   if (!el || !el.dataset) return;
+  if (el.classList && (el.classList.contains('inv-line') || el.id === 'invoice-discount')) refreshInvoiceTotals();
+  if (el.id === 'invoice-status' && event.type === 'change') {
+    const paid = document.getElementById('invoice-paid');
+    if (paid && el.value !== 'paid') paid.value = '';
+    if (paid && el.value === 'paid' && !paid.value) paid.value = todayInput();
+  }
   if (el.id && (el.id.endsWith('-drive_url') || el.id.endsWith('-drive_path'))) {
     refreshDrivePreview(el.id.slice(0, el.id.lastIndexOf('-')));
   }
@@ -2571,6 +2577,19 @@ async function onClick(event) {
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
+    if (action === 'add-invoice-line' && state.invoice && !invoiceIsLocked(state.invoice)) {
+      readInvoiceEditor();
+      state.invoice.lines = state.invoice.lines || [];
+      state.invoice.lines.push({ part_number: '', part_name: '', quantity: 1, unit: 'pcs', unit_price: 0, line_total: 0 });
+      renderInvoiceDetail(state.invoice);
+      return;
+    }
+    if (action === 'remove-invoice-line' && state.invoice && !invoiceIsLocked(state.invoice)) {
+      readInvoiceEditor();
+      state.invoice.lines.splice(Number(button.dataset.row), 1);
+      renderInvoiceDetail(state.invoice);
+      return;
+    }
     if (action === 'save-po-terms') { await savePoTerms(); return; }
     if (action === 'term-up' || action === 'term-down' || action === 'term-remove' || action === 'term-add') {
       editDeliveryTerms(action, button.dataset.index);
@@ -4202,16 +4221,38 @@ async function openInvoice(id) {
   renderInvoiceDetail(row);
 }
 
+function invoiceIsLocked(row) {
+  return !!(row && (row.status === 'paid' || String(row.paid_at || '').trim()));
+}
+
+function invoiceLineRows(row, locked) {
+  return (row.lines || []).map((line, index) => {
+    if (locked) {
+      return `<tr>
+        <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
+        <td>${esc(line.part_name || '')}</td>
+        <td>${esc(line.quantity)}</td>
+        <td>${esc(line.unit || '')}</td>
+        <td class="right">${aud(line.unit_price || 0)}</td>
+        <td class="right">${aud(line.line_total || 0)}</td>
+      </tr>`;
+    }
+    return `<tr data-row="${index}" data-id="${line.id || ''}">
+      <td><input class="inv-line inv-part" value="${esc(line.part_number || '')}" aria-label="Part number"></td>
+      <td><input class="inv-line inv-desc" value="${esc(line.part_name || '')}" aria-label="Description"></td>
+      <td><input class="inv-line inv-qty" type="number" step="any" min="0" value="${esc(line.quantity)}" aria-label="Quantity"></td>
+      <td><input class="inv-line inv-unit" value="${esc(line.unit || 'pcs')}" aria-label="Unit"></td>
+      <td><input class="inv-line inv-price" type="number" step="0.01" value="${esc(line.unit_price || 0)}" aria-label="Unit price"></td>
+      <td class="right inv-line-total">${aud(line.line_total || 0)}</td>
+      <td><button type="button" class="btn-small btn-danger" data-action="remove-invoice-line" data-row="${index}">Remove</button></td>
+    </tr>`;
+  }).join('');
+}
+
 function invoiceSheet(row) {
-  const lines = (row.lines || []).map(line => `<tr>
-    <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
-    <td>${esc(line.part_name || '')}</td>
-    <td>${esc(line.quantity)}</td>
-    <td>${esc(line.unit || '')}</td>
-    <td class="right">${aud(line.unit_price || 0)}</td>
-    <td class="right">${aud(line.line_total || 0)}</td>
-  </tr>`).join('');
-  const dates = (row.lines || []).map(line => `<label class="field"><span>${esc(line.part_number || 'Line')}</span><input class="inv-line-date" data-id="${line.id || ''}" type="date" value="${esc((line.delivery_date || '').slice(0, 10))}"></label>`).join('');
+  const locked = invoiceIsLocked(row);
+  const lines = invoiceLineRows(row, locked);
+  const lock = locked ? ' disabled' : '';
   const dockets = (row.docket_numbers && row.docket_numbers.length)
     ? (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, row.docket_numbers[index] || 'Docket')).join(', ')
     : 'Not delivered';
@@ -4226,10 +4267,9 @@ function invoiceSheet(row) {
       <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
       <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
       <p>Dockets ${dockets}</p>
-      <p>Customer PO ${esc(row.customer_po || '—')}</p>
       <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>
-      <p>Invoice date ${esc(formatDateAU(row.invoice_date) || '—')}</p>
     </div>
+    ${locked ? '<p class="hint">This invoice is paid. Change the status away from Paid to edit it.</p>' : ''}
     <div class="inline-row">
       <label class="field"><span>Status</span><select id="invoice-status">
         ${row.order_id ? '' : `<option value="unpaid" ${row.status === 'unpaid' ? 'selected' : ''}>Unpaid</option>`}
@@ -4238,43 +4278,95 @@ function invoiceSheet(row) {
         <option value="paid" ${row.status === 'paid' ? 'selected' : ''}>Paid</option>
       </select></label>
       <label class="field"><span>Paid date</span><input id="invoice-paid" type="date" value="${esc(row.paid_at || '')}"></label>
-      <label class="field"><span>Due date</span><input id="invoice-due" type="date" value="${esc((row.due_date || '').slice(0, 10))}"></label>
-      <label class="field"><span>Discount %</span><input id="invoice-discount" type="number" step="0.01" value="${esc(row.discount_pct || 0)}"></label>
-      <label class="field"><span>Delivery terms</span>${termsSelect('invoice-terms', row.delivery_terms)}</label>
-      <label class="field"><span>Reference</span><input id="invoice-reference" value="${esc(row.reference || row.customer_po || '')}"></label>
+      <label class="field"><span>Due date</span><input id="invoice-due" type="date" value="${esc((row.due_date || '').slice(0, 10))}"${lock}></label>
+      <label class="field"><span>Invoice date</span><input id="invoice-date" type="date" value="${esc((row.invoice_date || '').slice(0, 10))}"${lock}></label>
+      <label class="field"><span>Discount %</span><input id="invoice-discount" type="number" step="0.01" value="${esc(row.discount_pct || 0)}"${lock}></label>
+      <label class="field"><span>Delivery terms</span>${locked ? termsSelect('invoice-terms', row.delivery_terms).replace('<select ', '<select disabled ') : termsSelect('invoice-terms', row.delivery_terms)}</label>
+      <label class="field"><span>Customer PO</span><input id="invoice-po" value="${esc(row.customer_po || '')}"${lock}></label>
+      <label class="field"><span>Reference</span><input id="invoice-reference" value="${esc(row.reference || '')}"${lock}></label>
     </div>
-    <label class="field"><span>Billing address</span><textarea id="invoice-billing">${esc(row.billing_address || '')}</textarea></label>
-    <label class="field"><span>Shipping address</span><textarea id="invoice-shipping">${esc(row.shipping_address || '')}</textarea></label>
-    <div class="inline-row">${dates}</div>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price AUD</th><th>Line total</th></tr></thead><tbody>${lines || '<tr><td colspan="6">' + esc(row.notes || '') + '</td></tr>'}</tbody></table></div>
-    <p class="quote-total">Subtotal ${aud(row.subtotal || 0)}</p>
-    <p class="quote-total">GST 10% ${aud(row.gst || 0)}</p>
-    <p class="quote-total">Total AUD ${aud(row.total || 0)}</p>
-    <p>${esc(row.notes || '')}</p>
+    <label class="field"><span>Billing address</span><textarea id="invoice-billing"${lock}>${esc(row.billing_address || '')}</textarea></label>
+    <label class="field"><span>Shipping address</span><textarea id="invoice-shipping"${lock}>${esc(row.shipping_address || '')}</textarea></label>
+    <label class="field"><span>Notes</span><textarea id="invoice-notes"${lock}>${esc(row.notes || '')}</textarea></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price AUD</th><th>Line total</th>${locked ? '' : '<th></th>'}</tr></thead><tbody id="invoice-lines">${lines || '<tr><td colspan="6">No lines</td></tr>'}</tbody></table></div>
+    ${locked ? '' : '<button type="button" class="btn-secondary" data-action="add-invoice-line">+ Add line</button>'}
+    <p class="quote-total">Subtotal <span id="invoice-subtotal">${aud(row.subtotal || 0)}</span></p>
+    <p class="quote-total">GST 10% <span id="invoice-gst">${aud(row.gst || 0)}</span></p>
+    <p class="quote-total">Total AUD <span id="invoice-total">${aud(row.total || 0)}</span></p>
   </div>`;
+}
+
+function readInvoiceLines() {
+  return Array.from(document.querySelectorAll('#invoice-lines tr[data-row]')).map(row => ({
+    id: row.dataset.id ? Number(row.dataset.id) : null,
+    part_number: row.querySelector('.inv-part').value,
+    part_name: row.querySelector('.inv-desc').value,
+    quantity: Number(row.querySelector('.inv-qty').value),
+    unit: row.querySelector('.inv-unit').value,
+    unit_price: Number(row.querySelector('.inv-price').value),
+    line_total: Costing.round2((Number(row.querySelector('.inv-qty').value) || 0) * (Number(row.querySelector('.inv-price').value) || 0)),
+  }));
+}
+
+function readInvoiceEditor() {
+  const invoice = state.invoice;
+  if (!invoice || invoiceIsLocked(invoice)) return;
+  const value = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+  invoice.due_date = value('invoice-due');
+  invoice.invoice_date = value('invoice-date');
+  invoice.discount_pct = Number(value('invoice-discount')) || 0;
+  invoice.delivery_terms = value('invoice-terms');
+  invoice.customer_po = value('invoice-po');
+  invoice.reference = value('invoice-reference');
+  invoice.billing_address = value('invoice-billing');
+  invoice.shipping_address = value('invoice-shipping');
+  invoice.notes = value('invoice-notes');
+  if (document.querySelector('#invoice-lines tr[data-row]')) invoice.lines = readInvoiceLines();
+}
+
+function refreshInvoiceTotals() {
+  let subtotal = 0;
+  document.querySelectorAll('#invoice-lines tr[data-row]').forEach(row => {
+    const qty = Number(row.querySelector('.inv-qty').value) || 0;
+    const price = Number(row.querySelector('.inv-price').value) || 0;
+    const total = Costing.round2(qty * price);
+    const cell = row.querySelector('.inv-line-total');
+    if (cell) cell.textContent = aud(total);
+    subtotal += total;
+  });
+  const discountPct = Number((document.getElementById('invoice-discount') || {}).value) || 0;
+  const discount = Costing.round2(subtotal * discountPct / 100);
+  const net = Costing.round2(subtotal - discount);
+  const gst = Costing.round2(net * 0.1);
+  const set = (id, amount) => { const el = document.getElementById(id); if (el) el.textContent = aud(amount); };
+  set('invoice-subtotal', subtotal);
+  set('invoice-gst', gst);
+  set('invoice-total', Costing.round2(net + gst));
 }
 
 async function saveInvoice() {
   const invoice = state.invoice;
   if (!invoice) return;
-  const lines = [];
-  document.querySelectorAll('.inv-line-date').forEach(input => {
-    lines.push({ id: Number(input.dataset.id), delivery_date: input.value });
-  });
-  state.invoice = await api('/invoices/' + invoice.id, {
-    method: 'PUT',
-    body: JSON.stringify({
-      status: document.getElementById('invoice-status').value,
-      paid_at: document.getElementById('invoice-paid').value,
-      due_date: document.getElementById('invoice-due').value,
-      discount_pct: Number(document.getElementById('invoice-discount').value) || 0,
-      delivery_terms: document.getElementById('invoice-terms').value,
-      reference: document.getElementById('invoice-reference').value,
-      billing_address: document.getElementById('invoice-billing').value,
-      shipping_address: document.getElementById('invoice-shipping').value,
-      lines,
-    }),
-  });
+  const statusValue = document.getElementById('invoice-status').value;
+  let paidAt = document.getElementById('invoice-paid').value;
+  if (statusValue !== 'paid') paidAt = '';
+  const payload = { status: statusValue, paid_at: paidAt };
+  if (!invoiceIsLocked(invoice)) {
+    readInvoiceEditor();
+    Object.assign(payload, {
+      due_date: invoice.due_date,
+      invoice_date: invoice.invoice_date,
+      discount_pct: invoice.discount_pct,
+      delivery_terms: invoice.delivery_terms,
+      customer_po: invoice.customer_po,
+      reference: invoice.reference,
+      billing_address: invoice.billing_address,
+      shipping_address: invoice.shipping_address,
+      notes: invoice.notes,
+      lines: readInvoiceLines(),
+    });
+  }
+  state.invoice = await api('/invoices/' + invoice.id, { method: 'PUT', body: JSON.stringify(payload) });
   renderInvoiceDetail(state.invoice);
   status('Saved ' + state.invoice.invoice_number);
 }
@@ -4343,10 +4435,6 @@ function readOpenPrintFields(kind) {
     set('invoice-reference', 'reference');
     set('invoice-billing', 'billing_address');
     set('invoice-shipping', 'shipping_address');
-    document.querySelectorAll('.inv-line-date').forEach(input => {
-      const line = (state.invoice.lines || []).find(row => row.id === Number(input.dataset.id));
-      if (line) line.delivery_date = input.value;
-    });
   }
 }
 
