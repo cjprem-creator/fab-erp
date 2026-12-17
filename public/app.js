@@ -526,7 +526,53 @@ function termsSelect(id, value) {
   return `<select id="${id}"><option value="">—</option>${extra}${options}</select>`;
 }
 
+const FLOOR_TILES = [
+  ['overdue', 'Overdue'],
+  ['due_today', 'Due today'],
+  ['due_week', 'Due this week'],
+  ['in_progress', 'In progress'],
+  ['not_started', 'Not started'],
+];
+
+function paintFloor(data) {
+  const quote = document.getElementById('floor-quote');
+  if (quote && data.quote) {
+    quote.querySelector('p').textContent = data.quote.text;
+    quote.querySelector('cite').textContent = data.quote.author;
+    quote.dataset.date = data.quote.date || data.today || '';
+  }
+  const tiles = document.getElementById('floor-tiles');
+  if (tiles) {
+    tiles.innerHTML = FLOOR_TILES.map(([key, label]) => `<button type="button" class="${key === 'overdue' ? 'overdue' : ''}" data-action="floor-filter" data-bucket="${key}"><strong>${esc((data.counts && data.counts[key]) || 0)}</strong>${esc(label)}</button>`).join('');
+  }
+  const table = document.getElementById('floor-works');
+  if (!table) return;
+  const body = table.querySelector('tbody');
+  body.innerHTML = (data.works || []).map(row => `<tr class="${row.overdue ? 'overdue' : ''}" data-action="open-floor-wo" data-id="${row.id}">
+      <td>${esc(row.number || '')}</td>
+      <td>${esc(row.part_number || '')}</td>
+      <td>${esc(row.part_name || '')}</td>
+      <td>${esc(row.quantity)}</td>
+      <td>${esc(row.finished_qty || 0)}</td>
+      <td>${esc(row.customer_number || '')}</td>
+      <td>${esc(row.customer_name || '')}</td>
+      <td>${esc(row.order_number || '')}</td>
+      <td>${esc(statusLabel(row.status))}</td>
+      <td>${esc(formatDateAU(row.due_date) || '—')}</td>
+    </tr>`).join('') || '<tr><td colspan="10">No open works orders</td></tr>';
+}
+
+async function loadFloor() {
+  try {
+    const data = await api('/dashboard');
+    state.floor = data;
+    paintFloor(data);
+  } catch (err) { /* the rest of the dashboard can still load */ }
+}
+
 async function loadDashboard() {
+  await loadFloor();
+  if (currentRole() === 'workshop') return;
   try {
     await loadRefs();
     const quotes = await api('/quotes');
@@ -2770,6 +2816,11 @@ async function onClick(event) {
     }
     if (action === 'print-record') { window.print(); return; }
     if (action === 'close-order') return navigate('#orders');
+    if (action === 'floor-filter') {
+      state.worksBucket = button.dataset.bucket;
+      return navigate('#works');
+    }
+    if (action === 'open-floor-wo') return navigate('#wo/' + button.dataset.id);
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
       const line = emptyOrderLine();
@@ -4454,8 +4505,27 @@ async function submitFlow(confirmed) {
   }
 }
 
+function floorBucket(row, bucket, today, weekEnd) {
+  if (!row || row.status === 'finished' || row.status === 'cancelled') return false;
+  const due = String(row.due_date || '').slice(0, 10);
+  if (bucket === 'overdue') return !!due && due < today;
+  if (bucket === 'due_today') return due === today;
+  if (bucket === 'due_week') return !!due && due > today && due <= weekEnd;
+  if (bucket === 'in_progress') return row.status === 'in_progress';
+  if (bucket === 'not_started') return row.status === 'not_started';
+  return false;
+}
+
 async function loadWorks() {
-  const rows = await api('/works-orders');
+  let rows = await api('/works-orders');
+  const bucket = state.worksBucket || '';
+  state.worksBucket = '';
+  if (bucket && state.floor && state.floor.today) {
+    const today = state.floor.today;
+    const end = state.floor.week_end;
+    rows = rows.filter(row => floorBucket(row, bucket, today, end));
+    status(FLOOR_TILES.find(item => item[0] === bucket)[1] + ' works orders');
+  }
   state.worksOrders = rows;
   mountRows(document.getElementById('works-table'), 'works', [
     { key: 'number', label: 'WO number', value: row => row.number || '' },
@@ -5593,6 +5663,11 @@ if (token) {
   });
   start.catch(() => {});
 }
+setInterval(() => {
+  const board = document.getElementById('dashboard');
+  if (!token || !board || board.classList.contains('hidden')) return;
+  loadFloor();
+}, 5 * 60 * 1000);
 window.addEventListener('hashchange', () => {
   if (!token) return;
   if (isEmbed()) openFromHash();
