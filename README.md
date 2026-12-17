@@ -59,6 +59,18 @@ DATABASE_URL=postgres://fab:fab@127.0.0.1:5432/fab node scripts/import-json.js d
 
 The import refuses to run when the database already has parts, customers or quotes.
 
+### Restore a backup
+
+An admin can download a consistent snapshot from `GET /api/admin/backup`. The file is gzipped JSON named `aprp-backup-YYYY-MM-DD-HHmm.json.gz` in Australia/Melbourne time. There is no restore button in the app.
+
+Restore into a database that has already had the schema created (`node server.js` once, or the same migrations). A freshly migrated database still has seed rows (company settings, delivery terms, quote-number settings, and an empty Xero row). Pass `--force` to replace those. The command refuses to write when any other backed-up table already has rows, unless you pass `--force`. It does not change `schema_migrations`.
+
+```bash
+DATABASE_URL=postgres://fab:fab@127.0.0.1:5432/fab_restore node scripts/restore-backup.js aprp-backup-2026-12-17-1807.json.gz --confirm --force
+```
+
+`--confirm` is required. Without `--force`, the command only runs when the data tables are empty.
+
 ## Drawings
 
 Drawings stay in Google Drive. A part stores the file name, a Drive URL, and the optional `G:\My Drive\...` location. Opening the link goes to Drive. There is no Drive API. DXF upload for an AP Laser estimate is parsed in memory and not stored.

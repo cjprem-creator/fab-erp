@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
+const zlib = require('zlib');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
 const documentLines = require('./lib/document-lines');
@@ -17,6 +18,7 @@ const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
 const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
 const xero = require('./lib/xero');
+const backup = require('./lib/backup');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1547,6 +1549,20 @@ app.delete('/api/saved-views/:id', authenticate, async (req, res) => {
     if (data.saved_views.length === before) throw records.httpError(404, 'View not found');
     res.json({ deleted: true });
   });
+});
+
+app.get('/api/admin/backup', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const snapshot = await backup.readSnapshot(store.getPool());
+    const name = backup.filename(new Date());
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + name + '"');
+    const gzip = zlib.createGzip();
+    gzip.pipe(res);
+    gzip.end(Buffer.from(JSON.stringify(snapshot)));
+  } catch (err) {
+    if (!res.headersSent) sendError(res, err);
+  }
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
