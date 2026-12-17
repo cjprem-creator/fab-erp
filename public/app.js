@@ -137,7 +137,8 @@ const MENU_ROLES = {
   dockets: ['admin', 'office', 'workshop'],
   invoices: ['admin', 'office'],
   stock: ['admin', 'office'],
-  procurement: ['admin', 'office'],
+  procurement: ['admin', 'office', 'workshop'],
+  bills: ['admin', 'office'],
   production: ['admin'],
   rates: ['admin'],
   company: ['admin'],
@@ -167,6 +168,8 @@ function applyRoleNav() {
   }
   const newOrder = document.getElementById('new-order');
   if (newOrder) newOrder.classList.toggle('hidden', role === 'workshop');
+  const newPo = document.getElementById('new-po');
+  if (newPo) newPo.classList.toggle('hidden', role === 'workshop');
 }
 
 function logout() {
@@ -217,7 +220,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'company', 'xero', 'users', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'bills', 'production', 'rates', 'company', 'xero', 'users', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -262,6 +265,7 @@ function showSection(id, options) {
     loadXero();
   }
   if (id === 'dashboard') loadDashboard();
+  if (id === 'bills') loadBills();
   if (id === 'orders') {
     if (!keep) { state.order = null; hideEl('order-editor'); }
     loadOrders();
@@ -365,6 +369,8 @@ function statusLabel(value) {
     sent: 'Sent',
     paid: 'Paid',
     unpaid: 'Unpaid',
+    partially_received: 'Partially received',
+    received: 'Received',
   };
   return labels[value] || value || '';
 }
@@ -461,7 +467,7 @@ function mountRows(table, moduleName, columns, rows, openHash) {
 
 const RECORD_SECTION = {
   order: 'orders', quote: 'quotes', part: 'parts', bom: 'parts', routing: 'parts',
-  customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices',
+  customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices', bill: 'bills',
   wo: 'works', docket: 'dockets', user: 'users',
 };
 
@@ -476,7 +482,7 @@ async function applyRoute() {
     return sectionAllowed('orders') ? openNewOrder() : showSection('dashboard');
   }
   if (hash === '#part/new') return sectionAllowed('parts') ? openNewPart() : showSection('dashboard');
-  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket|user)\/(\d+)$/);
+  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|bill|wo|docket|user)\/(\d+)$/);
   if (record) {
     if (!sectionAllowed(RECORD_SECTION[record[1]])) return showSection('dashboard');
     revealSection(RECORD_SECTION[record[1]]);
@@ -1911,10 +1917,16 @@ async function openRecordPage(kind, id) {
   }
   if (kind === 'po') {
     await ensureDeliveryTerms();
-    if (!state.purchaseOrders) await loadPOs();
-    const row = (state.purchaseOrders || []).find(item => String(item.id) === String(id));
-    if (!row) { status('Purchase order not found', true); return; }
+    const row = await api('/purchase-orders/' + id);
+    state.poDocument = row;
     renderPoDetail(row);
+    return;
+  }
+  if (kind === 'bill') {
+    const row = await api('/supplier-bills/' + id);
+    revealSection('bills');
+    setRecordMode('bills', true);
+    renderBillDetail(row);
     return;
   }
   if (kind === 'mo') {
@@ -2718,6 +2730,32 @@ async function onClick(event) {
       return;
     }
     if (action === 'save-po-terms') { await savePoTerms(); return; }
+    if (action === 'receive-goods') return openReceiptModal(null);
+    if (action === 'edit-receipt') {
+      const receipt = ((state.poDocument && state.poDocument.receipts) || []).find(row => String(row.id) === String(button.dataset.id));
+      if (receipt) {
+        state.flow = { kind: 'receipt', id: receipt.id, row_version: receipt.row_version };
+        openReceiptModal(receipt);
+        if (state.flow) state.flow.row_version = receipt.row_version;
+      }
+      return;
+    }
+    if (action === 'delete-receipt') {
+      if (!confirm('Delete this goods receipt?')) return;
+      await api('/goods-receipts/' + button.dataset.id, { method: 'DELETE' });
+      await reloadPo();
+      return;
+    }
+    if (action === 'save-receipt') { await saveReceipt(); return; }
+    if (action === 'create-bill') return openBillModal();
+    if (action === 'save-bill') { await saveBill(); return; }
+    if (action === 'send-bill-xero') { await sendBillToXero(button.dataset.id); return; }
+    if (action === 'add-doc-link') {
+      const host = document.getElementById('doc-links');
+      if (host) host.insertAdjacentHTML('beforeend', docLinkFields([{ name: '', drive_url: '' }]).replace('<button type="button" class="btn-small" data-action="add-doc-link">+ Document link</button>', ''));
+      return;
+    }
+    if (action === 'close-flow') { closeFlowModal(); return; }
     if (action === 'term-up' || action === 'term-down' || action === 'term-remove' || action === 'term-add') {
       editDeliveryTerms(action, button.dataset.index);
       return;
@@ -3588,6 +3626,8 @@ function editSupplier(id) {
   document.getElementById('sup-form-title').textContent = 'Edit supplier';
   document.getElementById('sup-number').textContent = row.number || '';
   fillPartyForm('sup', row);
+  const terms = document.getElementById('sup-payment_terms_days');
+  if (terms) terms.value = row && row.payment_terms_days != null ? row.payment_terms_days : '';
   document.getElementById('sup-name').focus();
   return true;
 }
@@ -3597,6 +3637,8 @@ async function addSupplier() {
   if (button) button.disabled = true;
   try {
     const data = readPartyFields('sup', SUPPLIER_FIELDS);
+    const terms = document.getElementById('sup-payment_terms_days');
+    if (terms) data.payment_terms_days = terms.value;
     const fields = customerFieldErrors(data);
     if (Object.keys(fields).length) {
       applyCustomerErrors('sup', fields, 'Please fix the highlighted fields.');
@@ -3813,18 +3855,270 @@ function renderPoDetail(row) {
   setRecordMode('procurement', true);
   hideEl('add-po-form');
   root.classList.remove('hidden');
-  const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
-  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${docActions('po')}</div>
-    <label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
-    <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>
-    <p>Supplier number ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
-    <p>Supplier name ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
-    <p>Status ${esc(row.status || '')}</p>
-    <p>Total ${aud(row.total || 0)}</p>
+  const floor = currentRole() === 'workshop';
+  const lines = (row.lines || []).map(line => `<tr>
+      <td>${line.stock_id ? recordAnchor('stock', line.stock_id, line.sku || '') : esc(line.sku || '')}</td>
+      <td>${esc(line.name || '')}</td>
+      <td>${esc(line.quantity)}</td>
+      <td>${esc(line.received || 0)}</td>
+      <td>${esc(line.outstanding == null ? line.quantity : line.outstanding)}</td>
+      ${floor ? '' : `<td class="right">${aud(line.unit_price || 0)}</td><td class="right">${aud(line.line_total || 0)}</td>`}
+    </tr>`).join('');
+  const receipts = (row.receipts || []).map(receipt => `<tr>
+      <td>${esc(receipt.number)}</td>
+      <td>${esc(formatDateAU(receipt.received_at) || '')}</td>
+      <td>${esc(receipt.received_by_name || '')}</td>
+      <td>${esc(receipt.quantity || 0)}</td>
+      <td>${esc(receipt.notes || '')}</td>
+      <td>${(receipt.files || []).map(file => `<a href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || 'Document')}</a>`).join('<br>')}</td>
+      <td>${floor ? '' : `<button type="button" class="btn-small" data-action="edit-receipt" data-id="${receipt.id}">Edit</button> <button type="button" class="btn-small btn-danger" data-action="delete-receipt" data-id="${receipt.id}">Delete</button>`}</td>
+    </tr>`).join('');
+  const bills = floor ? '' : `<h2>Supplier bills</h2>
+    <button type="button" data-action="create-bill">+ Supplier bill</button>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Supplier invoice</th><th>Invoice date</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th>Xero</th></tr></thead><tbody>
+      ${(row.bills || []).map(bill => `<tr data-open="#bill/${bill.id}">
+        <td><a href="#bill/${bill.id}">${esc(bill.number)}</a></td>
+        <td>${esc(bill.supplier_invoice_number || '')}</td>
+        <td>${esc(formatDateAU(bill.invoice_date) || '')}</td>
+        <td>${esc(formatDateAU(bill.due_date) || '')}</td>
+        <td>${aud(bill.total || 0)}</td>
+        <td>${aud(bill.amount_paid || 0)}</td>
+        <td>${esc(statusLabel(bill.status))}</td>
+        <td>${esc(bill.xero_label || bill.xero_status || 'Not sent')}${bill.last_error ? ' <span class="error">' + esc(bill.last_error) + '</span>' : ''}</td>
+      </tr>`).join('') || '<tr><td colspan="8">No bills yet</td></tr>'}
+    </tbody></table></div>`;
+  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${floor ? '' : docActions('po')}</div>
+    ${floor ? '' : `<label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
+    <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>`}
+    <p>Supplier number ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
+    <p>Supplier name ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
+    <p>Status ${esc(statusLabel(row.status || ''))}</p>
+    ${floor ? '' : `<p class="money">Total ${aud(row.total || 0)}</p>`}
     <p>Due ${esc(formatDateAU(row.expected_date) || '—')}</p>
-    <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
-    <ul>${lines || '<li>No material lines</li>'}</ul></div>`;
+    <h2>Lines</h2>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Material code</th><th>Description</th><th>Qty</th><th>Received</th><th>Outstanding</th>${floor ? '' : '<th>Unit price</th><th>Line total</th>'}</tr></thead><tbody>${lines || '<tr><td colspan="5">No lines</td></tr>'}</tbody></table></div>
+    <h2>Goods received</h2>
+    <button type="button" data-action="receive-goods">+ Goods received</button>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Date</th><th>Received by</th><th>Qty</th><th>Notes</th><th>Documents</th><th></th></tr></thead><tbody>${receipts || '<tr><td colspan="7">Nothing received yet</td></tr>'}</tbody></table></div>
+    ${bills}
+  </div>`;
   root.scrollIntoView({ block: 'start' });
+}
+
+function docLinkFields(files) {
+  const rows = (files && files.length ? files : [{ name: '', drive_url: '' }]).map((file, index) => `<div class="inline-row doc-link">
+      <label class="field"><span>Label</span><input class="doc-name" value="${esc(file.name || '')}"></label>
+      <label class="field"><span>Google Drive URL</span><input class="doc-url" value="${esc(file.drive_url || '')}" placeholder="https://drive.google.com/..."></label>
+    </div>`).join('');
+  return rows + '<button type="button" class="btn-small" data-action="add-doc-link">+ Document link</button>';
+}
+
+function readDocLinks() {
+  return Array.from(document.querySelectorAll('#flow-body .doc-link')).map(row => ({
+    name: row.querySelector('.doc-name').value,
+    drive_url: row.querySelector('.doc-url').value,
+  })).filter(row => row.drive_url.trim());
+}
+
+function openReceiptModal(receipt) {
+  const order = state.poDocument;
+  if (!order) return;
+  const received = new Map();
+  (order.receipts || []).forEach(row => {
+    if (receipt && row.id === receipt.id) return;
+    (row.lines || []).forEach(line => {
+      received.set(line.purchase_order_line_id, (received.get(line.purchase_order_line_id) || 0) + Number(line.quantity || 0));
+    });
+  });
+  const current = new Map((receipt && receipt.lines || []).map(line => [line.purchase_order_line_id, line.quantity]));
+  const rows = (order.lines || []).map(line => {
+    const outstanding = Math.max(0, Number(line.quantity || 0) - (received.get(line.id) || 0));
+    const value = current.has(line.id) ? current.get(line.id) : outstanding;
+    return `<tr data-line="${line.id}">
+      <td>${esc(line.sku || '')}</td>
+      <td>${esc(line.name || '')}</td>
+      <td>${esc(outstanding)}</td>
+      <td><input class="recv-qty" type="number" min="0" step="any" value="${esc(value)}"></td>
+    </tr>`;
+  }).join('');
+  state.flow = { kind: 'receipt', id: receipt && receipt.id };
+  openFlowModal(receipt ? 'Edit goods receipt' : 'Goods received', `
+    <label class="field"><span>Date</span><input id="grn-date" type="date" value="${esc((receipt && receipt.received_at) || todayInput())}"></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Material code</th><th>Description</th><th>Outstanding</th><th>Received qty</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <label class="field"><span>Notes</span><textarea id="grn-notes">${esc((receipt && receipt.notes) || '')}</textarea></label>
+    <h3>Documents</h3>
+    <p class="hint">Paste a Google Drive link. It opens in a new tab. Nothing is uploaded.</p>
+    <div id="doc-links">${docLinkFields(receipt && receipt.files)}</div>
+    <div class="row-actions"><button type="button" data-action="save-receipt">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Cancel</button></div>`);
+}
+
+function openBillModal() {
+  const order = state.poDocument;
+  if (!order || currentRole() === 'workshop') return;
+  const days = order.payment_terms_days;
+  const invoiceDate = todayInput();
+  let due = invoiceDate;
+  if (days != null && days !== '') {
+    const date = new Date(invoiceDate + 'T00:00:00');
+    date.setDate(date.getDate() + Number(days));
+    due = date.toISOString().slice(0, 10);
+  }
+  const rows = (order.lines || []).map(line => `<tr data-line="${line.id}">
+      <td>${esc(line.sku || '')}</td>
+      <td>${esc(line.name || '')}</td>
+      <td><input class="bill-qty" type="number" min="0" step="any" value="${esc(line.quantity)}"></td>
+      <td><input class="bill-price" type="number" min="0" step="0.01" value="${esc(line.unit_price || 0)}"></td>
+    </tr>`).join('');
+  state.flow = { kind: 'bill' };
+  openFlowModal('Supplier bill', `
+    <p>Supplier ${esc(order.supplier_number || '')} ${esc(order.supplier || '')}</p>
+    <label class="field"><span>Supplier invoice number</span><input id="bill-supplier-no" placeholder="As printed on the supplier invoice"></label>
+    <div class="inline-row">
+      <label class="field"><span>Invoice date</span><input id="bill-date" type="date" value="${esc(invoiceDate)}"></label>
+      <label class="field"><span>Due date</span><input id="bill-due" type="date" value="${esc(due)}"></label>
+    </div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Material code</th><th>Description</th><th>Qty</th><th>Unit price AUD</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">GST is 10%. The total includes GST.</p>
+    <label class="field"><span>Notes</span><textarea id="bill-notes"></textarea></label>
+    <h3>Documents</h3>
+    <div id="doc-links">${docLinkFields([])}</div>
+    <div class="row-actions"><button type="button" data-action="save-bill">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Cancel</button></div>`);
+}
+
+async function reloadPo(id) {
+  const row = await api('/purchase-orders/' + (id || (state.poDocument && state.poDocument.id)));
+  state.poDocument = row;
+  renderPoDetail(row);
+  return row;
+}
+
+async function saveReceipt() {
+  const order = state.poDocument;
+  if (!order) return;
+  const lines = Array.from(document.querySelectorAll('#flow-body tr[data-line]')).map(row => ({
+    purchase_order_line_id: Number(row.dataset.line),
+    quantity: Number(row.querySelector('.recv-qty').value) || 0,
+  }));
+  const body = {
+    received_at: document.getElementById('grn-date').value,
+    notes: document.getElementById('grn-notes').value,
+    lines,
+    files: readDocLinks(),
+    row_version: state.flow && state.flow.row_version,
+  };
+  try {
+    if (state.flow && state.flow.id) await api('/goods-receipts/' + state.flow.id, { method: 'PUT', body: JSON.stringify(body) });
+    else await api('/purchase-orders/' + order.id + '/receipts', { method: 'POST', body: JSON.stringify(body) });
+    closeFlowModal();
+    await reloadPo();
+    status('Goods receipt saved');
+  } catch (err) { status(err.message, true); }
+}
+
+async function saveBill() {
+  const order = state.poDocument;
+  if (!order) return;
+  const lines = Array.from(document.querySelectorAll('#flow-body tr[data-line]')).map(row => ({
+    purchase_order_line_id: Number(row.dataset.line),
+    quantity: Number(row.querySelector('.bill-qty').value) || 0,
+    unit_price: Number(row.querySelector('.bill-price').value) || 0,
+  }));
+  try {
+    const bill = await api('/purchase-orders/' + order.id + '/bills', {
+      method: 'POST',
+      body: JSON.stringify({
+        supplier_invoice_number: document.getElementById('bill-supplier-no').value,
+        invoice_date: document.getElementById('bill-date').value,
+        due_date: document.getElementById('bill-due').value,
+        notes: document.getElementById('bill-notes').value,
+        lines,
+        files: readDocLinks(),
+      }),
+    });
+    closeFlowModal();
+    await reloadPo();
+    status('Saved ' + bill.number);
+    renderBillDetail(bill);
+  } catch (err) { status(err.message, true); }
+}
+
+async function sendBillToXero(id) {
+  try {
+    const bill = await api('/supplier-bills/' + id + '/xero', { method: 'POST', body: '{}' });
+    if (state.poDocument && state.poDocument.id === bill.purchase_order_id) await reloadPo(bill.purchase_order_id);
+    renderBillDetail(bill);
+    status(bill.last_error ? bill.last_error : ('Draft bill sent to Xero — ' + (bill.xero_status || 'DRAFT')), !!bill.last_error);
+  } catch (err) { status(err.message, true); }
+}
+
+function renderBillDetail(bill) {
+  const root = document.getElementById('bill-detail');
+  if (!root || !bill) return;
+  state.bill = bill;
+  revealSection('bills');
+  setRecordMode('bills', true);
+  root.classList.remove('hidden');
+  const lines = (bill.lines || []).map(line => `<tr><td>${esc(line.sku || '')}</td><td>${esc(line.name || '')}</td><td>${esc(line.quantity)}</td><td>${aud(line.unit_price || 0)}</td><td>${aud(line.line_total || 0)}</td></tr>`).join('');
+  const files = (bill.files || []).map(file => `<a href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || 'Document')}</a>`).join('<br>');
+  root.innerHTML = `<div class="record-page">${auditNote(bill)}
+    <div class="row-actions"><h2 style="margin:0">${esc(bill.number)}</h2>
+      <button type="button" data-action="send-bill-xero" data-id="${bill.id}">Send to Xero as draft bill</button>
+    </div>
+    ${bill.last_error ? `<p class="error">${esc(bill.last_error)}</p>` : ''}
+    <p>Supplier invoice number ${esc(bill.supplier_invoice_number || '—')}</p>
+    <p>Supplier ${esc(bill.supplier_number || '')} ${esc(bill.supplier || '')}</p>
+    <p>Purchase order ${bill.purchase_order_id ? `<a href="#po/${bill.purchase_order_id}">${esc(bill.po_number || 'PO')}</a>` : '—'}</p>
+    <p>Invoice date ${esc(formatDateAU(bill.invoice_date) || '—')} · Due ${esc(formatDateAU(bill.due_date) || '—')}</p>
+    <p>Subtotal ${aud(bill.subtotal || 0)} · GST ${aud(bill.gst || 0)} · Total ${aud(bill.total || 0)} · Paid ${aud(bill.amount_paid || 0)}</p>
+    <p>Status ${esc(statusLabel(bill.status))} · Xero ${esc(bill.xero_label || bill.xero_status || 'Not sent')}</p>
+    <p>${files || ''}</p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Material code</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total</th></tr></thead><tbody>${lines}</tbody></table></div>
+  </div>`;
+  root.scrollIntoView({ block: 'start' });
+}
+
+async function loadBills() {
+  const rows = await api('/supplier-bills');
+  state.supplierBills = rows;
+  mountRows(document.getElementById('bills-table'), 'supplier-bills', [
+    { key: 'number', label: 'Number', value: row => row.number || '' },
+    { key: 'supplier_invoice_number', label: 'Supplier invoice', value: row => row.supplier_invoice_number || '' },
+    { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '' },
+    { key: 'supplier', label: 'Supplier name', value: row => row.supplier || '' },
+    { key: 'po_number', label: 'PO', value: row => row.po_number || '' },
+    { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
+    { key: 'due_date', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
+    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'amount_paid', label: 'Paid', type: 'number', value: row => aud(row.amount_paid || 0), sortValue: row => Number(row.amount_paid) || 0 },
+    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'xero', label: 'Xero', value: row => row.xero_label || row.xero_status || 'Not sent' },
+  ], rows, row => '#bill/' + row.id);
+}
+
+async function loadDocumentNumbers() {
+  try {
+    const row = await api('/document-numbers');
+    const grn = document.getElementById('grn-next');
+    const bil = document.getElementById('bil-next');
+    const hint = document.getElementById('doc-next');
+    if (grn) grn.value = row.grn.next;
+    if (bil) bil.value = row.bil.next;
+    if (hint) hint.textContent = 'Next goods receipt is ' + row.grn.prefix + String(row.grn.next).padStart(5, '0') + '. Next supplier bill is ' + row.bil.prefix + String(row.bil.next).padStart(5, '0') + '.';
+  } catch (err) { /* company page is admin only */ }
+}
+
+async function saveDocumentNumbers() {
+  try {
+    await api('/document-numbers', {
+      method: 'PUT',
+      body: JSON.stringify({
+        grn_start: Number(document.getElementById('grn-next').value),
+        bil_start: Number(document.getElementById('bil-next').value),
+      }),
+    });
+    await loadDocumentNumbers();
+    status('Numbers saved');
+  } catch (err) { status(err.message, true); }
 }
 
 async function showAddPO() {
@@ -5023,6 +5317,7 @@ async function savePoTerms() {
 async function loadCompany() {
   try {
     state.company = await api('/company');
+    loadDocumentNumbers();
     const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value || ''; };
     set('co-name', state.company.name);
     set('co-address', state.company.address);
@@ -5057,6 +5352,7 @@ async function saveCompany() {
       }),
     });
     state.company = saved;
+    await loadDocumentNumbers();
     status('Company details saved');
   } catch (err) { status(err.message, true); }
 }
@@ -5136,6 +5432,9 @@ async function loadXero() {
     document.getElementById('xero-auto').checked = !!row.auto_send;
     fillXeroSelect('xero-account', row.accounts, row.sales_account || '200', 'code', 'name');
     fillXeroSelect('xero-tax', row.tax_rates, row.tax_type || 'OUTPUT', 'tax_type', 'name');
+    const purchaseAccounts = (row.accounts || []).filter(account => /EXPENSE|DIRECTCOSTS/i.test(account.type || ''));
+    fillXeroSelect('xero-purchases', purchaseAccounts, row.purchases_account || '300', 'code', 'name');
+    fillXeroSelect('xero-purchases-tax', row.tax_rates, row.purchases_tax_type || 'INPUT', 'tax_type', 'name');
     const reconnect = document.getElementById('xero-reconnect');
     if (reconnect) {
       reconnect.textContent = row.needs_reconnect ? (row.last_error || 'Reconnect') : '';
@@ -5154,6 +5453,8 @@ function xeroPayload() {
     client_secret: document.getElementById('xero-client-secret').value,
     sales_account: document.getElementById('xero-account').value,
     tax_type: document.getElementById('xero-tax').value,
+    purchases_account: document.getElementById('xero-purchases') ? document.getElementById('xero-purchases').value : '',
+    purchases_tax_type: document.getElementById('xero-purchases-tax') ? document.getElementById('xero-purchases-tax').value : 'INPUT',
     auto_send: document.getElementById('xero-auto').checked,
   };
 }

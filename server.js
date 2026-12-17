@@ -20,6 +20,7 @@ const { normalizeCustomer, customerFieldErrors } = require('./public/customer-va
 const xero = require('./lib/xero');
 const backup = require('./lib/backup');
 const access = require('./lib/access');
+const receiving = require('./lib/receiving');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -199,7 +200,8 @@ async function pollXeroPayments() {
       await store.withData(async data => {
         xero.copyConnection(data.xero, job.settings);
         const paid = xero.applyRemoteInvoices(data.invoices || [], remote, () => Date.now());
-        updated = paid.length;
+        const paidBills = xero.applyRemoteBills(data.supplier_bills || [], remote, () => Date.now());
+        updated = paid.length + paidBills.length;
         paid.forEach(invoiceId => {
           const invoice = (data.invoices || []).find(row => row.id === invoiceId);
           const order = invoice && invoice.order_id && (data.orders || []).find(row => row.id === invoice.order_id);
@@ -732,7 +734,7 @@ app.post('/api/suppliers', authenticate, async (req, res) => {
   }
   await withDb(res, async (data, client) => {
     const number = await store.allocateSupplierNumber(client);
-    const supplier = Object.assign({ id: records.nextId(data.suppliers), number, created_at: new Date().toISOString() }, supplierData);
+    const supplier = Object.assign({ id: records.nextId(data.suppliers), number, created_at: new Date().toISOString() }, supplierData, { payment_terms_days: paymentTermsDays(req.body) });
     data.suppliers.push(supplier);
     res.json(supplier);
   });
@@ -751,6 +753,7 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
     if (!supplier) throw records.httpError(404, 'Supplier not found');
     records.assertFresh(supplier, req.body, 'supplier');
     Object.assign(supplier, supplierData);
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'payment_terms_days')) supplier.payment_terms_days = paymentTermsDays(req.body);
     records.bumpVersion(supplier);
     res.json(supplier);
   });
@@ -1487,22 +1490,82 @@ function buildPurchaseLines(data, bodyLines, supplierId) {
   });
 }
 
-function presentPurchaseOrder(data, order) {
+function paymentTermsDays(body) {
+  if (!body || body.payment_terms_days == null || body.payment_terms_days === '') return null;
+  const days = Number(body.payment_terms_days);
+  if (!Number.isInteger(days) || days < 0 || days > 3650) throw records.httpError(400, 'Payment terms must be a number of days');
+  return days;
+}
+
+function driveFiles(list, nextId) {
+  const rows = Array.isArray(list) ? list : [];
+  let id = nextId;
+  return rows.filter(row => row && String(row.drive_url || '').trim()).map(row => {
+    const url = String(row.drive_url).trim();
+    if (!/^https:\/\//i.test(url)) throw records.httpError(400, 'Document link must start with https://');
+    return { id: row.id || id++, name: String(row.name || '').trim() || 'Document', drive_url: url };
+  });
+}
+
+function userLabel(data, id) {
+  const user = (data.users || []).find(row => row.id === id);
+  return user ? (user.full_name || user.username || '') : '';
+}
+
+function refreshPurchaseStatus(data, order) {
+  const receipts = (data.goods_receipts || []).filter(row => row.purchase_order_id === order.id);
+  const view = { status: order.status, lines: (order.lines || []).map(line => ({ id: line.id, quantity: line.quantity })) };
+  receiving.rollupPurchaseOrder(view, receipts);
+  order.status = view.status;
+}
+
+function presentReceipt(data, receipt) {
+  const qty = receiving.round2((receipt.lines || []).reduce((sum, line) => sum + (Number(line.quantity) || 0), 0));
+  return records.attachAudit(data, Object.assign({}, receipt, {
+    received_by_name: userLabel(data, receipt.received_by),
+    quantity: qty,
+  }));
+}
+
+function presentBill(data, bill) {
+  const supplier = (data.suppliers || []).find(row => row.id === bill.supplier_id);
+  const order = (data.purchase_orders || []).find(row => row.id === bill.purchase_order_id);
+  return records.attachAudit(data, Object.assign({}, bill, {
+    supplier: supplier ? supplier.name : '',
+    supplier_number: supplier ? (supplier.number || '') : '',
+    po_number: order ? (order.po_number || '') : '',
+    xero_label: xero.xeroLabel(bill),
+  }));
+}
+
+function presentPurchaseOrder(data, order, role) {
   const supplier = data.suppliers.find(row => row.id === order.supplier_id);
-  const lines = order.lines || [];
-  const advice = poCheaperHints(data, lines, order.supplier_id);
-  return Object.assign({}, order, {
+  const receipts = (data.goods_receipts || []).filter(row => row.purchase_order_id === order.id);
+  const view = JSON.parse(JSON.stringify(order));
+  receiving.rollupPurchaseOrder(view, receipts);
+  const advice = poCheaperHints(data, view.lines || [], order.supplier_id);
+  const body = Object.assign(view, {
     supplier: supplier ? supplier.name : (order.supplier || ''),
     supplier_number: supplier ? supplier.number : '',
-    lines,
+    payment_terms_days: supplier ? supplier.payment_terms_days : null,
+    lines: view.lines,
     groups: advice.groups,
     cheaper: advice.cheaper,
+    receipts: receipts.map(row => presentReceipt(data, row)),
   });
+  if (role === 'workshop') {
+    delete body.groups;
+    delete body.cheaper;
+    delete body.total;
+  } else {
+    body.bills = (data.supplier_bills || []).filter(row => row.purchase_order_id === order.id).map(row => presentBill(data, row));
+  }
+  return records.attachAudit(data, body);
 }
 
 app.get('/api/purchase-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.purchase_orders.map(order => presentPurchaseOrder(data, order)));
+    res.json(data.purchase_orders.map(order => presentPurchaseOrder(data, order, req.user.role)));
   });
 });
 
@@ -1518,6 +1581,14 @@ app.put('/api/purchase-orders/:id', authenticate, async (req, res) => {
 app.get('/api/purchase-orders/lines', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(documentLines.purchaseLineRows(data));
+  });
+});
+
+app.get('/api/purchase-orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
+    if (!order) throw records.httpError(404, 'Purchase order not found');
+    res.json(presentPurchaseOrder(data, order, req.user.role));
   });
 });
 
@@ -1550,8 +1621,251 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
       created_at: new Date().toISOString(),
     };
     data.purchase_orders.push(order);
-    res.json(presentPurchaseOrder(data, order));
+    res.json(presentPurchaseOrder(data, order, req.user.role));
   });
+});
+
+function receiptLines(order, body) {
+  const requested = Array.isArray(body.lines) ? body.lines : [];
+  const chosen = requested.filter(line => Number(line.quantity) > 0);
+  if (!chosen.length) throw records.httpError(400, 'Enter a quantity received');
+  return chosen.map(line => {
+    const item = (order.lines || []).find(row => row.id === Number(line.purchase_order_line_id));
+    if (!item) throw records.httpError(400, 'Purchase order line not found');
+    return {
+      id: line.id || null,
+      purchase_order_line_id: item.id,
+      stock_id: item.stock_id || null,
+      quantity: Number(line.quantity),
+    };
+  });
+}
+
+function assignLineIds(rows, existing) {
+  let next = records.nextId(existing);
+  return rows.map((row, index) => ({
+    id: row.id || next++,
+    line_no: index,
+    purchase_order_line_id: row.purchase_order_line_id || null,
+    stock_id: row.stock_id || null,
+    quantity: row.quantity || 0,
+    sku: row.sku || '',
+    name: row.name || '',
+    unit_price: row.unit_price || 0,
+    line_total: row.line_total || 0,
+  }));
+}
+
+app.post('/api/purchase-orders/:id/receipts', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
+    if (!order) throw records.httpError(404, 'Purchase order not found');
+    const body = req.body || {};
+    const lines = assignLineIds(receiptLines(order, body).map(line => ({ ...line, id: null })), (data.goods_receipts || []).flatMap(row => row.lines || []));
+    const files = driveFiles(body.files, records.nextId((data.goods_receipts || []).flatMap(row => row.files || [])));
+    const receipt = {
+      id: records.nextId(data.goods_receipts),
+      number: await store.allocateGoodsReceiptNumber(client),
+      purchase_order_id: order.id,
+      received_at: body.received_at || new Date().toISOString().slice(0, 10),
+      received_by: req.user.id,
+      notes: String(body.notes || ''),
+      created_at: new Date().toISOString(),
+      lines,
+      files,
+    };
+    data.goods_receipts.push(receipt);
+    refreshPurchaseStatus(data, order);
+    res.json(presentReceipt(data, receipt));
+  });
+});
+
+app.put('/api/goods-receipts/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const receipt = (data.goods_receipts || []).find(row => row.id === Number(req.params.id));
+    if (!receipt) throw records.httpError(404, 'Goods receipt not found');
+    const order = (data.purchase_orders || []).find(row => row.id === receipt.purchase_order_id);
+    if (!order) throw records.httpError(404, 'Purchase order not found');
+    const body = req.body || {};
+    records.assertFresh(receipt, body, 'goods receipt');
+    if (body.received_at != null) receipt.received_at = String(body.received_at);
+    if (body.notes != null) receipt.notes = String(body.notes);
+    if (body.lines) receipt.lines = assignLineIds(receiptLines(order, body), (data.goods_receipts || []).flatMap(row => row.lines || []));
+    if (body.files) receipt.files = driveFiles(body.files, records.nextId((data.goods_receipts || []).flatMap(row => row.files || [])));
+    receipt.updated_at = new Date().toISOString();
+    records.bumpVersion(receipt);
+    refreshPurchaseStatus(data, order);
+    res.json(presentReceipt(data, receipt));
+  });
+});
+
+app.delete('/api/goods-receipts/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const index = (data.goods_receipts || []).findIndex(row => row.id === Number(req.params.id));
+    if (index < 0) throw records.httpError(404, 'Goods receipt not found');
+    const [receipt] = data.goods_receipts.splice(index, 1);
+    const order = (data.purchase_orders || []).find(row => row.id === receipt.purchase_order_id);
+    if (order) refreshPurchaseStatus(data, order);
+    res.json({ ok: true });
+  });
+});
+
+function billLinesFrom(order, body) {
+  const requested = Array.isArray(body.lines) && body.lines.length ? body.lines : (order.lines || []).map(line => ({
+    purchase_order_line_id: line.id,
+    quantity: line.quantity,
+    unit_price: line.unit_price,
+  }));
+  return requested.map(line => {
+    const item = line.purchase_order_line_id
+      ? (order.lines || []).find(row => row.id === Number(line.purchase_order_line_id))
+      : null;
+    const quantity = Number(line.quantity);
+    const unit = line.unit_price == null || line.unit_price === '' ? (item ? item.unit_price : 0) : Number(line.unit_price);
+    if (!(quantity > 0)) return null;
+    return {
+      purchase_order_line_id: item ? item.id : (line.purchase_order_line_id || null),
+      stock_id: item ? item.stock_id : (line.stock_id || null),
+      sku: item ? (item.sku || '') : (line.sku || ''),
+      name: item ? (item.name || '') : (line.name || ''),
+      quantity,
+      unit_price: Number(unit) || 0,
+    };
+  }).filter(Boolean);
+}
+
+app.get('/api/supplier-bills', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.supplier_bills || []).map(bill => presentBill(data, bill)));
+  });
+});
+
+app.get('/api/supplier-bills/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const bill = (data.supplier_bills || []).find(row => row.id === Number(req.params.id));
+    if (!bill) throw records.httpError(404, 'Supplier bill not found');
+    res.json(presentBill(data, bill));
+  });
+});
+
+app.post('/api/purchase-orders/:id/bills', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
+    if (!order) throw records.httpError(404, 'Purchase order not found');
+    const body = req.body || {};
+    const supplier = (data.suppliers || []).find(row => row.id === (body.supplier_id ? Number(body.supplier_id) : order.supplier_id));
+    const lines = assignLineIds(billLinesFrom(order, body), (data.supplier_bills || []).flatMap(row => row.lines || []));
+    if (!lines.length) throw records.httpError(400, 'Add at least one bill line');
+    const totals = receiving.billTotals(lines);
+    const invoiceDate = body.invoice_date || new Date().toISOString().slice(0, 10);
+    const bill = {
+      id: records.nextId(data.supplier_bills),
+      number: await store.allocateSupplierBillNumber(client),
+      purchase_order_id: order.id,
+      supplier_id: supplier ? supplier.id : order.supplier_id,
+      supplier_invoice_number: String(body.supplier_invoice_number || '').trim(),
+      invoice_date: invoiceDate,
+      due_date: body.due_date || receiving.dueDate(invoiceDate, supplier && supplier.payment_terms_days),
+      notes: String(body.notes || ''),
+      status: 'draft',
+      amount_paid: 0,
+      xero_bill_id: '',
+      xero_status: '',
+      last_synced_at: '',
+      last_error: '',
+      created_at: new Date().toISOString(),
+      lines,
+      files: driveFiles(body.files, records.nextId((data.supplier_bills || []).flatMap(row => row.files || []))),
+      ...totals,
+    };
+    data.supplier_bills.push(bill);
+    res.json(presentBill(data, bill));
+  });
+});
+
+app.put('/api/supplier-bills/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const bill = (data.supplier_bills || []).find(row => row.id === Number(req.params.id));
+    if (!bill) throw records.httpError(404, 'Supplier bill not found');
+    const body = req.body || {};
+    records.assertFresh(bill, body, 'supplier bill');
+    const order = (data.purchase_orders || []).find(row => row.id === bill.purchase_order_id) || { lines: [] };
+    if (body.supplier_invoice_number != null) bill.supplier_invoice_number = String(body.supplier_invoice_number).trim();
+    if (body.invoice_date != null) bill.invoice_date = String(body.invoice_date);
+    if (body.due_date != null) bill.due_date = String(body.due_date);
+    if (body.notes != null) bill.notes = String(body.notes);
+    if (body.lines) {
+      bill.lines = assignLineIds(billLinesFrom(order, body), (data.supplier_bills || []).flatMap(row => row.lines || []));
+      Object.assign(bill, receiving.billTotals(bill.lines));
+    }
+    if (body.files) bill.files = driveFiles(body.files, records.nextId((data.supplier_bills || []).flatMap(row => row.files || [])));
+    bill.updated_at = new Date().toISOString();
+    records.bumpVersion(bill);
+    res.json(presentBill(data, bill));
+  });
+});
+
+app.post('/api/supplier-bills/:id/xero', authenticate, async (req, res) => {
+  let job = null;
+  await store.withData(async data => {
+    const bill = (data.supplier_bills || []).find(row => row.id === Number(req.params.id));
+    if (!bill) throw records.httpError(404, 'Supplier bill not found');
+    if (!String(bill.supplier_invoice_number || '').trim()) throw records.httpError(400, 'Enter the supplier invoice number before sending this bill to Xero.');
+    const supplier = (data.suppliers || []).find(row => row.id === bill.supplier_id) || {};
+    job = { settings: xero.clone(data.xero), bill: xero.clone(bill), supplier: xero.clone(supplier) };
+  });
+  try {
+    const result = await xero.pushBill(xeroIo, job.settings, job.bill, job.supplier);
+    await store.withData(async data => {
+      xero.copyConnection(data.xero, job.settings);
+      const bill = (data.supplier_bills || []).find(row => row.id === Number(req.params.id));
+      const supplier = bill && (data.suppliers || []).find(row => row.id === bill.supplier_id);
+      if (!bill) return;
+      bill.xero_bill_id = result.xero_bill_id || bill.xero_bill_id || '';
+      bill.xero_status = result.xero_status || '';
+      bill.last_error = result.last_error || '';
+      if (result.last_synced_at) bill.last_synced_at = result.last_synced_at;
+      if (supplier && result.xero_contact_id) supplier.xero_contact_id = result.xero_contact_id;
+      if (result.paid && bill.status !== 'paid') bill.status = 'paid';
+      res.json(presentBill(data, bill));
+    });
+  } catch (err) {
+    await store.withData(async data => {
+      xero.copyConnection(data.xero, job.settings);
+      const bill = (data.supplier_bills || []).find(row => row.id === Number(req.params.id));
+      if (!bill) return;
+      bill.last_error = err && err.message ? err.message : 'Xero sync failed';
+      if (bill.xero_status !== 'AUTHORISED' && bill.xero_status !== 'PAID') bill.xero_status = 'ERROR';
+    });
+    sendError(res, err);
+  }
+});
+
+app.get('/api/document-numbers', authenticate, requireAdmin, async (req, res) => {
+  try {
+    const grn = await store.previewSeries(store.getPool(), 'receipt');
+    const bil = await store.previewSeries(store.getPool(), 'bill');
+    res.json({ grn, bil });
+  } catch (err) { sendError(res, err); }
+});
+
+app.put('/api/document-numbers', authenticate, requireAdmin, async (req, res) => {
+  const client = await store.getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const body = req.body || {};
+    if (body.grn_start != null) await store.saveSeriesStart(client, 'receipt', Number(body.grn_start));
+    if (body.bil_start != null) await store.saveSeriesStart(client, 'bill', Number(body.bil_start));
+    const grn = await store.previewSeries(client, 'receipt');
+    const bil = await store.previewSeries(client, 'bill');
+    await client.query('COMMIT');
+    res.json({ grn, bil });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (rollbackErr) { /* ignore */ }
+    sendError(res, err);
+  } finally {
+    client.release();
+  }
 });
 
 function materialsForPart(data, partId) {

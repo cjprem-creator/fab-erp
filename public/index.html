@@ -38,6 +38,7 @@
         <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
         <li data-menu="stock"><a href="#stock">Stock</a></li>
         <li data-menu="procurement"><a href="#procurement">Procurement</a></li>
+        <li data-menu="bills"><a href="#bills">Supplier bills</a></li>
         <li data-menu="production"><a href="#production">Production</a></li>
         <li data-menu="rates"><a href="#rates">Rates</a></li>
         <li data-menu="company"><a href="#company">Company</a></li>
@@ -107,6 +108,7 @@
           <label class="field"><span class="field-label">Email</span><input id="sup-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="sup-email-error"></span></label>
           <label class="field"><span class="field-label">Sales person</span><input id="sup-sales_name" placeholder="Sales person"><span class="field-error" id="sup-sales_name-error"></span></label>
           <label class="field"><span class="field-label">Sales email</span><input id="sup-sales_email" type="email" placeholder="Sales email"><span class="field-error" id="sup-sales_email-error"></span></label>
+          <label class="field"><span class="field-label">Payment terms (days)</span><input id="sup-payment_terms_days" type="number" min="0" step="1" placeholder="Days until a bill is due"></label>
           <label class="field"><span class="field-label">Phone</span><input id="sup-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="sup-phone-error"></span></label>
           <label class="field"><span class="field-label">Address</span><input id="sup-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="sup-address-error"></span></label>
           <label class="field"><span class="field-label">Notes</span><input id="sup-notes" placeholder="Notes"><span class="field-error" id="sup-notes-error"></span></label>
@@ -220,7 +222,7 @@
       </section>
       <section id="procurement" class="section hidden">
         <h1>Procurement</h1>
-        <button onclick="showAddPO()">+ New PO</button>
+        <button type="button" id="new-po" onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden form-box">
           <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
           <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
@@ -236,6 +238,13 @@
         <div class="table-scroll">
           <table id="po-table"><thead><tr><th>#</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
         </div>
+      </section>
+      <section id="bills" class="section hidden">
+        <h1>Supplier bills</h1>
+        <div class="table-scroll">
+          <table id="bills-table"><thead><tr><th>Number</th><th>Supplier invoice</th><th>Supplier</th><th>PO</th><th>Invoice date</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th>Xero</th></tr></thead><tbody></tbody></table>
+        </div>
+        <div id="bill-detail" class="hidden"></div>
       </section>
       <section id="production" class="section hidden">
         <h1>Production</h1>
@@ -284,6 +293,14 @@
           <label class="field"><span>Trading terms line</span><textarea id="co-terms"></textarea></label>
           <label class="field"><span>Thank-you line</span><textarea id="co-thanks"></textarea></label>
           <button type="button" onclick="saveCompany()">Save</button>
+          <h2>Goods receipt and bill numbers</h2>
+          <p class="hint">New numbers are the prefix plus the next number, with no dash. GRN00001 and BIL00001 are the first. A number already used is never reused.</p>
+          <div class="inline-row">
+            <label class="field"><span>Next goods receipt</span><input id="grn-next" type="number" min="1" step="1"></label>
+            <label class="field"><span>Next supplier bill</span><input id="bil-next" type="number" min="1" step="1"></label>
+            <button type="button" onclick="saveDocumentNumbers()">Save numbers</button>
+          </div>
+          <p class="hint" id="doc-next"></p>
         </div>
         <h2>Delivery terms</h2>
         <p class="hint">These options appear in the Delivery terms dropdown on quotes, orders, purchase orders, delivery dockets and invoices. Removing an option does not change documents that already use it.</p>
@@ -308,6 +325,9 @@
           <p id="xero-org" class="hint"></p>
           <label class="field"><span>Sales account</span><select id="xero-account"></select></label>
           <label class="field"><span>Tax type</span><select id="xero-tax"></select></label>
+          <label class="field"><span>Purchases account</span><select id="xero-purchases"></select></label>
+          <p class="hint">Expense and direct-cost accounts. MATERIAL COST is used when Xero has that account, otherwise 300.</p>
+          <label class="field"><span>Tax on purchases</span><select id="xero-purchases-tax"></select></label>
           <label class="field"><span>Auto-send invoices to Xero</span><input id="xero-auto" type="checkbox"></label>
           <p id="xero-message" class="error"></p>
           <div class="row-actions">
