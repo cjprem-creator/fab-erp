@@ -1328,4 +1328,143 @@ test('delivery terms are a managed list and a document keeps a removed value', a
   assert.equal(po.data.delivery_terms, 'Courier - freight extra');
 });
 
+test('saves update only the edited records and reject a stale version', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'persist.js'), 'utf8');
+  assert.equal(source.includes('DELETE FROM'), false);
+  const diff = fs.readFileSync(path.join(__dirname, '..', 'lib', 'save-diff.js'), 'utf8');
+  assert.match(diff, /DELETE FROM ' \+ table\.name \+ ' WHERE /);
+
+  const { store } = require('../server');
+  const records = require('../lib/records');
+  const names = await store.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`);
+  const tables = names.rows.map(row => row.table_name);
+  function sortValue(value) {
+    if (value instanceof Date) return value.toISOString();
+    if (Array.isArray(value)) return value.map(sortValue);
+    if (value && typeof value === 'object') {
+      const out = {};
+      Object.keys(value).sort().forEach(key => { out[key] = sortValue(value[key]); });
+      return out;
+    }
+    return value;
+  }
+  async function snap() {
+    const out = {};
+    for (const table of tables) {
+      const rows = await store.query('SELECT * FROM ' + table);
+      out[table] = rows.rows.map(sortValue);
+    }
+    return out;
+  }
+  const before = await snap();
+  const edited = {};
+  await store.withData(async data => {
+    const customer = data.customers[0];
+    customer.notes = (customer.notes || '') + ' edited';
+    records.bumpVersion(customer);
+    edited.customers = customer.id;
+    const part = data.parts[0];
+    part.name = part.name + ' edited';
+    records.bumpVersion(part);
+    edited.parts = part.id;
+    const bom = data.boms.find(row => row.id === part.bom_id);
+    bom.name = bom.name + ' edited';
+    records.bumpVersion(bom);
+    if (bom.lines[0]) bom.lines[0].notes = (bom.lines[0].notes || '') + ' edited';
+    edited.boms = bom.id;
+    const routing = data.routings.find(row => row.id === part.routing_id);
+    routing.name = routing.name + ' edited';
+    records.bumpVersion(routing);
+    if (routing.lines[0]) routing.lines[0].description = (routing.lines[0].description || '') + ' edited';
+    edited.routings = routing.id;
+    const quote = data.quotes[0];
+    quote.notes = (quote.notes || '') + ' edited';
+    records.bumpVersion(quote);
+    edited.quotes = quote.id;
+    const order = data.orders[0];
+    order.notes = (order.notes || '') + ' edited';
+    records.bumpVersion(order);
+    edited.orders = order.id;
+    const invoice = data.invoices[0];
+    invoice.notes = (invoice.notes || '') + ' edited';
+    records.bumpVersion(invoice);
+    edited.invoices = invoice.id;
+    const po = data.purchase_orders[0];
+    po.notes = (po.notes || '') + ' edited';
+    records.bumpVersion(po);
+    edited.purchase_orders = po.id;
+    const docket = data.delivery_dockets[0];
+    docket.notes = (docket.notes || '') + ' edited';
+    records.bumpVersion(docket);
+    edited.delivery_dockets = docket.id;
+  });
+  const after = await snap();
+  const childOf = {
+    quote_items: ['quote_id', edited.quotes],
+    order_items: ['order_id', edited.orders],
+    order_po_files: ['order_id', edited.orders],
+    invoice_lines: ['invoice_id', edited.invoices],
+    invoice_dockets: ['invoice_id', edited.invoices],
+    delivery_docket_lines: ['docket_id', edited.delivery_dockets],
+    purchase_order_lines: ['purchase_order_id', edited.purchase_orders],
+    bom_lines: ['bom_id', edited.boms],
+    routing_lines: ['routing_id', edited.routings],
+    part_prices: ['part_id', edited.parts],
+    part_files: ['part_id', edited.parts],
+  };
+  function touched(table, row) {
+    if (edited[table] != null && String(row.id) === String(edited[table])) return true;
+    const child = childOf[table];
+    if (child && String(row[child[0]]) === String(child[1])) return true;
+    if (table === 'document_versions') {
+      if (row.doc_type === 'bom' && String(row.doc_id) === String(edited.boms)) return true;
+      if (row.doc_type === 'routing' && String(row.doc_id) === String(edited.routings)) return true;
+    }
+    return false;
+  }
+  function rowKey(table, row) {
+    if (table === 'schema_migrations') return row.version;
+    if (row.key != null && row.id == null) return table + ':' + row.key;
+    if (table === 'invoice_dockets') return row.invoice_id + ':' + row.docket_id;
+    if (table === 'part_files') return row.part_id + ':' + row.id;
+    if (table === 'bom_lines') return row.bom_id + ':' + row.id;
+    if (table === 'routing_lines') return row.routing_id + ':' + row.id;
+    if (table === 'document_versions') return row.doc_type + ':' + row.doc_id + ':' + row.version_no;
+    return String(row.id);
+  }
+  for (const table of tables) {
+    assert.ok(after[table].length >= before[table].length, table + ' count dropped');
+    const afterByKey = new Map(after[table].map(row => [rowKey(table, row), row]));
+    for (const row of before[table]) {
+      if (touched(table, row)) continue;
+      const found = afterByKey.get(rowKey(table, row));
+      assert.ok(found, table + ' lost a row');
+      assert.deepEqual(found, row, table + ' ' + rowKey(table, row));
+    }
+  }
+  const numbers = await store.query('SELECT quote_number FROM quotes ORDER BY id');
+  const previousNumbers = before.quotes.map(row => row.quote_number).sort();
+  assert.deepEqual(numbers.rows.map(row => row.quote_number).sort(), previousNumbers);
+
+  const current = await store.query('SELECT row_version, notes FROM quotes WHERE id = $1', [edited.quotes]);
+  await assert.rejects(() => store.withData(async data => {
+    const quote = data.quotes.find(row => row.id === edited.quotes);
+    records.assertFresh(quote, { row_version: current.rows[0].row_version - 1 }, 'quote');
+  }), /another tab/);
+  const unchanged = await store.query('SELECT notes FROM quotes WHERE id = $1', [edited.quotes]);
+  assert.equal(unchanged.rows[0].notes, current.rows[0].notes);
+
+  await assert.rejects(() => store.withData(async (data, client) => {
+    const beforeState = JSON.parse(JSON.stringify(data));
+    const stale = beforeState.quotes.find(row => row.id === edited.quotes);
+    stale.row_version = 1;
+    const quote = data.quotes.find(row => row.id === edited.quotes);
+    quote.notes = quote.notes + ' stale';
+    quote.row_version = 2;
+    await store.saveChanges(client, beforeState, data);
+  }), /another tab/);
+});
+
 });

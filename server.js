@@ -545,7 +545,9 @@ app.put('/api/customers/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const customer = data.customers.find(row => row.id === parseInt(req.params.id, 10));
     if (!customer) throw records.httpError(404, 'Customer not found');
+    records.assertFresh(customer, req.body, 'customer');
     Object.assign(customer, customerData);
+    records.bumpVersion(customer);
     res.json(customer);
   });
 });
@@ -583,7 +585,9 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const supplier = data.suppliers.find(row => row.id === parseInt(req.params.id, 10));
     if (!supplier) throw records.httpError(404, 'Supplier not found');
+    records.assertFresh(supplier, req.body, 'supplier');
     Object.assign(supplier, supplierData);
+    records.bumpVersion(supplier);
     res.json(supplier);
   });
 });
@@ -618,6 +622,7 @@ app.put('/api/parts/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const existing = data.parts.find(row => row.id === parseInt(req.params.id, 10));
     if (!existing) throw records.httpError(404, 'Part not found');
+    records.assertFresh(existing, req.body, 'part');
     const part = records.upsertPart(data, Object.assign({}, req.body, { part_id: existing.id }), req.user.username);
     res.json(records.presentPart(data, part));
   });
