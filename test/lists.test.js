@@ -55,6 +55,17 @@ test('an old combined customer column becomes number or name', () => {
   assert.equal(nameView.sortKey, 'supplier_name');
 });
 
+test('an old combined part column becomes number or description', () => {
+  const columns = [{ key: 'part_number' }, { key: 'description' }];
+  const numbered = Lists.adaptSettings({ filters: { part: 'AP04656' }, sortKey: 'part', hidden: ['lines'] }, columns);
+  assert.equal(numbered.filters.part_number, 'AP04656');
+  assert.equal(numbered.sortKey, 'part_number');
+  assert.deepEqual(numbered.hidden, ['part_number', 'description']);
+  const described = Lists.adaptSettings({ filters: { lines: 'Gate bracket' }, sortKey: 'product' }, columns);
+  assert.equal(described.filters.description, 'Gate bracket');
+  assert.equal(described.sortKey, 'part_number');
+});
+
 test('a second click of the same key is described as descending', () => {
   const matched = Lists.apply(rows, columns, { sortKey: 'number', sortDir: 'desc' });
   assert.equal(matched[0].number, 'SO04000');

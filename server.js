@@ -924,7 +924,7 @@ app.post('/api/manufacturing-orders', authenticate, async (req, res) => {
     let linkedPart = null;
     if (part_id) {
       linkedPart = data.parts.find(row => row.id === Number(part_id));
-      if (linkedPart && !productName) productName = linkedPart.number + ' ' + linkedPart.name;
+      if (linkedPart && !productName) productName = linkedPart.name || '';
     }
     data.manufacturing_orders.push({
       id, mo_number, product: productName, quantity: Number(quantity) || 1, status: 'planned',

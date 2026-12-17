@@ -23,11 +23,15 @@
     let choosing = false;
 
     host.innerHTML = `<div class="typeahead">
-      <input type="text" class="typeahead-input" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="${esc(opts.placeholder || 'Type to search')}" value="${esc(label)}">
+      <div class="typeahead-row">
+        <input type="text" class="typeahead-input" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="${esc(opts.placeholder || 'Type to search')}" value="${esc(label)}">
+        <span class="typeahead-desc">${esc(opts.description || '')}</span>
+      </div>
       ${hiddenId ? `<input type="hidden" id="${esc(hiddenId)}" value="${esc(value)}">` : ''}
       <ul class="typeahead-menu hidden" role="listbox"></ul>
     </div>`;
     const input = host.querySelector('.typeahead-input');
+    const descEl = host.querySelector('.typeahead-desc');
     const hidden = hiddenId ? host.querySelector('input[type="hidden"]') : null;
     const menu = host.querySelector('.typeahead-menu');
 
@@ -66,7 +70,10 @@
       if (!items.length) rows.push('<li class="typeahead-empty">No matches</li>');
       items.forEach((item, index) => {
         const selected = active === index + itemOffset();
-        rows.push(`<li role="option" data-index="${index}" class="${selected ? 'active' : ''}" aria-selected="${selected ? 'true' : 'false'}">${esc(item.label)}</li>`);
+        const body = item.description
+          ? `<span class="ta-number">${esc(item.number || item.label)}</span><span class="ta-desc">${esc(item.description)}</span>`
+          : esc(item.label);
+        rows.push(`<li role="option" data-index="${index}" class="${selected ? 'active' : ''}" aria-selected="${selected ? 'true' : 'false'}">${body}</li>`);
       });
       menu.innerHTML = rows.join('');
       setExpanded(true);
@@ -88,10 +95,11 @@
     function commit(item) {
       choosing = true;
       value = item ? String(item.id) : '';
-      label = item ? item.label : '';
+      label = item ? (item.number || item.label) : '';
       host.dataset.value = value;
       if (hidden) hidden.value = value;
       input.value = label;
+      if (descEl) descEl.textContent = item && item.description ? item.description : '';
       close();
       if (opts.onPick) opts.onPick(item);
       choosing = false;
@@ -171,12 +179,13 @@
     window.addEventListener('resize', () => { if (open) place(); });
 
     host._typeahead = {
-      set(nextValue, nextLabel) {
+      set(nextValue, nextLabel, nextDescription) {
         value = nextValue == null ? '' : String(nextValue);
         label = nextLabel || '';
         host.dataset.value = value;
         if (hidden) hidden.value = value;
         input.value = label;
+        if (descEl && arguments.length >= 3) descEl.textContent = nextDescription || '';
       },
     };
     return host._typeahead;

@@ -342,11 +342,11 @@ function recordLabel(kind, id) {
   }
   if (kind === 'part') {
     const row = state.parts.find(item => item.id === numId);
-    return row ? (row.number + ' ' + row.name).trim() : '';
+    return row ? (row.number || '') : '';
   }
   if (kind === 'stock') {
     const row = state.stock.find(item => item.id === numId);
-    return row ? ((row.sku ? row.sku + ' ' : '') + row.name) : '';
+    return row ? (row.sku || row.name || '') : '';
   }
   if (kind === 'product-group') {
     const row = state.productGroups.find(item => item.id === numId);
@@ -371,11 +371,11 @@ async function searchRecords(kind, q) {
   }
   if (kind === 'part') {
     const rows = await api('/parts' + query);
-    return rows.map(row => ({ id: row.id, label: (row.number + ' ' + row.name).trim(), raw: row }));
+    return rows.map(row => ({ id: row.id, label: row.number || row.name || '', number: row.number || '', description: row.name || '', raw: row }));
   }
   if (kind === 'stock') {
     const rows = await api('/stock' + query);
-    return rows.map(row => ({ id: row.id, label: ((row.sku ? row.sku + ' ' : '') + row.name).trim(), raw: row }));
+    return rows.map(row => ({ id: row.id, label: row.sku || row.name || '', number: row.sku || '', description: row.sku ? (row.name || '') : '', raw: row }));
   }
   if (kind === 'product-group') {
     const rows = await api('/product-groups' + query);
@@ -408,8 +408,8 @@ function onSearchPick(host, item) {
   }
   if (hiddenId === 'mo-part') {
     const product = document.getElementById('mo-product');
-    if (product) product.value = item ? item.label : '';
     const part = item && item.raw ? item.raw : (item ? state.parts.find(row => row.id === Number(item.id)) : null);
+    if (product) product.value = part ? (part.name || '') : '';
     renderMoMaterials(part);
   }
   if (hiddenId === 'po-supplier' && state.poDraft) {
@@ -442,9 +442,9 @@ function onSearchPick(host, item) {
     if (!line) return;
     line.part_id = item ? Number(item.id) : null;
     line.part_number = item && item.raw ? item.raw.number : '';
-    line.part_name = item && item.raw ? item.raw.name : (item ? item.label : '');
-    const label = document.getElementById('ol-' + host.dataset.row + '-label');
-    if (label) label.innerHTML = line.part_id ? recordAnchor('part', line.part_id, ((line.part_number || '') + ' ' + (line.part_name || '')).trim()) : '';
+    line.part_name = item && item.raw ? item.raw.name : (item ? (item.description || '') : '');
+    const label = document.getElementById('ol-' + host.dataset.row + '-desc');
+    if (label) label.textContent = line.part_name || '';
     return;
   }
   if (!prefix || host.dataset.row == null || !field) return;
@@ -478,10 +478,17 @@ function bindRecordSearches(root) {
   root.querySelectorAll('.typeahead-host').forEach(host => {
     const kind = host.dataset.search;
     const value = host.dataset.value || '';
+    const identity = kind === 'part'
+      ? (state.parts || []).find(row => row.id === Number(value))
+      : kind === 'stock'
+        ? (state.stock || []).find(row => row.id === Number(value))
+        : null;
+    const description = identity ? (kind === 'part' ? (identity.name || '') : (identity.sku ? (identity.name || '') : '')) : '';
     Typeahead.mount(host, {
       hiddenId: host.dataset.hiddenId || '',
       value,
       label: recordLabel(kind, value),
+      description,
       placeholder: ({
         customer: 'Customer number or name',
         part: 'Part number or name',
@@ -548,9 +555,10 @@ function recordAnchor(kind, id, label) {
 }
 
 function partLinkHtml(draft) {
-  const label = ((draft.number || '') + ' ' + (draft.name || '')).trim() || 'This part';
-  if (!draft.part_id) return esc(label);
-  return recordAnchor('part', draft.part_id, label);
+  const number = draft.number || 'This part';
+  const link = draft.part_id ? recordAnchor('part', draft.part_id, number) : esc(number);
+  const desc = draft.name ? `<span class="part-desc">${esc(draft.name)}</span>` : '';
+  return desc ? link + ' ' + desc : link;
 }
 
 function partCustomerBanner(draft) {
@@ -971,7 +979,7 @@ function bomTableHtml(draft, prefix) {
     return `<tr>
       <td><div class="typeahead-host" id="${prefix}-bom-${index}-group" data-search="product-group" data-prefix="${prefix}" data-row="${index}" data-field="product_group_id" data-value="${esc(line.product_group_id || '')}"></div></td>
       <td><div class="typeahead-host" id="${prefix}-bom-${index}-stock" data-search="stock" data-prefix="${prefix}" data-row="${index}" data-field="stock_id" data-value="${esc(line.stock_id || '')}"></div>
-        <div id="${prefix}-bom-${index}-link">${item ? recordAnchor('stock', item.id, stockLabel(item)) + sourceNote : ''}</div></td>
+        <div id="${prefix}-bom-${index}-link">${item ? recordAnchor('stock', item.id, item.sku || item.name) + (item.sku && item.name ? ' <span class="part-desc">' + esc(item.name) + '</span>' : '') + sourceNote : ''}</div></td>
       <td><input class="desc" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="notes" value="${esc(line.notes || '')}" placeholder="Notes"></td>
       <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="uom" value="${esc(line.uom || '')}" placeholder="UoM"></td>
       <td><input id="${prefix}-bom-${index}-qty" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="quantity" data-kind="number" type="number" step="any" value="${esc(line.quantity)}"></td>
@@ -1039,7 +1047,9 @@ function materialSourceHtml(cost) {
   const bits = (cost.materials || []).filter(row => row.source === 'supplier' && row.stock_id).map(row => {
     const item = stockOf(row.stock_id);
     const unit = item && item.unit ? item.unit : 'unit';
-    return recordAnchor('stock', row.stock_id, item ? stockLabel(item) : 'Material') + ' lowest supplier price ' + aud(row.unitCost) + '/' + esc(unit);
+    const code = item ? (item.sku || item.name || 'Material') : 'Material';
+    const desc = item && item.sku && item.name ? ' <span class="part-desc">' + esc(item.name) + '</span>' : '';
+    return recordAnchor('stock', row.stock_id, code) + desc + ' lowest supplier price ' + aud(row.unitCost) + '/' + esc(unit);
   });
   return bits.join(' · ');
 }
@@ -1075,8 +1085,8 @@ function bomRoutingHtml(draft, prefix) {
 
 function renderPartsTable() {
   mountRows(document.getElementById('parts-table'), 'parts', [
-    { key: 'number', label: 'Number', value: row => row.number || '' },
-    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'number', label: 'Part number', value: row => row.number || '' },
+    { key: 'name', label: 'Description', value: row => row.name || '' },
     { key: 'revision', label: 'Revision', value: row => row.revision || '' },
     { key: 'customer_number', label: 'Customer number', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.number || '') : ''; } },
     { key: 'customer_name', label: 'Customer name', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.name || '') : ''; } },
@@ -1150,7 +1160,7 @@ function renderPartEditor() {
       ${draft.part_id ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
     </div>
     <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
-    ${fieldWrap('Name', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Part name' }))}
+    ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Description' }))}
     ${partFieldsHtml(draft, 'part')}
     ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
     ${breakdownHtml('part', net, false)}
@@ -1198,9 +1208,10 @@ async function loadBoms() {
     const rows = await api('/boms');
     document.getElementById('boms-list').innerHTML = '<table id="boms-table"></table>';
     mountRows(document.getElementById('boms-table'), 'boms', [
-      { key: 'number', label: 'Number', value: row => row.number || '' },
+      { key: 'number', label: 'BOM number', value: row => row.number || '' },
       { key: 'name', label: 'Name', value: row => row.name || '' },
-      { key: 'part', label: 'Part', value: row => ((row.part_number || '') + ' ' + (row.part_name || '')).trim(), html: row => `<a href="#part/${row.part_id}">${esc(((row.part_number || '') + ' ' + (row.part_name || '')).trim())}</a>` },
+      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? `<a href="#part/${row.part_id}">${esc(row.part_number || '')}</a>` : '' },
+      { key: 'description', label: 'Description', value: row => row.part_name || '' },
       { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'version', label: 'Version', value: row => { const version = (row.versions || []).slice(-1)[0]; return version ? (version.version_no + ' ' + formatWhen(version.created_at) + ' ' + (version.user || '')) : ''; } },
@@ -1215,9 +1226,10 @@ async function loadRoutings() {
     const rows = await api('/routings');
     document.getElementById('routings-list').innerHTML = '<table id="routings-table"></table>';
     mountRows(document.getElementById('routings-table'), 'routings', [
-      { key: 'number', label: 'Number', value: row => row.number || '' },
+      { key: 'number', label: 'Routing number', value: row => row.number || '' },
       { key: 'name', label: 'Name', value: row => row.name || '' },
-      { key: 'part', label: 'Part', value: row => ((row.part_number || '') + ' ' + (row.part_name || '')).trim(), html: row => `<a href="#part/${row.part_id}">${esc(((row.part_number || '') + ' ' + (row.part_name || '')).trim())}</a>` },
+      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? `<a href="#part/${row.part_id}">${esc(row.part_number || '')}</a>` : '' },
+      { key: 'description', label: 'Description', value: row => row.part_name || '' },
       { key: 'ops', label: 'Operations', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
       { key: 'minutes', label: 'Minutes', type: 'number', value: row => row.minutes || 0, sortValue: row => Number(row.minutes) || 0 },
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
@@ -1345,7 +1357,7 @@ function renderQuoteLines() {
 
 function quoteRecordLinks(line, prefix) {
   const id = line.part_id;
-  const partLabel = id ? ((line.number || '') + ' ' + (line.name || '')).trim() : 'Not saved yet';
+  const number = line.number || 'Not saved yet';
   const bomLabel = line.bomNumber || 'New BOM';
   const routingLabel = line.routingNumber || 'New routing';
   const edit = kind => `<button type="button" class="btn-small btn-secondary" data-action="edit-record" data-kind="${kind}" data-prefix="${prefix}" data-id="${id || ''}">Edit</button>`;
@@ -1353,9 +1365,10 @@ function quoteRecordLinks(line, prefix) {
     ? 'Edit opens the saved part. Saving it changes the part, its BOM and its routing for every quote that uses it. The lines below are those same records.'
     : 'This part is not saved yet. Edit stays on this quote until you save it.';
   return `<div class="record-links">
-      <span>Part ${id ? recordAnchor('part', id, partLabel, true) : esc(partLabel)} ${edit('part')}</span>
-      <span>BOM ${id ? recordAnchor('bom', id, bomLabel, true) : esc(bomLabel)} ${edit('bom')}</span>
-      <span>Routing ${id ? recordAnchor('routing', id, routingLabel, true) : esc(routingLabel)} ${edit('routing')}</span>
+      <span>Part number ${id ? recordAnchor('part', id, line.number || number) : esc(number)} ${edit('part')}</span>
+      <span>Description ${esc(line.name || '')}</span>
+      <span>BOM ${id ? recordAnchor('bom', id, bomLabel) : esc(bomLabel)} ${edit('bom')}</span>
+      <span>Routing ${id ? recordAnchor('routing', id, routingLabel) : esc(routingLabel)} ${edit('routing')}</span>
     </div>
     <p class="hint">${note}</p>`;
 }
@@ -1504,7 +1517,7 @@ function quoteLineHtml(line, index) {
     </div>
     ${quoteRecordLinks(line, prefix)}
     <div class="grid-2">
-      ${fieldWrap('Part name', inputHtml(prefix, 'name', line.name, { id: prefix + '-name', placeholder: line.part_id ? '' : 'Name for the new part' }))}
+      ${fieldWrap('Description', inputHtml(prefix, 'name', line.name, { id: prefix + '-name', placeholder: line.part_id ? '' : 'Description for the new part' }))}
       <p class="hint">${line.number ? esc(line.number) : 'A number is assigned when you save.'}${line.revision ? ' · Rev ' + esc(line.revision) : ''} ${driveFolderHtml(line.drive_url, line.file_location)}</p>
     </div>
     <div class="${line.expanded ? '' : 'hidden'}" id="${prefix}-body">
@@ -1554,7 +1567,7 @@ function refreshCosts(prefix) {
     if (link) {
       const item = stockOf(line.stock_id);
       const note = mat && mat.source === 'supplier' ? ' <span class="hint">lowest supplier price</span>' : '';
-      link.innerHTML = item ? recordAnchor('stock', item.id, stockLabel(item)) + note : '';
+      link.innerHTML = item ? recordAnchor('stock', item.id, item.sku || item.name) + (item.sku && item.name ? ' <span class="part-desc">' + esc(item.name) + '</span>' : '') + note : '';
     }
   });
   (draft.routingLines || []).forEach((line, index) => {
@@ -1673,7 +1686,7 @@ function onField(event) {
   }
   if (el.id === 'mo-part' && event.type === 'change') {
     const part = state.parts.find(row => row.id === Number(el.value));
-    if (part) document.getElementById('mo-product').value = part.number + ' ' + part.name;
+    if (part) document.getElementById('mo-product').value = part.name || '';
     return;
   }
   if (!el.dataset.prefix || !el.dataset.bind && !el.dataset.pick) return;
@@ -1855,7 +1868,7 @@ function closeCreateModal() {
 
 function selectCreatedRecord(hostId, item) {
   const host = document.getElementById(hostId);
-  if (host && host._typeahead) host._typeahead.set(item.id, item.label);
+  if (host && host._typeahead) host._typeahead.set(item.id, item.number || item.label, item.description || '');
   if (host) onSearchPick(host, item);
 }
 
@@ -1886,7 +1899,7 @@ async function saveTypeaheadCreate() {
       if (!name) { status('Part name is required.', true); return; }
       const created = await api('/parts', { method: 'POST', body: JSON.stringify({ name }) });
       rememberRecord('parts', created);
-      item = { id: created.id, label: (created.number + ' ' + created.name).trim(), raw: created };
+      item = { id: created.id, label: created.number || created.name || '', number: created.number || '', description: created.name || '', raw: created };
     } else if (kind === 'stock') {
       const name = document.getElementById('cr-name').value.trim();
       if (!name) { status('Stock name is required.', true); return; }
@@ -1900,7 +1913,7 @@ async function saveTypeaheadCreate() {
         product_group_id: group && group.value ? Number(group.value) : null,
       }) });
       rememberRecord('stock', created);
-      item = { id: created.id, label: ((created.sku ? created.sku + ' ' : '') + created.name).trim(), raw: created };
+      item = { id: created.id, label: created.sku || created.name || '', number: created.sku || '', description: created.sku ? (created.name || '') : '', raw: created };
     } else if (kind === 'product-group') {
       const name = document.getElementById('cr-name').value.trim();
       if (!name) { status('Product group name is required.', true); return; }
@@ -2602,9 +2615,8 @@ async function addProductGroup() {
   } catch (err) { status(err.message, true); }
 }
 
-function orderLineText(order) {
-  const lines = order.lines && order.lines.length ? order.lines : [{ part_number: order.part_number, part_name: order.part_name }];
-  return lines.map(line => ((line.part_number || '') + ' ' + (line.part_name || '')).trim()).filter(Boolean).join(', ');
+function orderLines(order) {
+  return order.lines && order.lines.length ? order.lines : [{ part_number: order.part_number, part_name: order.part_name }];
 }
 
 async function loadOrders() {
@@ -2617,7 +2629,8 @@ async function loadOrders() {
     { key: 'customer_po', label: 'Customer PO', value: row => row.customer_po || '' },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
-    { key: 'lines', label: 'Lines', value: row => orderLineText(row) },
+    { key: 'part_number', label: 'Part number', value: row => orderLines(row).map(line => line.part_number || '').filter(Boolean).join(', ') },
+    { key: 'description', label: 'Description', value: row => orderLines(row).map(line => line.part_name || '').filter(Boolean).join(', ') },
     { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '' },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
@@ -2659,11 +2672,11 @@ function renderOrder() {
   if (!order || !root) return;
   root.classList.remove('hidden');
   const lines = (order.lines || []).map((line, index) => {
-    const label = ((line.part_number || '') + ' ' + (line.part_name || '')).trim();
     const total = Costing.round2((Number(line.quantity) || 0) * (Number(line.unit_price) || 0));
     return `<tr>
       <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div>
-        <div id="ol-${index}-label">${line.part_id ? recordAnchor('part', line.part_id, label) : ''}</div></td>
+        ${line.part_id ? '<div>' + recordAnchor('part', line.part_id, line.part_number || 'Part') + '</div>' : ''}</td>
+      <td id="ol-${index}-desc">${esc(line.part_name || '')}</td>
       <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
       <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
       <td class="right" id="ol-${index}-total">${aud(total)}</td>
@@ -2685,7 +2698,7 @@ function renderOrder() {
       <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
     </div>
     <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part</th><th>Quantity</th><th>Unit price AUD</th><th>Line total</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit price AUD</th><th>Line total</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
     <button type="button" class="btn-small" data-action="add-order-line">+ Line</button>
     <p class="quote-total">Order total <span id="order-total">${aud((order.lines || []).reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0), 0))}</span></p>
   </div>`;
@@ -2956,9 +2969,12 @@ async function saveSupplierFromModal() {
 
 function poMaterialsHtml(materials) {
   return (materials || []).map(row => {
-    const label = ((row.sku ? row.sku + ' ' : '') + (row.name || '')).trim();
+    const code = row.sku || '';
+    const name = row.name || '';
     const qty = row.quantity == null ? '' : ' × ' + row.quantity + (row.unit ? ' ' + row.unit : '');
-    return row.stock_id ? recordAnchor('stock', row.stock_id, label) + esc(qty) : esc(label);
+    const codeHtml = row.stock_id ? recordAnchor('stock', row.stock_id, code || name || 'Material') : esc(code);
+    const desc = code && name ? ' <span class="part-desc">' + esc(name) + '</span>' : (code ? '' : esc(name));
+    return codeHtml + desc + esc(qty);
   }).join('<br>');
 }
 
@@ -3058,7 +3074,7 @@ function renderPoLines() {
     const best = Costing.cheapestSupplier(stock);
     const bestSupplier = best ? supplierById(best.supplier_id) : null;
     const cheapest = best ? '<div class="hint">Cheapest: ' + (bestSupplier ? esc(customerOptionLabel(bestSupplier)) : '') + ' ' + aud(best.price) + (stock && stock.unit ? '/' + esc(stock.unit) : '') + '</div>' : '';
-    const link = stock ? '<div>' + recordAnchor('stock', stock.id, stockLabel(stock)) + '</div>' : '';
+    const link = stock ? '<div>' + recordAnchor('stock', stock.id, stock.sku || stock.name) + (stock.sku && stock.name ? ' <span class="part-desc">' + esc(stock.name) + '</span>' : '') + '</div>' : '';
     return `<div class="line-card">
       <label class="field"><span>Material</span><div class="typeahead-host" id="po-mat-${index}" data-search="stock" data-row="${index}" data-field="po-material" data-value="${esc(line.stock_id || '')}"></div></label>
       ${link}
@@ -3099,7 +3115,8 @@ async function loadPOs() {
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.expected_date), sortValue: row => row.expected_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    { key: 'lines', label: 'Materials', value: row => (row.lines || []).map(line => ((line.sku ? line.sku + ' ' : '') + (line.name || '')).trim()).join(', ') },
+    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.sku || '').filter(Boolean).join(', ') },
+    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.name || '').filter(Boolean).join(', ') },
   ], rows, row => '#po/' + row.id);
 }
 
@@ -3166,9 +3183,11 @@ async function loadMOs() {
   state.manufacturingOrders = rows;
   mountRows(document.getElementById('mo-table'), 'manufacturing-orders', [
     { key: 'number', label: 'MO', value: row => row.mo_number || '' },
-    { key: 'product', label: 'Product', value: row => row.product || '' },
+    { key: 'part_number', label: 'Part number', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.number || '') : ''; } },
+    { key: 'description', label: 'Description', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.name || '') : (row.product || ''); } },
     { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
-    { key: 'materials', label: 'Materials', value: row => (row.materials || []).map(item => ((item.sku ? item.sku + ' ' : '') + (item.name || '')).trim()).join(', ') },
+    { key: 'material_code', label: 'Material code', value: row => (row.materials || []).map(item => item.sku || '').filter(Boolean).join(', ') },
+    { key: 'material_description', label: 'Material description', value: row => (row.materials || []).map(item => item.name || '').filter(Boolean).join(', ') },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -3182,7 +3201,8 @@ function renderMoDetail(row) {
   hideEl('add-mo-form');
   root.classList.remove('hidden');
   root.innerHTML = `<div class="record-page"><h2>${esc(row.mo_number)}</h2>
-    <p>Product ${row.part_id ? recordAnchor('part', row.part_id, row.product || '') : esc(row.product || '')}</p>
+    <p>Part number ${row.part_id ? recordAnchor('part', row.part_id, ((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).number || 'Part') : '—'}</p>
+    <p>Description ${esc(((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).name || row.product || '')}</p>
     <p>Quantity ${esc(row.quantity)}</p>
     <p>Status ${esc(row.status || '')}</p>
     <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
