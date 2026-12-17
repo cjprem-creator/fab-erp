@@ -23,9 +23,7 @@ async function initDB() {
   await store.migrate();
   await store.withData(async data => {
     records.ensureShape(data);
-    if (!data.users.length) {
-      data.users.push({ id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin' });
-    }
+    ensureAdminUser(data);
     const empty = !data.parts.length && !data.customers.length && !data.stock.length && !data.quotes.length && !data.orders.length;
     if (empty) records.ensureExample(data);
     else records.ensureRates(data);
@@ -43,6 +41,7 @@ if (process.env.NODE_ENV !== 'test') {
   // Login is the brute-force target. The app itself fires several calls per screen,
   // so the general cap stays high enough that one person quoting all day is not locked out.
   app.use('/api/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
+  app.use('/api/me/password', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, max: 5000 }));
 }
 
@@ -55,11 +54,34 @@ const dxfUpload = multer({
   }
 });
 
-const authenticate = (req, res, next) => {
+function pwdStamp(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString();
+}
+
+// Only the first boot, when nobody exists yet, gets the default admin login.
+// An admin password that was changed is left as it is.
+function ensureAdminUser(data) {
+  if (data.users && data.users.length) return false;
+  data.users = [{ id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin', password_changed_at: null }];
+  return true;
+}
+
+const authenticate = async (req, res, next) => {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No token' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
+  } catch {
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+  try {
+    const found = await store.query('SELECT password_changed_at FROM users WHERE id = $1', [req.user.id]);
+    if (!found.rows.length || pwdStamp(found.rows[0].password_changed_at) !== pwdStamp(req.user.pwd)) {
+      return res.status(401).json({ error: 'Invalid token' });
+    }
     next();
   } catch {
     res.status(401).json({ error: 'Invalid token' });
@@ -103,8 +125,28 @@ app.post('/api/login', async (req, res) => {
   if (!user || !bcrypt.compareSync(password || '', user.password)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
-  const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
+  const token = jwt.sign({
+    id: user.id, username: user.username, role: user.role, pwd: pwdStamp(user.password_changed_at),
+  }, JWT_SECRET, { expiresIn: '8h' });
   res.json({ token, user: { username: user.username, role: user.role } });
+});
+
+app.post('/api/me/password', authenticate, async (req, res) => {
+  const body = req.body || {};
+  const current = String(body.current_password || '');
+  const next = String(body.new_password || '');
+  const confirm = String(body.confirm_password || '');
+  if (next.length < 10) return res.status(400).json({ error: 'New password must be at least 10 characters.' });
+  if (next !== confirm) return res.status(400).json({ error: 'New password and confirmation do not match.' });
+  if (next === current) return res.status(400).json({ error: 'Choose a password that is different from the current one.' });
+  await withDb(res, async data => {
+    const user = (data.users || []).find(row => row.id === req.user.id);
+    if (!user || !bcrypt.compareSync(current, user.password)) throw records.httpError(401, 'Current password is incorrect.');
+    if (bcrypt.compareSync(next, user.password)) throw records.httpError(400, 'Choose a password that is different from the current one.');
+    user.password = bcrypt.hashSync(next, 10);
+    user.password_changed_at = new Date().toISOString();
+    res.json({ ok: true });
+  });
 });
 
 app.get('/api/rates', authenticate, async (req, res) => {
@@ -980,4 +1022,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, ready, store };
+module.exports = { app, ready, store, ensureAdminUser };

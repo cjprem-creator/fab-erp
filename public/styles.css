@@ -8,6 +8,7 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .login-box button { width: 100%; padding: 0.85rem; background: #1e3a5f; color: white; border: none; border-radius: 6px; font-size: 1rem; cursor: pointer; margin-top: 0.5rem; }
 .login-box button:hover { background: #2c5282; }
 .error { color: #c53030; margin-top: 0.5rem; font-size: 0.9rem; }
+#login-message { color: #276749; margin-top: 0.75rem; }
 
 .sidebar { position: fixed; left: 0; top: 0; width: 220px; height: 100vh; background: #1e3a5f; color: white; padding: 1.5rem 1rem; overflow-y: auto; }
 .sidebar h2 { margin-bottom: 1.5rem; font-size: 1.4rem; }

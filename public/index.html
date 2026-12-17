@@ -16,6 +16,7 @@
       <input type="text" id="username" placeholder="Username" value="admin" autocomplete="username">
       <input type="password" id="password" placeholder="Password" value="admin123" autocomplete="current-password">
       <button type="submit">Login</button>
+      <p id="login-message" class="hint"></p>
       <p id="login-error" class="error"></p>
     </form>
   </div>
@@ -36,6 +37,7 @@
         <li><a href="#procurement">Procurement</a></li>
         <li><a href="#production">Production</a></li>
         <li><a href="#rates">Rates</a></li>
+        <li><a href="#password">Change password</a></li>
         <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
     </nav>
@@ -236,6 +238,17 @@
         <p class="hint" id="quote-next"></p>
         <h2>Workstation groups</h2>
         <div id="groups-editor"></div>
+      </section>
+      <section id="password" class="section hidden">
+        <h1>Change password</h1>
+        <form class="form-box" onsubmit="changePassword(); return false;">
+          <label class="field"><span>Current password</span><input id="pw-current" type="password" autocomplete="current-password"></label>
+          <label class="field"><span>New password</span><input id="pw-new" type="password" autocomplete="new-password"></label>
+          <label class="field"><span>Confirm new password</span><input id="pw-confirm" type="password" autocomplete="new-password"></label>
+          <p class="hint">At least 10 characters. You will need to log in again.</p>
+          <p id="pw-error" class="error" role="alert"></p>
+          <button type="submit" id="pw-save">Change password</button>
+        </form>
       </section>
     </main>
   </div>

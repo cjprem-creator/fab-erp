@@ -45,6 +45,48 @@ test.after(async () => {
 
 test.describe('http api', { concurrency: false }, () => {
 
+test('changing a password replaces the hash and signs out the old token', async () => {
+  const { ensureAdminUser } = require('../server');
+  const kept = { users: [{ id: 7, username: 'admin', password: 'already-set', role: 'admin' }] };
+  assert.equal(ensureAdminUser(kept), false);
+  assert.equal(kept.users[0].password, 'already-set');
+  const fresh = { users: [] };
+  assert.equal(ensureAdminUser(fresh), true);
+  assert.equal(fresh.users.length, 1);
+  assert.notEqual(fresh.users[0].password, 'admin123');
+
+  const { store } = require('../server');
+  const before = await store.query(`SELECT password FROM users WHERE username = 'admin'`);
+  const oldToken = token;
+  const next = 'correct-horse-battery';
+  const same = await api('POST', '/api/me/password', { current_password: 'admin123', new_password: 'admin123', confirm_password: 'admin123' });
+  assert.equal(same.status, 400);
+  const short = await api('POST', '/api/me/password', { current_password: 'admin123', new_password: 'shortpass', confirm_password: 'shortpass' });
+  assert.equal(short.status, 400);
+  const mismatch = await api('POST', '/api/me/password', { current_password: 'admin123', new_password: next, confirm_password: next + 'x' });
+  assert.equal(mismatch.status, 400);
+  const wrong = await api('POST', '/api/me/password', { current_password: 'not-the-password', new_password: next, confirm_password: next });
+  assert.equal(wrong.status, 401);
+  const changed = await api('POST', '/api/me/password', { current_password: 'admin123', new_password: next, confirm_password: next });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  assert.equal(changed.data.ok, true);
+  const after = await store.query(`SELECT password, password_changed_at FROM users WHERE username = 'admin'`);
+  assert.notEqual(after.rows[0].password, before.rows[0].password);
+  assert.ok(after.rows[0].password_changed_at);
+  const rates = await api('GET', '/api/rates');
+  assert.equal(rates.status, 401);
+  const oldLogin = await api('POST', '/api/login', { username: 'admin', password: 'admin123' }, false);
+  assert.equal(oldLogin.status, 401);
+  const again = await api('POST', '/api/login', { username: 'admin', password: next }, false);
+  assert.equal(again.status, 200);
+  token = again.data.token;
+  const still = await store.query(`SELECT password FROM users WHERE username = 'admin'`);
+  await api('GET', '/api/rates');
+  const untouched = await store.query(`SELECT password FROM users WHERE username = 'admin'`);
+  assert.equal(untouched.rows[0].password, still.rows[0].password);
+  assert.notEqual(token, oldToken);
+});
+
 test('parts require a token', async () => {
   const res = await api('GET', '/api/parts', null, false);
   assert.equal(res.status, 401);
