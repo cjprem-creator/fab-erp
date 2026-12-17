@@ -795,4 +795,113 @@ test('saved list views are stored per user and can be the default', async () => 
   assert.equal(still.data[0].settings.sortDir, 'asc');
 });
 
+test('works orders, delivery dockets and invoices use WO, DEL and INV numbers', async () => {
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const order = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    due_date: '2026-12-31',
+    customer_po: 'PO-90',
+    lines: [{ part_id: part.id, quantity: 2, unit_price: 100 }],
+  });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  assert.equal(order.data.status, 'confirmed');
+  const over = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 3, due_date: '2026-12-31' }],
+  });
+  assert.equal(over.status, 400);
+  assert.equal(over.data.confirm, true);
+  const released = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 2, due_date: '2026-12-31' }],
+  });
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  assert.equal(released.data[0].number, 'WO00001');
+  assert.equal(released.data[0].part_number, 'AP04655');
+  assert.ok(released.data[0].part_name);
+  assert.notEqual(released.data[0].part_number, released.data[0].part_name);
+  assert.equal(Number(released.data[0].materials[0].quantity), 5);
+  assert.equal(Number(released.data[0].operations[0].setup_min), Number(part.routing.lines[0].setup_min));
+  assert.equal(Number(released.data[0].operations[0].cycle_min), Number(part.routing.lines[0].cycle_min));
+  const again = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(again.status, 400);
+  assert.equal(again.data.confirm, true);
+  const forced = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    confirm: true,
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(forced.status, 200, JSON.stringify(forced.data));
+  assert.equal(forced.data[0].number, 'WO00002');
+  const ticked = await api('POST', '/api/works-orders/' + released.data[0].id + '/operations/' + released.data[0].operations[0].id, { done: true });
+  assert.equal(ticked.status, 200, JSON.stringify(ticked.data));
+  assert.equal(ticked.data.status, 'in_progress');
+  const producing = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(producing.data.status, 'in_production');
+  const finished = await api('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 2, finished_at: '2026-12-01' });
+  assert.equal(finished.status, 200, JSON.stringify(finished.data));
+  assert.equal(finished.data.status, 'finished');
+  assert.equal(finished.data.finished_at, '2026-12-01');
+  const cancelled = await api('PUT', '/api/works-orders/' + forced.data[0].id, { status: 'cancelled' });
+  assert.equal(cancelled.status, 200);
+  const ready = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(ready.data.status, 'ready');
+  const tooMany = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 3 }],
+  });
+  assert.equal(tooMany.status, 400);
+  assert.equal(tooMany.data.confirm, true);
+  const partial = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+    docket_date: '2026-12-02',
+  });
+  assert.equal(partial.status, 200, JSON.stringify(partial.data));
+  assert.equal(partial.data.number, 'DEL03500');
+  assert.equal(partial.data.customer_po, 'PO-90');
+  assert.equal(partial.data.customer_number, customer.number);
+  assert.notEqual(partial.data.customer_number, partial.data.customer_name);
+  const partly = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(partly.data.status, 'part_delivered');
+  const rest = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(rest.status, 200, JSON.stringify(rest.data));
+  assert.equal(rest.data.number, 'DEL03501');
+  const delivered = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(delivered.data.status, 'delivered');
+  const company = await api('PUT', '/api/company', { name: 'Aston Precision', abn: '12 345 678 901' });
+  assert.equal(company.status, 200);
+  assert.equal(company.data.abn, '12 345 678 901');
+  const invoice = await api('POST', '/api/delivery-dockets/' + partial.data.id + '/invoice', { invoice_date: '2026-12-01' });
+  assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
+  assert.equal(invoice.data.invoice_number, 'INV03600');
+  assert.equal(invoice.data.lines[0].quantity, 1);
+  assert.equal(invoice.data.subtotal, 100);
+  assert.equal(invoice.data.gst, 10);
+  assert.equal(invoice.data.total, 110);
+  assert.equal(invoice.data.due_date, '2026-12-31');
+  assert.equal(invoice.data.company.abn, '12 345 678 901');
+  const duplicate = await api('POST', '/api/delivery-dockets/' + partial.data.id + '/invoice', {});
+  assert.equal(duplicate.status, 400);
+  const second = await api('POST', '/api/orders/' + order.data.id + '/invoices', { invoice_date: '2026-12-03' });
+  assert.equal(second.status, 200, JSON.stringify(second.data));
+  assert.equal(second.data.invoice_number, 'INV03601');
+  assert.equal(second.data.lines[0].quantity, 1);
+  const done = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(done.data.status, 'invoiced');
+  assert.equal(done.data.works_orders[0].number, 'WO00001');
+  assert.equal(done.data.delivery_dockets[0].number, 'DEL03500');
+  assert.equal(done.data.invoices[0].invoice_number, 'INV03600');
+  const none = await api('POST', '/api/orders/' + order.data.id + '/invoices', {});
+  assert.equal(none.status, 400);
+  const list = await api('GET', '/api/works-orders');
+  const row = list.data.find(item => item.number === 'WO00001');
+  assert.equal(row.order_number, order.data.order_number);
+  assert.equal(row.customer_number, customer.number);
+  assert.equal(row.part_number, 'AP04655');
+  const next = await api('POST', '/api/invoices', { customer_id: customer.id, total: 1 });
+  assert.equal(next.status, 200, JSON.stringify(next.data));
+  assert.equal(next.data.invoice_number, 'INV03602');
+});
+
 });

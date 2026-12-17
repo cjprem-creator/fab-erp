@@ -118,6 +118,19 @@ button.btn-link:hover { background: #e8eef5; }
 #view-modal { z-index: 80; }
 #record-modal { z-index: 60; }
 #convert-modal { z-index: 70; }
+#flow-modal { z-index: 75; }
+.doc-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
+.doc-title { text-align: right; }
+.doc-title h2 { margin: 0; }
+.print-only { display: none; }
+label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-radius: 6px; font: inherit; min-height: 4.5rem; }
+@media print {
+  .sidebar, #status, .page-back, .no-print, .modal, .list-toolbar { display: none !important; }
+  .content { margin: 0; padding: 0; }
+  .print-only { display: block; }
+  body { background: white; }
+  .record-page, .print-sheet { box-shadow: none; }
+}
 html.embed .sidebar { display: none; }
 html.embed .content { margin-left: 0; }
 html.embed #stock > h1,

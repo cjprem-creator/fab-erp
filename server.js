@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
+const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
 const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
@@ -94,6 +95,7 @@ function sendError(res, err) {
   const body = { error: status >= 500 ? 'Request failed' : err.message };
   if (err.order_id) body.order_id = err.order_id;
   if (err.order_number) body.order_number = err.order_number;
+  if (err.confirm) body.confirm = true;
   res.status(status).json(body);
 }
 
@@ -146,6 +148,22 @@ app.post('/api/me/password', authenticate, async (req, res) => {
     user.password = bcrypt.hashSync(next, 10);
     user.password_changed_at = new Date().toISOString();
     res.json({ ok: true });
+  });
+});
+
+app.get('/api/company', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(data.company || { name: 'Aston Precision', abn: '' });
+  });
+});
+
+app.put('/api/company', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const body = req.body || {};
+    data.company = data.company || { name: 'Aston Precision', abn: '' };
+    if (body.name != null) data.company.name = String(body.name);
+    if (body.abn != null) data.company.abn = String(body.abn);
+    res.json(data.company);
   });
 });
 
@@ -601,9 +619,13 @@ app.post('/api/quotes/:id/convert', authenticate, async (req, res) => {
   });
 });
 
+function presentOrder(data, order) {
+  return fulfilment.decorateOrder(data, records.presentOrder(data, order));
+}
+
 app.get('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.orders.map(order => records.presentOrder(data, order)));
+    res.json(data.orders.map(order => presentOrder(data, order)));
   });
 });
 
@@ -611,7 +633,7 @@ app.get('/api/orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const order = data.orders.find(row => row.id === parseInt(req.params.id, 10));
     if (!order) throw records.httpError(404, 'Order not found');
-    res.json(records.presentOrder(data, order));
+    res.json(presentOrder(data, order));
   });
 });
 
@@ -619,7 +641,7 @@ app.post('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
     const orderNumber = await store.allocateOrderNumber(client);
     const order = records.saveOrder(data, null, req.body || {}, orderNumber);
-    res.json(records.presentOrder(data, order));
+    res.json(presentOrder(data, order));
   });
 });
 
@@ -628,33 +650,221 @@ app.put('/api/orders/:id', authenticate, async (req, res) => {
     const existing = data.orders.find(row => row.id === parseInt(req.params.id, 10));
     if (!existing) throw records.httpError(404, 'Order not found');
     const order = records.saveOrder(data, existing, req.body || {});
-    res.json(records.presentOrder(data, order));
+    fulfilment.rollupOrder(data, order);
+    res.json(presentOrder(data, order));
+  });
+});
+
+function customerBits(data, customerId) {
+  const customer = (data.customers || []).find(row => row.id === customerId);
+  return {
+    customer_number: customer ? (customer.number || '') : '',
+    customer_name: customer ? (customer.name || '') : '',
+  };
+}
+
+function presentWorks(data, wo) {
+  const order = (data.orders || []).find(row => row.id === wo.order_id);
+  return Object.assign({}, wo, customerBits(data, wo.customer_id), {
+    order_number: order ? (order.order_number || '') : '',
+  });
+}
+
+function presentDocket(data, docket) {
+  const order = (data.orders || []).find(row => row.id === docket.order_id);
+  return Object.assign({}, docket, customerBits(data, docket.customer_id), {
+    order_number: order ? (order.order_number || '') : '',
+    company: data.company || { name: 'Aston Precision', abn: '' },
+  });
+}
+
+function presentInvoice(data, invoice) {
+  const order = (data.orders || []).find(row => row.id === invoice.order_id);
+  const numbers = (invoice.docket_ids || []).map(id => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === id);
+    return docket ? docket.number : '';
+  }).filter(Boolean);
+  return Object.assign({}, invoice, customerBits(data, invoice.customer_id), {
+    order_number: order ? (order.order_number || '') : '',
+    docket_numbers: numbers,
+    company: data.company || { name: 'Aston Precision', abn: '' },
+  });
+}
+
+function orderById(data, id) {
+  const order = (data.orders || []).find(row => row.id === Number(id));
+  if (!order) throw records.httpError(404, 'Order not found');
+  return order;
+}
+
+app.post('/api/orders/:id/works-orders', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const order = orderById(data, req.params.id);
+    const created = fulfilment.planWorksOrders(data, order, req.body || {});
+    for (const wo of created) wo.number = await store.allocateWorksOrderNumber(client);
+    res.json(created.map(wo => presentWorks(data, wo)));
+  });
+});
+
+app.get('/api/works-orders', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.works_orders || []).map(wo => presentWorks(data, wo)));
+  });
+});
+
+app.get('/api/works-orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.put('/api/works-orders/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    const body = req.body || {};
+    if (body.status) fulfilment.setWorksStatus(data, wo, body.status);
+    if (body.due_date != null) wo.due_date = String(body.due_date);
+    if (body.notes != null) wo.notes = String(body.notes);
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/:id/operations/:operationId', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.setOperationDone(data, wo, req.params.operationId, req.body && req.body.done);
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/:id/finish', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.finishWorksOrder(data, wo, req.body || {});
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/orders/:id/delivery-dockets', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const order = orderById(data, req.params.id);
+    const docket = fulfilment.planDocket(data, order, req.body || {});
+    docket.number = await store.allocateDocketNumber(client);
+    res.json(presentDocket(data, docket));
+  });
+});
+
+app.get('/api/delivery-dockets', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.delivery_dockets || []).map(docket => presentDocket(data, docket)));
+  });
+});
+
+app.get('/api/delivery-dockets/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+    if (!docket) throw records.httpError(404, 'Delivery docket not found');
+    res.json(presentDocket(data, docket));
+  });
+});
+
+app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+    if (!docket) throw records.httpError(404, 'Delivery docket not found');
+    const body = req.body || {};
+    ['address', 'customer_po', 'docket_date', 'notes', 'delivered_by'].forEach(key => {
+      if (body[key] != null) docket[key] = String(body[key]);
+    });
+    if (body.packages != null) docket.packages = Math.max(0, Math.round(Number(body.packages) || 0));
+    if (body.status) {
+      if (!['draft', 'dispatched', 'delivered'].includes(body.status)) throw records.httpError(400, 'Unknown delivery docket status');
+      docket.status = body.status;
+    }
+    const order = (data.orders || []).find(row => row.id === docket.order_id);
+    if (order) fulfilment.rollupOrder(data, order);
+    res.json(presentDocket(data, docket));
+  });
+});
+
+async function createFulfilmentInvoice(data, client, order, body) {
+  const invoice = fulfilment.planInvoice(data, order, body || {});
+  invoice.invoice_number = await store.allocateInvoiceNumber(client);
+  return presentInvoice(data, invoice);
+}
+
+app.post('/api/orders/:id/invoices', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const order = orderById(data, req.params.id);
+    res.json(await createFulfilmentInvoice(data, client, order, req.body || {}));
+  });
+});
+
+app.post('/api/delivery-dockets/:id/invoice', authenticate, async (req, res) => {
+  await withDb(res, async (data, client) => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+    if (!docket) throw records.httpError(404, 'Delivery docket not found');
+    const order = orderById(data, docket.order_id);
+    const body = Object.assign({}, req.body || {}, { docket_id: docket.id });
+    res.json(await createFulfilmentInvoice(data, client, order, body));
   });
 });
 
 app.get('/api/invoices', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.invoices.map(invoice => {
-      const customer = data.customers.find(row => row.id === invoice.customer_id);
-      return Object.assign({}, invoice, {
-        customer_name: customer ? customer.name : '-',
-        customer_number: customer ? (customer.number || '') : '',
-      });
-    }));
+    res.json((data.invoices || []).map(invoice => presentInvoice(data, invoice)));
+  });
+});
+
+app.get('/api/invoices/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
+    if (!invoice) throw records.httpError(404, 'Invoice not found');
+    res.json(presentInvoice(data, invoice));
   });
 });
 
 app.post('/api/invoices', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const { customer_id, total, notes, due_date } = req.body || {};
+  await withDb(res, async (data, client) => {
+    const body = req.body || {};
+    if (body.order_id) {
+      const order = orderById(data, body.order_id);
+      res.json(await createFulfilmentInvoice(data, client, order, body));
+      return;
+    }
     const id = records.nextId(data.invoices);
-    const invoice_number = 'INV-' + Date.now().toString().slice(-6);
-    data.invoices.push({
-      id, invoice_number, customer_id: customer_id ? Number(customer_id) : null,
-      status: 'unpaid', total: Number(total) || 0, notes: notes || '', due_date: due_date || '',
-      created_at: new Date().toISOString(),
-    });
-    res.json({ id, invoice_number });
+    const invoice_number = await store.allocateInvoiceNumber(client);
+    const invoice = {
+      id, invoice_number, customer_id: body.customer_id ? Number(body.customer_id) : null,
+      order_id: null, status: 'unpaid', subtotal: 0, gst: 0, total: Number(body.total) || 0,
+      notes: body.notes || '', due_date: body.due_date || '', paid_at: '', billing_address: '',
+      customer_po: '', invoice_date: '', created_at: new Date().toISOString(), lines: [], docket_ids: [],
+    };
+    data.invoices.push(invoice);
+    res.json(presentInvoice(data, invoice));
+  });
+});
+
+app.put('/api/invoices/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
+    if (!invoice) throw records.httpError(404, 'Invoice not found');
+    const body = req.body || {};
+    if (body.status) {
+      const allowed = invoice.order_id ? ['draft', 'sent', 'paid'] : ['draft', 'sent', 'paid', 'unpaid'];
+      if (!allowed.includes(body.status)) throw records.httpError(400, 'Unknown invoice status');
+      invoice.status = body.status;
+      if (body.status === 'paid' && !invoice.paid_at) invoice.paid_at = body.paid_at || new Date().toISOString().slice(0, 10);
+    }
+    if (body.paid_at != null) invoice.paid_at = String(body.paid_at);
+    if (body.notes != null) invoice.notes = String(body.notes);
+    if (body.due_date != null) invoice.due_date = String(body.due_date);
+    res.json(presentInvoice(data, invoice));
   });
 });
 

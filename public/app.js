@@ -81,6 +81,7 @@ async function api(path, options = {}) {
     const err = new Error(data.error || ('Request failed (' + res.status + ')'));
     err.fields = data.fields || {};
     err.status = res.status;
+    err.confirm = !!data.confirm;
     throw err;
   }
   return data;
@@ -153,7 +154,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'invoices', 'stock', 'procurement', 'production', 'rates', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -189,6 +190,14 @@ function showSection(id, options) {
     if (!keep) { state.order = null; hideEl('order-editor'); }
     loadOrders();
   }
+  if (id === 'works') {
+    if (!keep) hideEl('works-detail');
+    loadWorks();
+  }
+  if (id === 'dockets') {
+    if (!keep) hideEl('docket-detail');
+    loadDockets();
+  }
   if (id === 'invoices') {
     if (!keep) hideEl('invoice-detail');
     loadInvoices();
@@ -217,7 +226,7 @@ function showSection(id, options) {
 function captureScroll() {
   const section = document.querySelector('.section:not(.hidden)');
   if (!section) return;
-  const record = /^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice)\/(\d+|new)$/.test(routeHash);
+  const record = /^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket)\/(\d+|new)$/.test(routeHash);
   scrollMemory[section.id + (record ? ':record' : ':list')] = window.scrollY;
 }
 
@@ -262,6 +271,32 @@ function listApi() {
   };
 }
 
+function statusLabel(value) {
+  const labels = {
+    confirmed: 'Confirmed',
+    in_production: 'In production',
+    ready: 'Ready for delivery',
+    part_delivered: 'Partly delivered',
+    delivered: 'Delivered',
+    invoiced: 'Invoiced',
+    not_started: 'Not started',
+    in_progress: 'In progress',
+    finished: 'Finished',
+    cancelled: 'Cancelled',
+    draft: 'Draft',
+    dispatched: 'Dispatched',
+    sent: 'Sent',
+    paid: 'Paid',
+    unpaid: 'Unpaid',
+  };
+  return labels[value] || value || '';
+}
+
+function todayInput() {
+  const now = new Date();
+  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+}
+
 function formatDateAU(value) {
   if (!value) return '';
   const day = String(value).slice(0, 10);
@@ -288,6 +323,7 @@ function mountRows(table, moduleName, columns, rows, openHash) {
 const RECORD_SECTION = {
   order: 'orders', quote: 'quotes', part: 'parts', bom: 'parts', routing: 'parts',
   customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices',
+  wo: 'works', docket: 'dockets',
 };
 
 async function applyRoute() {
@@ -298,7 +334,7 @@ async function applyRoute() {
   if (hash === '#quote/new') return openNewQuote();
   if (hash === '#order/new') return openNewOrder();
   if (hash === '#part/new') return openNewPart();
-  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice)\/(\d+)$/);
+  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket)\/(\d+)$/);
   if (record) {
     revealSection(RECORD_SECTION[record[1]]);
     restoreScroll(RECORD_SECTION[record[1]], true);
@@ -1398,14 +1434,14 @@ function closeViewModal() {
   }
 }
 
-const POPUP_KINDS = 'part|bom|routing|stock|customer|supplier|order|quote|po|mo|invoice';
+const POPUP_KINDS = 'part|bom|routing|stock|customer|supplier|order|quote|po|mo|invoice|wo|docket';
 
 function openRecordView(hash, label) {
   const modal = document.getElementById('view-modal');
   const frame = document.getElementById('view-frame');
   if (!modal || !frame) return;
   const kind = (String(hash).match(new RegExp('^#(' + POPUP_KINDS + ')')) || [])[1] || 'part';
-  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material', customer: 'Customer', supplier: 'Supplier', order: 'Order', quote: 'Quote', po: 'Purchase order', mo: 'Manufacturing order', invoice: 'Invoice' };
+  const titles = { part: 'Part', bom: 'BOM', routing: 'Routing', stock: 'Material', customer: 'Customer', supplier: 'Supplier', order: 'Order', quote: 'Quote', po: 'Purchase order', mo: 'Manufacturing order', invoice: 'Invoice', wo: 'Works order', docket: 'Delivery docket' };
   document.getElementById('view-modal-title').textContent = label || titles[kind];
   const url = '/?embed=1' + hash;
   try {
@@ -1486,12 +1522,9 @@ async function openRecordPage(kind, id) {
     renderMoDetail(row);
     return;
   }
-  if (kind === 'invoice') {
-    if (!state.invoices) await loadInvoices();
-    const row = (state.invoices || []).find(item => String(item.id) === String(id));
-    if (!row) { status('Invoice not found', true); return; }
-    renderInvoiceDetail(row);
-  }
+  if (kind === 'invoice') return openInvoice(id);
+  if (kind === 'wo') return openWorks(id);
+  if (kind === 'docket') return openDocket(id);
 }
 
 async function openFromHash() {
@@ -2008,7 +2041,8 @@ document.addEventListener('keydown', event => {
     const localCustomer = document.getElementById('customer-modal');
     const localSupplier = document.getElementById('supplier-modal');
     const localCreate = document.getElementById('create-modal');
-    const localOpen = [localRecord, localCustomer, localSupplier, localCreate].some(el => el && !el.classList.contains('hidden'));
+    const localFlow = document.getElementById('flow-modal');
+    const localOpen = [localRecord, localCustomer, localSupplier, localCreate, localFlow].some(el => el && !el.classList.contains('hidden'));
     if (!localOpen) {
       window.parent.postMessage({ type: 'aprp-close-view' }, window.location.origin);
       return;
@@ -2019,17 +2053,20 @@ document.addEventListener('keydown', event => {
   const recordModal = document.getElementById('record-modal');
   const viewModal = document.getElementById('view-modal');
   const convertModal = document.getElementById('convert-modal');
+  const flowModal = document.getElementById('flow-modal');
   const customerOpen = customerModal && !customerModal.classList.contains('hidden');
   const supplierOpen = supplierModal && !supplierModal.classList.contains('hidden');
   const recordOpen = recordModal && !recordModal.classList.contains('hidden');
   const viewOpen = viewModal && !viewModal.classList.contains('hidden');
   const convertOpen = convertModal && !convertModal.classList.contains('hidden');
+  const flowOpen = flowModal && !flowModal.classList.contains('hidden');
   const createModal = document.getElementById('create-modal');
   const createOpen = createModal && !createModal.classList.contains('hidden');
-  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen && !convertOpen && !createOpen) return;
+  if (!customerOpen && !supplierOpen && !recordOpen && !viewOpen && !convertOpen && !createOpen && !flowOpen) return;
   if (event.key === 'Escape') {
     if (createOpen) closeCreateModal();
     else if (viewOpen) closeViewModal();
+    else if (flowOpen) closeFlowModal();
     else if (convertOpen) closeConvertModal();
     else if (recordOpen) closeRecordModal();
     else {
@@ -2166,6 +2203,17 @@ async function onClick(event) {
     if (action === 'create-order-from-quote') return createOrderFromQuote();
     if (action === 'open-order') return navigate('#order/' + button.dataset.id);
     if (action === 'save-order') return saveOrderEditor();
+    if (action === 'release-works') return openReleaseModal();
+    if (action === 'create-docket') return openDocketModal();
+    if (action === 'create-invoice') return openInvoiceModal({ kind: 'invoice', orderId: state.order && state.order.id });
+    if (action === 'submit-flow') { await submitFlow(button.dataset.confirm === '1'); return; }
+    if (action === 'wo-op') { await toggleWorksOp(button.dataset.op, button.checked); return; }
+    if (action === 'finish-works') { await finishWorks(); return; }
+    if (action === 'cancel-works') { await cancelWorks(); return; }
+    if (action === 'save-docket') { await saveDocket(); return; }
+    if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
+    if (action === 'save-invoice') { await saveInvoice(); return; }
+    if (action === 'print-record') { window.print(); return; }
     if (action === 'close-order') return navigate('#orders');
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
@@ -2291,6 +2339,12 @@ async function loadRates() {
     await loadRefs();
     document.querySelector('#rates-table tbody').innerHTML = state.rates.map(rate => `<tr><td>${esc(rate.name)}</td><td><input type="number" step="any" value="${esc(rate.value)}" id="rate-${rate.id}" style="width:100px"></td><td>${esc(rate.unit)}</td><td><button type="button" onclick="updateRate(${rate.id})">Save</button></td></tr>`).join('');
     if (typeof Lists !== 'undefined') Lists.attachStatic(document.getElementById('rates-table'), { module: 'rates', skipLast: 1, api: listApi(), onStatus: status });
+    const company = await api('/company');
+    state.company = company;
+    const companyName = document.getElementById('company-name');
+    const companyAbn = document.getElementById('company-abn');
+    if (companyName) companyName.value = company.name || '';
+    if (companyAbn) companyAbn.value = company.abn || '';
     const numbering = await api('/settings/quote-numbers');
     document.getElementById('quote-prefix').value = numbering.prefix;
     document.getElementById('quote-start').value = numbering.start;
@@ -2632,7 +2686,7 @@ async function loadOrders() {
     { key: 'part_number', label: 'Part number', value: row => orderLines(row).map(line => line.part_number || '').filter(Boolean).join(', ') },
     { key: 'description', label: 'Description', value: row => orderLines(row).map(line => line.part_name || '').filter(Boolean).join(', ') },
     { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(row.quote_number || 'Quote')}</a>` : '' },
-    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
   ], rows, row => '#order/' + row.id);
 }
@@ -2686,12 +2740,22 @@ function renderOrder() {
   const quoteLink = order.quote_id
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
+  const related = order.id ? `<div class="related-docs">
+      <p><strong>Status</strong> ${esc(statusLabel(order.status))}</p>
+      <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
+      <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
+      <p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>
+    </div>` : '';
   root.innerHTML = `<div class="editor">
     <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
       <button type="button" data-action="save-order">Save order</button>
+      ${order.id ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
+      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
+      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
     </div>
     ${quoteLink}
+    ${related}
     <div class="inline-row">
       <label class="field"><span>Customer</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-value="${esc(order.customer_id || '')}"></div></label>
       <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
@@ -2820,10 +2884,17 @@ async function loadInvoices() {
   state.invoices = rows;
   mountRows(document.getElementById('invoices-table'), 'invoices', [
     { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
+    { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers || []).join(', ') },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
-    { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
+    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
+    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
+    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'subtotal', label: 'Subtotal', type: 'number', value: row => aud(row.subtotal || 0), sortValue: row => Number(row.subtotal) || 0 },
+    { key: 'gst', label: 'GST', type: 'number', value: row => aud(row.gst || 0), sortValue: row => Number(row.gst) || 0 },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], rows, row => '#invoice/' + row.id);
@@ -2832,17 +2903,11 @@ async function loadInvoices() {
 function renderInvoiceDetail(row) {
   const root = document.getElementById('invoice-detail');
   if (!root || !row) return;
+  state.invoice = row;
   setRecordMode('invoices', true);
   hideEl('add-invoice-form');
   root.classList.remove('hidden');
-  root.innerHTML = `<div class="record-page"><h2>${esc(row.invoice_number)}</h2>
-    <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
-    <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
-    <p>Status ${esc(row.status || '')}</p>
-    <p>Total ${aud(row.total || 0)}</p>
-    <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
-    <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
-    <p>${esc(row.notes || '')}</p></div>`;
+  root.innerHTML = invoiceSheet(row);
   root.scrollIntoView({ block: 'start' });
 }
 
@@ -3269,6 +3334,449 @@ window.addEventListener('message', event => {
   if (event.data.type !== 'aprp-part-saved' || !event.data.part) return;
   applySavedPartToOpenQuote(event.data.part);
 });
+
+function relatedLinks(rows, kind, label) {
+  if (!rows || !rows.length) return '<span class="hint">None yet</span>';
+  return rows.map(row => recordAnchor(kind, row.id, label(row) + (row.status ? ' (' + statusLabel(row.status) + ')' : ''))).join(', ');
+}
+
+function openFlowModal(title, html) {
+  const modal = document.getElementById('flow-modal');
+  document.getElementById('flow-title').textContent = title;
+  document.getElementById('flow-body').innerHTML = html;
+  modal.classList.remove('hidden');
+}
+
+function closeFlowModal() {
+  const modal = document.getElementById('flow-modal');
+  if (modal) modal.classList.add('hidden');
+  const body = document.getElementById('flow-body');
+  if (body) body.innerHTML = '';
+  state.flow = null;
+}
+
+function flowLines() {
+  const lines = [];
+  document.querySelectorAll('#flow-body tr[data-line]').forEach(row => {
+    const box = row.querySelector('.flow-include');
+    if (box && !box.checked) return;
+    const due = row.querySelector('.flow-due');
+    lines.push({
+      include: true,
+      order_item_id: Number(row.dataset.line),
+      quantity: Number(row.querySelector('.flow-qty').value),
+      due_date: due ? due.value : '',
+    });
+  });
+  return lines;
+}
+
+function openReleaseModal() {
+  const order = state.order;
+  if (!order || !order.id) return;
+  state.flow = { kind: 'release', orderId: order.id };
+  const rows = (order.lines || []).map(line => {
+    const outstanding = line.outstanding != null ? line.outstanding : line.quantity;
+    const checked = Number(outstanding) > 0 ? 'checked' : '';
+    return `<tr data-line="${line.id}">
+      <td><input type="checkbox" class="flow-include" ${checked}></td>
+      <td>${esc(line.part_number || '')}</td>
+      <td>${esc(line.part_name || '')}</td>
+      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(outstanding)}"></td>
+      <td><input class="flow-due" type="date" value="${esc(line.due_date || order.due_date || '')}"></td>
+      <td>${esc(outstanding)}</td>
+    </tr>`;
+  }).join('');
+  openFlowModal('Release to production', `
+    <p class="hint">Each ticked line becomes its own works order. Quantity defaults to what is still outstanding. The due date defaults to the order due date. Releasing more than the outstanding quantity asks you to confirm.</p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Due date</th><th>Outstanding</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p id="flow-warn" class="error"></p>
+    <div class="row-actions">
+      <button type="button" data-action="submit-flow">Release</button>
+      <button type="button" id="flow-confirm" class="hidden btn-secondary" data-action="submit-flow" data-confirm="1">Release anyway</button>
+    </div>`);
+}
+
+function openDocketModal() {
+  const order = state.order;
+  if (!order || !order.id) return;
+  state.flow = { kind: 'docket', orderId: order.id };
+  const rows = (order.lines || []).map(line => {
+    const qty = line.to_deliver != null ? line.to_deliver : 0;
+    const checked = Number(qty) > 0 ? 'checked' : '';
+    return `<tr data-line="${line.id}">
+      <td><input type="checkbox" class="flow-include" ${checked}></td>
+      <td>${esc(line.part_number || '')}</td>
+      <td>${esc(line.part_name || '')}</td>
+      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(qty)}"></td>
+      <td>${esc(line.unit || 'pcs')}</td>
+      <td>${esc(qty)}</td>
+    </tr>`;
+  }).join('');
+  openFlowModal('Create delivery docket', `
+    <p class="hint">Quantity defaults to finished goods that have not been delivered. Partial deliveries are allowed. Delivering more than the finished quantity asks you to confirm. Numbers run DEL03500, DEL03501, and so on.</p>
+    <div class="inline-row">
+      <label class="field"><span>Date</span><input id="dd-date" type="date" value="${esc(todayInput())}"></label>
+      <label class="field"><span>Customer PO</span><input id="dd-po" value="${esc(order.customer_po || '')}"></label>
+      <label class="field"><span>Packages</span><input id="dd-packages" type="number" min="0" step="1" value="1"></label>
+      <label class="field"><span>Delivered by</span><input id="dd-by" placeholder="Name"></label>
+    </div>
+    <label class="field"><span>Delivery address</span><textarea id="dd-address">${esc(order.customer_address || '')}</textarea></label>
+    <label class="field"><span>Notes</span><input id="dd-notes" placeholder="Notes"></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Finished, not delivered</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p id="flow-warn" class="error"></p>
+    <div class="row-actions">
+      <button type="button" data-action="submit-flow">Create delivery docket</button>
+      <button type="button" id="flow-confirm" class="hidden btn-secondary" data-action="submit-flow" data-confirm="1">Deliver anyway</button>
+    </div>`);
+}
+
+function openInvoiceModal(source) {
+  state.flow = source || { kind: 'invoice' };
+  openFlowModal('Create invoice', `
+    <p class="hint">This invoices delivered quantities that are not yet on an invoice, at the sales order prices. GST is 10%. The due date is 30 days after the invoice date. Numbers run INV03600, INV03601, and so on.</p>
+    <label class="field"><span>Invoice date</span><input id="inv-date" type="date" value="${esc(todayInput())}"></label>
+    <p id="flow-warn" class="error"></p>
+    <button type="button" data-action="submit-flow">Create invoice</button>`);
+}
+
+let flowSaving = false;
+
+async function submitFlow(confirmed) {
+  if (flowSaving || !state.flow) return;
+  flowSaving = true;
+  const warn = document.getElementById('flow-warn');
+  if (warn) warn.textContent = '';
+  try {
+    const flow = state.flow;
+    let saved;
+    if (flow.kind === 'release') {
+      saved = await api('/orders/' + flow.orderId + '/works-orders', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: !!confirmed, lines: flowLines() }),
+      });
+      status('Released ' + saved.map(row => row.number).join(', '));
+    } else if (flow.kind === 'docket') {
+      saved = await api('/orders/' + flow.orderId + '/delivery-dockets', {
+        method: 'POST',
+        body: JSON.stringify({
+          confirm: !!confirmed,
+          lines: flowLines(),
+          docket_date: document.getElementById('dd-date').value,
+          customer_po: document.getElementById('dd-po').value,
+          packages: Number(document.getElementById('dd-packages').value) || 0,
+          delivered_by: document.getElementById('dd-by').value,
+          address: document.getElementById('dd-address').value,
+          notes: document.getElementById('dd-notes').value,
+        }),
+      });
+      status('Created delivery docket ' + saved.number);
+    } else {
+      const payload = { invoice_date: document.getElementById('inv-date').value };
+      const path = flow.docketId ? '/delivery-dockets/' + flow.docketId + '/invoice' : '/orders/' + flow.orderId + '/invoices';
+      saved = await api(path, { method: 'POST', body: JSON.stringify(payload) });
+      status('Created invoice ' + saved.invoice_number);
+    }
+    closeFlowModal();
+    if (state.order && state.order.id) {
+      state.order = await api('/orders/' + state.order.id);
+      if (document.getElementById('order-editor') && !document.getElementById('order-editor').classList.contains('hidden')) renderOrder();
+    }
+    if (state.docket && state.docket.id && document.getElementById('docket-detail') && !document.getElementById('docket-detail').classList.contains('hidden')) {
+      state.docket = await api('/delivery-dockets/' + state.docket.id);
+      renderDocketDetail();
+    }
+  } catch (err) {
+    if (err.confirm) {
+      if (warn) warn.textContent = err.message;
+      const confirmButton = document.getElementById('flow-confirm');
+      if (confirmButton) confirmButton.classList.remove('hidden');
+    } else if (warn) warn.textContent = err.message;
+    else status(err.message, true);
+  } finally {
+    flowSaving = false;
+  }
+}
+
+async function loadWorks() {
+  const rows = await api('/works-orders');
+  state.worksOrders = rows;
+  mountRows(document.getElementById('works-table'), 'works', [
+    { key: 'number', label: 'WO number', value: row => row.number || '' },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+    { key: 'part_number', label: 'Part number', value: row => row.part_number || '' },
+    { key: 'description', label: 'Description', value: row => row.part_name || '' },
+    { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
+    { key: 'due', label: 'Due date', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
+    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], rows, row => '#wo/' + row.id);
+}
+
+async function openWorks(id) {
+  const row = await api('/works-orders/' + id);
+  state.worksOrder = row;
+  revealSection('works');
+  setRecordMode('works', true);
+  renderWorksDetail();
+}
+
+function renderWorksDetail() {
+  const wo = state.worksOrder;
+  const root = document.getElementById('works-detail');
+  if (!root || !wo) return;
+  root.classList.remove('hidden');
+  const materials = (wo.materials || []).map(line => `<tr>
+    <td>${line.stock_id ? recordAnchor('stock', line.stock_id, line.sku || 'Material') : esc(line.sku || '')}</td>
+    <td>${esc(line.name || '')}</td>
+    <td>${esc(line.quantity)}</td>
+    <td>${esc(line.unit || '')}</td>
+  </tr>`).join('');
+  const operations = (wo.operations || []).map(line => `<tr>
+    <td><input type="checkbox" data-action="wo-op" data-op="${line.id}" ${line.done ? 'checked' : ''}></td>
+    <td>${esc(line.description || '')}</td>
+    <td>${esc(line.setup_min)}</td>
+    <td>${esc(line.cycle_min)}</td>
+  </tr>`).join('');
+  const finished = wo.status === 'finished' || wo.status === 'cancelled';
+  root.innerHTML = `<div class="record-page">
+    <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
+      ${wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
+    </div>
+    <div class="grid-2">
+      <p>SO number ${wo.order_id ? recordAnchor('order', wo.order_id, wo.order_number || 'Order') : '—'}</p>
+      <p>Customer number ${wo.customer_id ? recordAnchor('customer', wo.customer_id, wo.customer_number || '—') : '—'}</p>
+      <p>Customer name ${wo.customer_id ? recordAnchor('customer', wo.customer_id, wo.customer_name || '—') : '—'}</p>
+      <p>Part number ${wo.part_id ? recordAnchor('part', wo.part_id, wo.part_number || 'Part') : esc(wo.part_number || '—')}</p>
+      <p>Description ${esc(wo.part_name || '')}</p>
+      <p>Quantity ${esc(wo.quantity)}</p>
+      <p>Due ${esc(formatDateAU(wo.due_date) || '—')}</p>
+      <p>Finished ${esc(wo.finished_qty || 0)} on ${esc(formatDateAU(wo.finished_at) || '—')}</p>
+    </div>
+    <h3>Materials</h3>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Code</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${materials || '<tr><td colspan="4">No BOM on this part</td></tr>'}</tbody></table></div>
+    <h3>Operations</h3>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Done</th><th>Operation</th><th>Setup min</th><th>Run min / unit</th></tr></thead><tbody>${operations || '<tr><td colspan="4">No routing on this part</td></tr>'}</tbody></table></div>
+    ${finished ? '' : `<div class="inline-row no-print">
+      <label class="field"><span>Finished quantity</span><input id="wo-finish-qty" type="number" step="any" min="0" value="${esc(wo.quantity)}"></label>
+      <label class="field"><span>Finished date</span><input id="wo-finish-date" type="date" value="${esc(todayInput())}"></label>
+      <button type="button" data-action="finish-works">Mark finished</button>
+    </div>`}
+  </div>`;
+  root.scrollIntoView({ block: 'start' });
+}
+
+async function toggleWorksOp(operationId, done) {
+  const wo = state.worksOrder;
+  if (!wo) return;
+  state.worksOrder = await api('/works-orders/' + wo.id + '/operations/' + operationId, {
+    method: 'POST',
+    body: JSON.stringify({ done: !!done }),
+  });
+  renderWorksDetail();
+}
+
+async function finishWorks() {
+  const wo = state.worksOrder;
+  if (!wo) return;
+  state.worksOrder = await api('/works-orders/' + wo.id + '/finish', {
+    method: 'POST',
+    body: JSON.stringify({
+      quantity: Number(document.getElementById('wo-finish-qty').value),
+      finished_at: document.getElementById('wo-finish-date').value,
+    }),
+  });
+  renderWorksDetail();
+  status('Finished ' + state.worksOrder.number);
+}
+
+async function cancelWorks() {
+  const wo = state.worksOrder;
+  if (!wo) return;
+  if (!confirm('Cancel ' + wo.number + '?')) return;
+  state.worksOrder = await api('/works-orders/' + wo.id, { method: 'PUT', body: JSON.stringify({ status: 'cancelled' }) });
+  renderWorksDetail();
+  status('Cancelled ' + state.worksOrder.number);
+}
+
+async function loadDockets() {
+  const rows = await api('/delivery-dockets');
+  state.dockets = rows;
+  mountRows(document.getElementById('dockets-table'), 'dockets', [
+    { key: 'number', label: 'Docket', value: row => row.number || '' },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
+    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
+    { key: 'date', label: 'Date', type: 'date', value: row => formatDateAU(row.docket_date), sortValue: row => row.docket_date || '' },
+    { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'packages', label: 'Packages', type: 'number', value: row => row.packages, sortValue: row => Number(row.packages) || 0 },
+    { key: 'by', label: 'Delivered by', value: row => row.delivered_by || '' },
+    { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
+  ], rows, row => '#docket/' + row.id);
+}
+
+async function openDocket(id) {
+  const row = await api('/delivery-dockets/' + id);
+  state.docket = row;
+  revealSection('dockets');
+  setRecordMode('dockets', true);
+  renderDocketDetail();
+}
+
+function docHead(company, title, number) {
+  const name = (company && company.name) || 'Aston Precision';
+  const abn = company && company.abn ? company.abn : '';
+  return `<header class="doc-head">
+    <div><strong>${esc(name)}</strong><div>ABN ${esc(abn)}</div></div>
+    <div class="doc-title"><h2>${esc(title)}</h2><div>${esc(number || '')}</div></div>
+  </header>`;
+}
+
+function renderDocketDetail() {
+  const docket = state.docket;
+  const root = document.getElementById('docket-detail');
+  if (!root || !docket) return;
+  root.classList.remove('hidden');
+  const lines = (docket.lines || []).map(line => `<tr>
+    <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
+    <td>${esc(line.part_name || '')}</td>
+    <td>${esc(line.quantity)}</td>
+    <td>${esc(line.unit || '')}</td>
+  </tr>`).join('');
+  root.innerHTML = `<div class="record-page print-sheet">
+    ${docHead(docket.company, 'Delivery docket', docket.number)}
+    <div class="row-actions no-print">
+      <span class="tag">${esc(statusLabel(docket.status))}</span>
+      <button type="button" data-action="save-docket">Save</button>
+      <button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>
+      <button type="button" class="btn-secondary" data-action="print-record">Print</button>
+    </div>
+    <div class="grid-2">
+      <p>Customer number ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_number || '—') : '—'}</p>
+      <p>Customer name ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_name || '—') : '—'}</p>
+      <p>SO number ${docket.order_id ? recordAnchor('order', docket.order_id, docket.order_number || 'Order') : '—'}</p>
+    </div>
+    <div class="inline-row">
+      <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
+      <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>
+      <label class="field"><span>Packages</span><input id="docket-packages" type="number" min="0" step="1" value="${esc(docket.packages || 0)}"></label>
+      <label class="field"><span>Delivered by</span><input id="docket-by" value="${esc(docket.delivered_by || '')}"></label>
+      <label class="field"><span>Status</span><select id="docket-status">
+        <option value="draft" ${docket.status === 'draft' ? 'selected' : ''}>Draft</option>
+        <option value="dispatched" ${docket.status === 'dispatched' ? 'selected' : ''}>Dispatched</option>
+        <option value="delivered" ${docket.status === 'delivered' ? 'selected' : ''}>Delivered</option>
+      </select></label>
+    </div>
+    <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
+    <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
+  </div>`;
+  root.scrollIntoView({ block: 'start' });
+}
+
+async function saveDocket() {
+  const docket = state.docket;
+  if (!docket) return;
+  state.docket = await api('/delivery-dockets/' + docket.id, {
+    method: 'PUT',
+    body: JSON.stringify({
+      docket_date: document.getElementById('docket-date').value,
+      customer_po: document.getElementById('docket-po').value,
+      packages: Number(document.getElementById('docket-packages').value) || 0,
+      delivered_by: document.getElementById('docket-by').value,
+      status: document.getElementById('docket-status').value,
+      address: document.getElementById('docket-address').value,
+      notes: document.getElementById('docket-notes').value,
+    }),
+  });
+  renderDocketDetail();
+  status('Saved ' + state.docket.number);
+}
+
+async function openInvoice(id) {
+  const row = await api('/invoices/' + id);
+  state.invoice = row;
+  revealSection('invoices');
+  setRecordMode('invoices', true);
+  renderInvoiceDetail(row);
+}
+
+function invoiceSheet(row) {
+  const lines = (row.lines || []).map(line => `<tr>
+    <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
+    <td>${esc(line.part_name || '')}</td>
+    <td>${esc(line.quantity)}</td>
+    <td>${esc(line.unit || '')}</td>
+    <td class="right">${aud(line.unit_price || 0)}</td>
+    <td class="right">${aud(line.line_total || 0)}</td>
+  </tr>`).join('');
+  const dockets = (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, (row.docket_numbers || [])[index] || 'Docket')).join(', ') || '—';
+  return `<div class="record-page print-sheet">
+    ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
+    <div class="row-actions no-print">
+      <button type="button" data-action="save-invoice">Save</button>
+      <button type="button" class="btn-secondary" data-action="print-record">Print</button>
+    </div>
+    <div class="grid-2">
+      <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
+      <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
+      <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
+      <p>Dockets ${dockets}</p>
+      <p>Customer PO ${esc(row.customer_po || '—')}</p>
+      <p>Invoice date ${esc(formatDateAU(row.invoice_date) || '—')}</p>
+    </div>
+    <label class="field"><span>Billing address</span><div>${esc(row.billing_address || '—')}</div></label>
+    <div class="inline-row no-print">
+      <label class="field"><span>Status</span><select id="invoice-status">
+        ${row.order_id ? '' : `<option value="unpaid" ${row.status === 'unpaid' ? 'selected' : ''}>Unpaid</option>`}
+        <option value="draft" ${row.status === 'draft' ? 'selected' : ''}>Draft</option>
+        <option value="sent" ${row.status === 'sent' ? 'selected' : ''}>Sent</option>
+        <option value="paid" ${row.status === 'paid' ? 'selected' : ''}>Paid</option>
+      </select></label>
+      <label class="field"><span>Paid date</span><input id="invoice-paid" type="date" value="${esc(row.paid_at || '')}"></label>
+      <label class="field"><span>Due date</span><input id="invoice-due" type="date" value="${esc(row.due_date || '')}"></label>
+    </div>
+    <p class="print-only">Status ${esc(statusLabel(row.status))}${row.paid_at ? ' · Paid ' + esc(formatDateAU(row.paid_at)) : ''} · Due ${esc(formatDateAU(row.due_date) || '—')}</p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price AUD</th><th>Line total</th></tr></thead><tbody>${lines || '<tr><td colspan="6">' + esc(row.notes || '') + '</td></tr>'}</tbody></table></div>
+    <p class="quote-total">Subtotal ${aud(row.subtotal || 0)}</p>
+    <p class="quote-total">GST 10% ${aud(row.gst || 0)}</p>
+    <p class="quote-total">Total AUD ${aud(row.total || 0)}</p>
+    <p>${esc(row.notes || '')}</p>
+  </div>`;
+}
+
+async function saveInvoice() {
+  const invoice = state.invoice;
+  if (!invoice) return;
+  state.invoice = await api('/invoices/' + invoice.id, {
+    method: 'PUT',
+    body: JSON.stringify({
+      status: document.getElementById('invoice-status').value,
+      paid_at: document.getElementById('invoice-paid').value,
+      due_date: document.getElementById('invoice-due').value,
+    }),
+  });
+  renderInvoiceDetail(state.invoice);
+  status('Saved ' + state.invoice.invoice_number);
+}
+
+async function saveCompany() {
+  try {
+    const saved = await api('/company', {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: document.getElementById('company-name').value,
+        abn: document.getElementById('company-abn').value,
+      }),
+    });
+    state.company = saved;
+    status('Company details saved');
+  } catch (err) { status(err.message, true); }
+}
 
 installBackButtons();
 if (token) {
