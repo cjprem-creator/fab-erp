@@ -11,7 +11,11 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 #login-message { color: #276749; margin-top: 0.75rem; }
 
 .sidebar { position: fixed; left: 0; top: 0; width: 220px; height: 100vh; background: #1e3a5f; color: white; padding: 1.5rem 1rem; overflow-y: auto; }
-.sidebar h2 { margin-bottom: 1.5rem; font-size: 1.4rem; }
+.sidebar h2 { margin-bottom: 0.35rem; font-size: 1.4rem; }
+.signed-in { color: #cbd5e0; font-size: 0.8rem; margin: 0 0.8rem 1rem; }
+.role-workshop .quote-total, .role-workshop #part-net-banner, .role-workshop .money { display: none !important; }
+.audit-note { margin: 0.25rem 0 0.75rem; }
+@media print { .audit-note, .signed-in { display: none !important; } }
 .sidebar ul { list-style: none; }
 .sidebar a { display: block; color: #e2e8f0; text-decoration: none; padding: 0.7rem 0.8rem; border-radius: 6px; margin-bottom: 0.3rem; }
 .sidebar a:hover { background: #2c5282; }
