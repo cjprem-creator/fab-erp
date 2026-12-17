@@ -904,4 +904,84 @@ test('works orders, delivery dockets and invoices use WO, DEL and INV numbers', 
   assert.equal(next.data.invoice_number, 'INV03602');
 });
 
+test('a sales order stores customer PO links and shows them on the docket and invoice', async () => {
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const rejected = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 1, unit_price: 10 }],
+    po_files: [{ name: 'Wrong host', drive_url: 'https://example.com/po.pdf' }],
+  });
+  assert.equal(rejected.status, 400);
+  const insecure = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 1, unit_price: 10 }],
+    po_files: [{ drive_url: 'http://drive.google.com/file/d/abc' }],
+  });
+  assert.equal(insecure.status, 400);
+  const created = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    customer_po: 'PO-77',
+    lines: [{ part_id: part.id, quantity: 1, unit_price: 20 }],
+    po_files: [{
+      name: 'Signed PO',
+      drive_url: 'https://drive.google.com/file/d/abc123',
+      drive_path: 'G:\\My Drive\\Customers\\PO-77.pdf',
+    }],
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.po_attached, true);
+  assert.equal(created.data.po_files.length, 1);
+  assert.equal(created.data.po_files[0].name, 'Signed PO');
+  assert.equal(created.data.po_files[0].drive_url, 'https://drive.google.com/file/d/abc123');
+  assert.equal(created.data.po_files[0].drive_path, 'G:\\My Drive\\Customers\\PO-77.pdf');
+  const listed = await api('GET', '/api/orders');
+  const row = listed.data.find(item => item.id === created.data.id);
+  assert.equal(row.po_attached, true);
+  assert.equal(row.po_files[0].drive_url, 'https://drive.google.com/file/d/abc123');
+  const extra = await api('POST', '/api/orders/' + created.data.id + '/po-files', {
+    name: 'Email copy',
+    drive_url: 'https://docs.google.com/document/d/xyz',
+  });
+  assert.equal(extra.status, 200, JSON.stringify(extra.data));
+  assert.equal(extra.data.po_files.length, 2);
+  const fileId = extra.data.po_files.find(file => file.drive_url.includes('docs.google.com')).id;
+  const renamed = await api('PUT', '/api/orders/' + created.data.id + '/po-files/' + fileId, {
+    name: 'PO email',
+    drive_url: 'https://docs.google.com/document/d/xyz',
+    drive_path: 'G:\\My Drive\\Customers\\PO-email',
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.po_files.find(file => file.id === fileId).name, 'PO email');
+  const removed = await api('DELETE', '/api/orders/' + created.data.id + '/po-files/' + fileId);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.po_files.length, 1);
+  const quote = await api('POST', '/api/quotes', {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 1, pricing_mode: 'manual', unit_price: 15 }],
+  });
+  assert.equal(quote.status, 200, JSON.stringify(quote.data));
+  const converted = await api('POST', '/api/quotes/' + quote.data.id + '/convert', {
+    lines: [{ quote_item_id: quote.data.items[0].id, part_id: part.id, quantity: 1, unit_price: 15, include: true }],
+    po_files: [{ name: 'Quote PO', drive_url: 'https://drive.google.com/file/d/from-quote' }],
+  });
+  assert.equal(converted.status, 200, JSON.stringify(converted.data));
+  assert.equal(converted.data.po_files[0].name, 'Quote PO');
+  const released = await api('POST', '/api/orders/' + created.data.id + '/works-orders', {
+    lines: [{ order_item_id: created.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  const finished = await api('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 1, finished_at: '2026-12-17' });
+  assert.equal(finished.status, 200, JSON.stringify(finished.data));
+  const docket = await api('POST', '/api/orders/' + created.data.id + '/delivery-dockets', {
+    lines: [{ order_item_id: created.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(docket.status, 200, JSON.stringify(docket.data));
+  assert.equal(docket.data.po_files[0].drive_url, 'https://drive.google.com/file/d/abc123');
+  const invoice = await api('POST', '/api/delivery-dockets/' + docket.data.id + '/invoice', { invoice_date: '2026-12-17' });
+  assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
+  assert.equal(invoice.data.po_files[0].name, 'Signed PO');
+  assert.equal(invoice.data.po_files[0].drive_path, 'G:\\My Drive\\Customers\\PO-77.pdf');
+});
+
 });

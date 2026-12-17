@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeCustomer, customerFieldErrors } = require('../public/customer-validation.js');
+const { normalizeCustomer, customerFieldErrors, googleDriveDocError } = require('../public/customer-validation.js');
 
 test('name is required after trimming', () => {
   const errors = customerFieldErrors(normalizeCustomer({ name: '   ' }));
@@ -45,4 +45,14 @@ test('a drive folder link must be a web address', () => {
     drive_path: 'G:\\My Drive\\Acme',
   }));
   assert.equal(good.drive_url, undefined);
+});
+
+test('a customer PO link must be an https Google Drive or Docs address', () => {
+  assert.equal(googleDriveDocError(''), 'A Google Drive link is required');
+  assert.equal(googleDriveDocError('G:\\My Drive\\PO.pdf'), 'Enter an https link to Google Drive or Google Docs');
+  assert.equal(googleDriveDocError('http://drive.google.com/file/d/abc'), 'Enter an https link to Google Drive or Google Docs');
+  assert.equal(googleDriveDocError('https://example.com/file'), 'Enter an https link to Google Drive or Google Docs');
+  assert.equal(googleDriveDocError('https://drive.google.com/file/d/abc'), '');
+  assert.equal(googleDriveDocError('https://docs.google.com/document/d/abc'), '');
+  assert.equal(googleDriveDocError('https://www.docs.google.com/spreadsheets/d/abc'), '');
 });
