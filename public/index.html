@@ -40,6 +40,7 @@
         <li><a href="#production">Production</a></li>
         <li><a href="#rates">Rates</a></li>
         <li><a href="#company">Company</a></li>
+        <li id="nav-xero" class="hidden"><a href="#xero">Xero</a></li>
         <li><a href="#password">Change password</a></li>
         <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
@@ -283,6 +284,35 @@
         <h2>Delivery terms</h2>
         <p class="hint">These options appear in the Delivery terms dropdown on quotes, orders, purchase orders, delivery dockets and invoices. Removing an option does not change documents that already use it.</p>
         <div id="delivery-terms-editor"></div>
+      </section>
+      <section id="xero" class="section hidden">
+        <h1>Xero</h1>
+        <p class="hint">Invoices are sent to Xero as drafts in AUD. GST is 10% (tax type OUTPUT, sales account 200 unless you choose another).</p>
+        <p id="xero-reconnect" class="error hidden">Reconnect</p>
+        <div class="form-box">
+          <label class="field"><span>Connection</span>
+            <select id="xero-mode">
+              <option value="custom">Custom Connection</option>
+              <option value="standard">Standard OAuth app</option>
+            </select>
+          </label>
+          <label class="field"><span>Client ID</span><input id="xero-client-id" autocomplete="off"></label>
+          <label class="field"><span>Client secret</span><input id="xero-client-secret" type="password" autocomplete="new-password" placeholder="Client secret"></label>
+          <p class="hint">The secret is write-only. Leave it blank to keep the saved secret.</p>
+          <label class="field"><span>Redirect URI</span><input id="xero-redirect" readonly value="https://fab-erp.onrender.com/api/xero/callback"></label>
+          <p class="hint">Scopes: offline_access accounting.transactions accounting.contacts accounting.settings.read</p>
+          <p id="xero-org" class="hint"></p>
+          <label class="field"><span>Sales account</span><select id="xero-account"></select></label>
+          <label class="field"><span>Tax type</span><select id="xero-tax"></select></label>
+          <label class="field"><span>Auto-send invoices to Xero</span><input id="xero-auto" type="checkbox"></label>
+          <p id="xero-message" class="error"></p>
+          <div class="row-actions">
+            <button type="button" id="xero-save" onclick="saveXero()">Save</button>
+            <button type="button" id="xero-connect" onclick="connectXero()">Connect to Xero</button>
+            <button type="button" class="btn-secondary" onclick="testXero()">Test connection</button>
+            <button type="button" class="btn-secondary" onclick="syncXeroPayments()">Sync payments now</button>
+          </div>
+        </div>
       </section>
       <section id="password" class="section hidden">
         <h1>Change password</h1>

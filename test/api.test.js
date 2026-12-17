@@ -1275,6 +1275,25 @@ test('document contacts are stored and a PDF downloads under the document number
   assert.equal(buf.slice(0, 4).toString(), '%PDF');
 });
 
+test('xero settings never return or store the client secret in plain text', async () => {
+  const secret = 'super-secret-value';
+  const saved = await api('PUT', '/api/xero', {
+    mode: 'custom', client_id: 'cid-test', client_secret: secret, sales_account: '200', tax_type: 'OUTPUT', auto_send: false,
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.secret_set, true);
+  assert.equal(saved.data.client_id, 'cid-test');
+  assert.equal(JSON.stringify(saved.data).includes(secret), false);
+  const again = await api('GET', '/api/xero');
+  assert.equal(again.status, 200);
+  assert.equal(JSON.stringify(again.data).includes(secret), false);
+  assert.equal(again.data.redirect_uri, 'https://fab-erp.onrender.com/api/xero/callback');
+  const { store } = require('../server');
+  const row = await store.query('SELECT client_secret_enc FROM xero_settings WHERE id = 1');
+  assert.ok(row.rows[0].client_secret_enc);
+  assert.equal(row.rows[0].client_secret_enc.includes(secret), false);
+});
+
 test('delivery terms are a managed list and a document keeps a removed value', async () => {
   const terms = await api('GET', '/api/delivery-terms');
   assert.equal(terms.status, 200);

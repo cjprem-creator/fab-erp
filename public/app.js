@@ -98,6 +98,7 @@ async function login() {
     });
     token = data.token;
     localStorage.setItem('token', token);
+    applyRoleNav();
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('login-error').textContent = '';
@@ -107,6 +108,23 @@ async function login() {
   } catch (err) {
     document.getElementById('login-error').textContent = 'Login failed';
   }
+}
+
+function currentRole() {
+  if (!token) return '';
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = part + '='.repeat((4 - part.length % 4) % 4);
+    const json = JSON.parse(atob(padded));
+    return json.role || '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function applyRoleNav() {
+  const link = document.getElementById('nav-xero');
+  if (link) link.classList.toggle('hidden', currentRole() !== 'admin');
 }
 
 function logout() {
@@ -154,7 +172,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'company', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'company', 'xero', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -186,6 +204,10 @@ function showSection(id, options) {
   }
   if (id === 'rates') loadRates();
   if (id === 'company') loadCompany();
+  if (id === 'xero') {
+    if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
+    loadXero();
+  }
   if (id === 'dashboard') loadDashboard();
   if (id === 'orders') {
     if (!keep) { state.order = null; hideEl('order-editor'); }
@@ -2577,6 +2599,7 @@ async function onClick(event) {
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
+    if (action === 'send-xero') { await sendInvoiceToXero(); return; }
     if (action === 'add-invoice-line' && state.invoice && !invoiceIsLocked(state.invoice)) {
       readInvoiceEditor();
       state.invoice.lines = state.invoice.lines || [];
@@ -3361,6 +3384,7 @@ async function loadInvoices() {
     { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'xero', label: 'Xero', value: row => xeroStatusText(row) },
     { key: 'subtotal', label: 'Subtotal', type: 'number', value: row => aud(row.subtotal || 0), sortValue: row => Number(row.subtotal) || 0 },
     { key: 'gst', label: 'GST', type: 'number', value: row => aud(row.gst || 0), sortValue: row => Number(row.gst) || 0 },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
@@ -4261,7 +4285,9 @@ function invoiceSheet(row) {
     <div class="row-actions">
       <button type="button" data-action="save-invoice">Save</button>
       ${docActions('invoice')}
+      ${xeroActions(row)}
     </div>
+    <p>${xeroBadge(row)}${row.last_error ? ' <span class="hint">' + esc(row.last_error) + '</span>' : ''}</p>
     <div class="grid-2">
       <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
       <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
@@ -4369,6 +4395,7 @@ async function saveInvoice() {
   state.invoice = await api('/invoices/' + invoice.id, { method: 'PUT', body: JSON.stringify(payload) });
   renderInvoiceDetail(state.invoice);
   status('Saved ' + state.invoice.invoice_number);
+  watchXeroPending(state.invoice);
 }
 
 function vendorPairs(company, withPayment) {
@@ -4892,7 +4919,133 @@ async function saveCompany() {
   } catch (err) { status(err.message, true); }
 }
 
+function xeroStatusText(row) {
+  const status = row && row.xero_status || '';
+  if (row && row.last_error && status !== 'AUTHORISED' && status !== 'PAID' && status !== 'DRAFT') return 'Error';
+  if (status === 'PAID') return 'Paid';
+  if (status === 'AUTHORISED') return 'Approved';
+  if (status === 'DRAFT') return 'Draft in Xero';
+  if (status === 'PENDING') return 'Sending';
+  if (row && row.last_error) return 'Error';
+  return 'Not sent';
+}
+
+function xeroBadge(row) {
+  const label = xeroStatusText(row);
+  const kind = label === 'Error' ? 'error' : (label === 'Sending' ? 'wait' : (label === 'Not sent' ? '' : 'ok'));
+  return '<span class="xero-badge ' + kind + '">' + esc(label) + '</span>';
+}
+
+function xeroActions(row) {
+  const approved = row.xero_status === 'AUTHORISED' || row.xero_status === 'PAID';
+  const send = approved ? '' : '<button type="button" data-action="send-xero">' + (row.xero_invoice_id ? 'Resend' : 'Send to Xero') + '</button>';
+  const open = row.xero_invoice_id
+    ? '<a href="https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=' + encodeURIComponent(row.xero_invoice_id) + '" target="_blank" rel="noopener">Open in Xero</a>'
+    : '';
+  return send + open;
+}
+
+function watchXeroPending(row) {
+  if (!row || row.xero_status !== 'PENDING') return;
+  const id = row.id;
+  setTimeout(async () => {
+    if (!state.invoice || state.invoice.id !== id) return;
+    try {
+      const fresh = await api('/invoices/' + id);
+      if (state.invoice && state.invoice.id === fresh.id) {
+        state.invoice = fresh;
+        renderInvoiceDetail(fresh);
+      }
+    } catch (err) { /* the badge stays on Sending until the next open */ }
+  }, 1600);
+}
+
+async function sendInvoiceToXero() {
+  const invoice = state.invoice;
+  if (!invoice) return;
+  try {
+    state.invoice = await api('/invoices/' + invoice.id + '/xero', { method: 'POST', body: '{}' });
+    renderInvoiceDetail(state.invoice);
+    status(state.invoice.xero_status === 'PENDING' ? 'Sending ' + state.invoice.invoice_number + ' to Xero' : (state.invoice.last_error || 'Xero updated'));
+    watchXeroPending(state.invoice);
+  } catch (err) { status(err.message, true); }
+}
+
+function fillXeroSelect(id, rows, value, valueKey, labelKey) {
+  const select = document.getElementById(id);
+  if (!select) return;
+  const options = (rows || []).map(row => ({ value: row[valueKey] || '', label: (row[valueKey] || '') + (row[labelKey] ? ' — ' + row[labelKey] : '') }));
+  if (value && !options.some(row => row.value === value)) options.unshift({ value, label: value });
+  if (!options.length) options.push({ value: value || '', label: value || '' });
+  select.innerHTML = options.map(row => '<option value="' + esc(row.value) + '"' + (row.value === value ? ' selected' : '') + '>' + esc(row.label) + '</option>').join('');
+}
+
+async function loadXero() {
+  try {
+    const row = await api('/xero');
+    state.xero = row;
+    document.getElementById('xero-mode').value = row.mode || 'custom';
+    document.getElementById('xero-client-id').value = row.client_id || '';
+    document.getElementById('xero-client-secret').value = '';
+    document.getElementById('xero-client-secret').placeholder = row.secret_set ? 'Saved — enter a new secret to replace it' : 'Client secret';
+    document.getElementById('xero-redirect').value = row.redirect_uri || 'https://fab-erp.onrender.com/api/xero/callback';
+    document.getElementById('xero-auto').checked = !!row.auto_send;
+    fillXeroSelect('xero-account', row.accounts, row.sales_account || '200', 'code', 'name');
+    fillXeroSelect('xero-tax', row.tax_rates, row.tax_type || 'OUTPUT', 'tax_type', 'name');
+    const reconnect = document.getElementById('xero-reconnect');
+    if (reconnect) reconnect.classList.toggle('hidden', !row.needs_reconnect);
+    document.getElementById('xero-connect').textContent = row.needs_reconnect ? 'Reconnect' : 'Connect to Xero';
+    document.getElementById('xero-org').textContent = row.connected ? ('Connected to ' + (row.tenant_name || 'Xero')) : 'Not connected';
+    document.getElementById('xero-message').textContent = row.needs_reconnect ? '' : (row.last_error || '');
+  } catch (err) { status(err.message, true); }
+}
+
+function xeroPayload() {
+  return {
+    mode: document.getElementById('xero-mode').value,
+    client_id: document.getElementById('xero-client-id').value,
+    client_secret: document.getElementById('xero-client-secret').value,
+    sales_account: document.getElementById('xero-account').value,
+    tax_type: document.getElementById('xero-tax').value,
+    auto_send: document.getElementById('xero-auto').checked,
+  };
+}
+
+async function saveXero() {
+  try {
+    state.xero = await api('/xero', { method: 'PUT', body: JSON.stringify(xeroPayload()) });
+    await loadXero();
+    status('Xero settings saved');
+  } catch (err) { status(err.message, true); }
+}
+
+async function connectXero() {
+  try {
+    const saved = await api('/xero', { method: 'PUT', body: JSON.stringify(xeroPayload()) });
+    const result = await api('/xero/connect', { method: 'POST', body: JSON.stringify({ mode: saved.mode }) });
+    if (result.url) { window.location = result.url; return; }
+    await loadXero();
+    status(result.tenant_name ? 'Connected to ' + result.tenant_name : 'Connected to Xero');
+  } catch (err) { status(err.message, true); }
+}
+
+async function testXero() {
+  try {
+    const result = await api('/xero/test', { method: 'POST', body: '{}' });
+    await loadXero();
+    status(result.tenant_name ? 'Xero connection works — ' + result.tenant_name : 'Xero connection works');
+  } catch (err) { status(err.message, true); }
+}
+
+async function syncXeroPayments() {
+  try {
+    const result = await api('/xero/payments', { method: 'POST', body: '{}' });
+    status(result.error ? result.error : ('Payment sync updated ' + (result.updated || 0) + ' invoice' + ((result.updated || 0) === 1 ? '' : 's')));
+  } catch (err) { status(err.message, true); }
+}
+
 installBackButtons();
+applyRoleNav();
 if (token) {
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
