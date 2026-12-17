@@ -126,7 +126,9 @@ button.btn-link:hover { background: #e8eef5; }
 .print-only { display: none; }
 label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-radius: 6px; font: inherit; min-height: 4.5rem; }
 .company-logo { height: 22mm; width: auto; background: transparent; margin: 0.5rem 0 1rem; }
-.print-sheet { margin-top: 1.5rem; }
+@media screen {
+  .print-sheet { display: none !important; }
+}
 .aston-doc { background: white; color: #111; font-family: Helvetica, Arial, sans-serif; padding: 10mm 12mm 18mm; max-width: 277mm; }
 .doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .doc-top h1 { margin: 0; font-size: 22pt; font-weight: 700; letter-spacing: -0.02em; }
@@ -150,10 +152,10 @@ label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-r
 .doc-foot { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1.6rem; font-size: 9pt; }
 .doc-foot .thanks { font-weight: 700; }
 @media print {
-  .sidebar, #status, .page-back, .page-head, .no-print, .modal, .list-toolbar, .editor > :not(.print-sheet), .record-page > :not(.print-sheet) { display: none !important; }
-  .content { margin: 0; padding: 0; }
+  #login-screen, #app, #status, .modal { display: none !important; }
+  .print-sheet { display: block !important; }
   .print-only { display: block; }
-  body { background: white; }
+  body { background: white; margin: 0; }
   .print-sheet, .aston-doc { box-shadow: none; max-width: none; margin: 0; padding: 0; }
   .doc-foot { position: fixed; left: 0; right: 0; bottom: 0; }
   .page-no::after { content: counter(page) " of " counter(pages); }
