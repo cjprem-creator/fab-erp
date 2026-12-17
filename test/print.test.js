@@ -42,9 +42,8 @@ test('the shared print uses the quotation layout for every document', () => {
     footerThanks: 'From Aston Team.',
   });
   assert.match(invoice, /<h1>Tax Invoice INV03600<\/h1>/);
-  const split = Print.documentHtml({ title: 'Tax Invoice INV03600', docNumber: 'INV03600', columns: [], rows: [] });
-  assert.match(split, /<h1>Tax Invoice<\/h1>/);
-  assert.match(split, /class="doc-number">INV03600/);
+  assert.doesNotMatch(invoice, /<th[^>]*>#<\/th>/);
+  assert.match(invoice, /1 \/ 1/);
   assert.match(invoice, /src="\/img\/aston-logo.png"/);
   assert.match(invoice, /Part #/);
   assert.match(invoice, /Part description/);
@@ -72,10 +71,16 @@ test('the shared print uses the quotation layout for every document', () => {
   assert.match(Print.money(1750), /^AUD 1,750\.00$/);
   assert.match(Print.PAGE_CSS, /margin:\s*0/);
   assert.match(Print.PAGE_CSS, /font-size:\s*7pt/);
-  assert.match(Print.PAGE_CSS, /font-size:\s*16pt/);
+  assert.match(Print.PAGE_CSS, /font-size:\s*18pt/);
+  assert.match(Print.PAGE_CSS, /font-weight:\s*400/);
   assert.match(Print.PAGE_CSS, /font-size:\s*8pt/);
-  assert.match(Print.PAGE_CSS, /max-height:\s*45pt/);
+  assert.match(Print.PAGE_CSS, /height:\s*40pt/);
+  assert.match(Print.PAGE_CSS, /grid-template-columns:\s*30mm 1fr/);
   assert.match(Print.PAGE_CSS, /padding:\s*10mm/);
+  const slices = Print.planSlices([10, 10, 10, 10], 25, 30, 15);
+  assert.equal(slices[0].tail, false);
+  assert.equal(slices[slices.length - 1].tail, true);
+  assert.equal(slices[0].end - slices[0].start, 2);
   assert.doesNotMatch(Print.PAGE_CSS, /position:\s*fixed/);
   const page = Print.pageHtml({ title: 'Quotation GRQ190009', docNumber: 'GRQ190009', footerTerms: 'terms', footerThanks: 'thanks' });
   assert.match(page, /<title>GRQ190009<\/title>/);

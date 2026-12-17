@@ -16,18 +16,17 @@
     return 'AUD ' + amount.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  const KEEP_LABELS = { Date: true, Customer: true, Order: true };
+
+  function shownPairs(list) {
+    return (list || []).filter(row => KEEP_LABELS[row.label] || String(row.value || '').trim());
+  }
+
   function pairs(list) {
-    return (list || []).map(row => {
+    return shownPairs(list).map(row => {
       const vendor = row.label === 'Vendor' ? ' vendor' : '';
       return `<div class="pair${vendor}"><span class="lbl">${esc(row.label)}</span><span class="val">${esc(row.value || '')}</span></div>`;
     }).join('');
-  }
-
-  function titleBlock(doc) {
-    const full = String(doc.title || '');
-    const number = String(doc.docNumber || '');
-    const name = number && full.endsWith(number) ? full.slice(0, full.length - number.length).trim() : full;
-    return `<div class="doc-heading"><h1>${esc(name)}</h1>${number ? `<div class="doc-number">${esc(number)}</div>` : ''}</div>`;
   }
 
   function cells(row, columns) {
@@ -39,74 +38,141 @@
     }).join('');
   }
 
-  function documentHtml(model) {
+  function colgroup(columns) {
+    return '<colgroup>' + columns.map(column => {
+      if (column.key === 'description') return '<col class="col-desc">';
+      if (column.align === 'right' || column.money) return '<col class="col-num">';
+      return '<col class="col-text">';
+    }).join('') + '</colgroup>';
+  }
+
+  function theadHtml(columns) {
+    return '<thead><tr>' + columns.map(column => `<th${column.align === 'right' ? ' class="num"' : ''}>${esc(column.label)}</th>`).join('') + '</tr></thead>';
+  }
+
+  function rowHtml(row, columns, zebra) {
+    if (row.heading) return `<tr class="section"><td colspan="${columns.length}">${esc(row.heading)}</td></tr>`;
+    return `<tr class="${zebra ? 'zebra' : 'plain'}">${cells(row, columns)}</tr>`;
+  }
+
+  function bodyHtml(rows, columns, start, end) {
+    let dataIndex = 0;
+    for (let i = 0; i < start; i++) if (!(rows[i] && rows[i].heading)) dataIndex += 1;
+    let html = '';
+    for (let i = start; i < end; i++) {
+      const row = rows[i];
+      const zebra = !(row && row.heading) && dataIndex % 2 === 1;
+      if (!(row && row.heading)) dataIndex += 1;
+      html += rowHtml(row, columns, zebra);
+    }
+    return html;
+  }
+
+  function totalsHtml(totals, columns) {
+    const span = Math.max(1, columns.length - 2);
+    return (totals || []).map(row => `<tr class="${row.bold ? 'grand' : 'tot'}"><td colspan="${span}">${esc(row.label)}</td><td class="num">${esc(row.mid || '')}</td><td class="num">${esc(row.amount || '')}</td></tr>`).join('');
+  }
+
+  function headHtml(doc) {
+    return `<div class="doc-head-block">
+      <div class="doc-top"><h1>${esc(doc.title || '')}</h1><img src="${esc(doc.logo || '/img/aston-logo.png')}" alt="Aston Precision"></div>
+      <div class="doc-meta"><div class="meta-col">${pairs(doc.left)}</div><div class="meta-col">${pairs(doc.right)}</div></div>
+    </div>`;
+  }
+
+  function tailHtml(doc, columns) {
+    const signs = doc.signatures ? `<div class="signs"><div><span>Received by (name)</span><div class="sign-line"></div></div><div><span>Signature</span><div class="sign-line"></div></div><div><span>Date</span><div class="sign-line"></div></div></div>` : '';
+    const thanks = doc.footerThanks ? `<div class="thanks">${esc(doc.footerThanks)}</div>` : '';
+    const totals = (doc.totals || []).length ? `<table class="doc-lines totals">${colgroup(columns)}<tbody>${totalsHtml(doc.totals, columns)}</tbody></table>` : '';
+    return `<div class="doc-tail">${totals}${signs}<footer class="doc-foot"><div>${esc(doc.footerTerms || '')}</div>${thanks}</footer></div>`;
+  }
+
+  function planSlices(rowHeights, firstRoom, nextRoom, tailHeight) {
+    const slices = [];
+    let index = 0;
+    let room = firstRoom;
+    const heights = rowHeights || [];
+    if (!heights.length) return [{ start: 0, end: 0, tail: true }];
+    while (index < heights.length) {
+      const start = index;
+      let used = 0;
+      while (index < heights.length && used + heights[index] <= room + 0.5) {
+        used += heights[index];
+        index += 1;
+      }
+      if (index === start) index += 1;
+      const finished = index >= heights.length;
+      if (finished && used + tailHeight <= room + 0.5) slices.push({ start, end: index, tail: true });
+      else if (finished) {
+        slices.push({ start, end: index, tail: false });
+        slices.push({ start: index, end: index, tail: true });
+      } else slices.push({ start, end: index, tail: false });
+      room = nextRoom;
+    }
+    return slices;
+  }
+
+  function pagesHtml(model, slices) {
     const doc = model || {};
     const columns = doc.columns || [];
-    let number = 0;
-    const body = (doc.rows || []).map(row => {
-      if (row.heading) {
-        return `<tr class="section"><td></td><td colspan="${columns.length}">${esc(row.heading)}</td></tr>`;
-      }
-      number += 1;
-      return `<tr><td class="num">${number}</td>${cells(row, columns)}</tr>`;
+    const rows = doc.rows || [];
+    const parts = slices && slices.length ? slices : [{ start: 0, end: rows.length, tail: true }];
+    return parts.map((slice, pageIndex) => {
+      const table = `<table class="doc-lines${pageIndex === 0 ? ' after-head' : ''}">${colgroup(columns)}${theadHtml(columns)}<tbody>${bodyHtml(rows, columns, slice.start, slice.end)}${slice.tail ? totalsHtml(doc.totals, columns) : ''}</tbody></table>`;
+      const signs = slice.tail && doc.signatures ? `<div class="signs"><div><span>Received by (name)</span><div class="sign-line"></div></div><div><span>Signature</span><div class="sign-line"></div></div><div><span>Date</span><div class="sign-line"></div></div></div>` : '';
+      const thanks = doc.footerThanks ? `<div class="thanks">${esc(doc.footerThanks)}</div>` : '';
+      const foot = slice.tail ? `<footer class="doc-foot"><div>${esc(doc.footerTerms || '')}</div>${thanks}</footer>` : '';
+      return `<section class="sheet-page">${pageIndex === 0 ? headHtml(doc) : ''}${table}${signs}${foot}<div class="page-num">${pageIndex + 1} / ${parts.length}</div></section>`;
     }).join('');
-    const totals = (doc.totals || []).map(row => `<div class="total-row${row.bold ? ' bold' : ''}"><span>${esc(row.label)}</span><span>${esc(row.mid || '')}</span><span>${esc(row.amount || '')}</span></div>`).join('');
-    const signs = doc.signatures ? `<div class="signs">
-      <div><span>Received by (name)</span><div class="sign-line"></div></div>
-      <div><span>Signature</span><div class="sign-line"></div></div>
-      <div><span>Date</span><div class="sign-line"></div></div>
-    </div>` : '';
-    const thanks = doc.footerThanks ? `<div class="thanks">${esc(doc.footerThanks)}</div>` : '';
-    return `<article class="aston-doc">
-      <header class="doc-top">
-        ${titleBlock(doc)}
-        <img src="${esc(doc.logo || '/img/aston-logo.png')}" alt="Aston Precision">
-      </header>
-      <div class="doc-meta">
-        <div>${pairs(doc.left)}</div>
-        <div>${pairs(doc.right)}</div>
-      </div>
-      <table class="doc-lines">
-        <thead><tr><th class="num">#</th>${columns.map(column => `<th${column.align === 'right' ? ' class="num"' : ''}>${esc(column.label)}</th>`).join('')}</tr></thead>
-        <tbody>${body}</tbody>
-      </table>
-      ${totals ? `<div class="doc-totals">${totals}</div>` : ''}
-      ${signs}
-      <footer class="doc-foot">
-        <div><div>${esc(doc.footerTerms || '')}</div>${thanks}</div>
-        <div class="page-no"></div>
-      </footer>
-    </article>`;
+  }
+
+  function measureHtml(model) {
+    const doc = model || {};
+    const columns = doc.columns || [];
+    const rows = doc.rows || [];
+    return `<div class="mm-probe"></div>${headHtml(doc)}<table class="doc-lines after-head">${colgroup(columns)}${theadHtml(columns)}<tbody>${rows.map((row, index) => rowHtml(row, columns, false).replace('<tr', `<tr data-row="${index}"`)).join('')}</tbody></table>${tailHtml(doc, columns)}`;
+  }
+
+  function documentHtml(model) {
+    const rows = (model && model.rows) || [];
+    return pagesHtml(model, [{ start: 0, end: rows.length, tail: true }]);
   }
 
   const PAGE_CSS = `
     @page { size: A4 landscape; margin: 0; }
     html, body { margin: 0; padding: 0; background: white; }
-    body { font-family: Helvetica, Arial, sans-serif; color: #111; }
-    .aston-doc { box-sizing: border-box; width: 297mm; background: white; padding: 10mm; font-size: 7pt; line-height: 1.25; font-family: Helvetica, Arial, sans-serif; }
-    .doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8pt; }
-    .doc-heading h1 { margin: 0; font-size: 16pt; font-weight: 700; line-height: 1.15; }
-    .doc-number { font-size: 9pt; line-height: 1.25; }
-    .doc-top img { max-height: 45pt; width: auto; }
-    .doc-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; margin: 6pt 0 8pt; }
-    .pair { display: grid; grid-template-columns: 68pt 1fr; gap: 3pt; margin: 0; font-size: 7pt; line-height: 1.25; }
+    body, .sheet-page { font-family: Helvetica, Arial, sans-serif; color: #111; }
+    .sheet-page { box-sizing: border-box; width: 297mm; height: 210mm; padding: 10mm; position: relative; background: white; overflow: hidden; font-size: 7pt; line-height: 1.25; break-after: page; page-break-after: always; }
+    .sheet-page:last-child { break-after: auto; page-break-after: auto; }
+    .doc-top { display: flex; justify-content: space-between; align-items: flex-start; }
+    .doc-top h1 { margin: 0; font-size: 18pt; font-weight: 400; line-height: 1; }
+    .doc-top img { height: 40pt; width: auto; display: block; }
+    .doc-meta { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8mm; margin-top: 12mm; align-items: start; }
+    .pair { display: grid; grid-template-columns: 30mm 1fr; column-gap: 2mm; margin: 0 0 5pt; font-size: 7pt; line-height: 1.25; align-items: start; }
     .pair .lbl { font-weight: 700; }
     .pair .val { white-space: pre-line; }
     .pair.vendor .val { font-size: 9pt; font-weight: 700; }
     .doc-lines { width: 100%; border-collapse: collapse; font-size: 7pt; line-height: 1.25; }
-    .doc-lines th { background: #ececec; text-align: left; font-weight: 700; padding: 2pt 3pt; }
-    .doc-lines td { padding: 2pt 3pt; border-bottom: 0.4pt solid #e4e4e4; vertical-align: top; }
+    .doc-lines.after-head { margin-top: 8mm; }
+    .doc-lines col.col-desc { width: auto; }
+    .doc-lines col.col-num { width: 28mm; }
+    .doc-lines col.col-text { width: 32mm; }
+    .doc-lines th { background: #ececec; text-align: left; font-weight: 700; font-size: 7pt; padding: 3pt; border-bottom: 1px solid #222; }
+    .doc-lines td { padding: 3pt; vertical-align: top; }
+    .doc-lines tbody tr.zebra td { background: #f3f3f3; }
     .doc-lines .num, .doc-lines th.num { text-align: right; white-space: nowrap; }
     .doc-lines tr.section td { font-weight: 700; background: #f7f7f7; }
-    .doc-totals { margin-left: auto; width: 240pt; margin-top: 4pt; break-inside: avoid; page-break-inside: avoid; }
-    .total-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8pt; padding: 2pt 3pt; font-size: 8pt; line-height: 1.25; }
-    .total-row:nth-child(odd) { background: #f3f3f3; }
-    .total-row.bold { font-weight: 700; }
-    .signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10pt; margin-top: 8pt; font-size: 7pt; break-inside: avoid; page-break-inside: avoid; }
+    .doc-lines tr.tot td { font-size: 7pt; }
+    .doc-lines tr.grand td { font-size: 8pt; font-weight: 700; background: #ececec; }
+    .doc-lines.totals { margin-top: 0; }
+    tr, .doc-foot, .signs { break-inside: avoid; page-break-inside: avoid; }
+    thead { display: table-header-group; }
+    .signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10pt; margin-top: 8pt; font-size: 7pt; }
     .sign-line { border-bottom: 0.6pt solid #222; height: 14pt; margin-top: 3pt; }
-    .doc-foot { display: flex; justify-content: space-between; gap: 8pt; margin-top: 8pt; font-size: 7pt; line-height: 1.25; break-inside: avoid; page-break-inside: avoid; }
+    .doc-foot { margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
     .doc-foot .thanks { font-weight: 700; }
-    .page-no::after { content: counter(page) " of " counter(pages); }
+    .page-num { position: absolute; left: 0; right: 0; bottom: 3mm; text-align: center; font-size: 7pt; }
+    .mm-probe { height: 10mm; width: 10mm; }
   `;
 
   function pageHtml(model) {
@@ -167,5 +233,5 @@
     return { to: opts.to || '', subject, body, url: 'https://mail.google.com/mail/?' + params.toString() };
   }
 
-  return { esc, money, documentHtml, pageHtml, PAGE_CSS, fileName, recipient, emailDraft };
+  return { esc, money, documentHtml, measureHtml, pagesHtml, planSlices, pageHtml, PAGE_CSS, fileName, recipient, emailDraft };
 });
