@@ -4438,7 +4438,7 @@ function readOpenPrintFields(kind) {
   }
 }
 
-function renderDocPrint(kind) {
+async function renderDocPrint(kind) {
   if (typeof Print === 'undefined') return;
   const company = state.company || {};
   const host = document.getElementById('print-root');
@@ -4662,8 +4662,38 @@ function renderDocPrint(kind) {
   }
   model.fileName = Print.fileName(model.docNumber);
   state.printModel = model;
-  host.innerHTML = Print.documentHtml(model);
+  await layoutDocument(model);
   return model;
+}
+
+function measureDocument(stage) {
+  const probe = stage.querySelector('.mm-probe');
+  const mm = probe ? probe.getBoundingClientRect().height / 10 : 3.78;
+  const content = mm * (210 - 10 - 14);
+  const head = stage.querySelector('.doc-head-block');
+  const thead = stage.querySelector('thead');
+  const tail = stage.querySelector('.doc-tail');
+  const rows = Array.from(stage.querySelectorAll('tr[data-row]')).map(row => row.getBoundingClientRect().height);
+  return {
+    rows,
+    firstRoom: content - (head ? head.getBoundingClientRect().height : 0) - (thead ? thead.getBoundingClientRect().height : 0),
+    nextRoom: content - (thead ? thead.getBoundingClientRect().height : 0),
+    tail: tail ? tail.getBoundingClientRect().height : 0,
+  };
+}
+
+async function layoutDocument(model) {
+  const stage = document.getElementById('pdf-stage');
+  const root = document.getElementById('print-root');
+  if (!stage || typeof Print === 'undefined') return;
+  stage.style.left = '0px';
+  stage.innerHTML = Print.measureHtml(model);
+  const metrics = measureDocument(stage);
+  const slices = Print.planSlices(metrics.rows, metrics.firstRoom, metrics.nextRoom, metrics.tail);
+  const html = Print.pagesHtml(model, slices);
+  stage.innerHTML = html;
+  if (root) root.innerHTML = html;
+  stage.style.left = '-4000px';
 }
 
 async function ensurePrint(kind) {
@@ -4703,21 +4733,31 @@ async function downloadPdf(kind) {
     status('Could not save the PDF', true);
     return;
   }
-  stage.innerHTML = Print.documentHtml(model);
-  const sheet = stage.querySelector('.aston-doc');
+  const pages = Array.from(stage.querySelectorAll('.sheet-page'));
+  if (!pages.length) {
+    status('Could not save the PDF', true);
+    return;
+  }
+  stage.style.left = '0px';
   try {
-    await html2pdf().set({
+    const canvasOpts = {
       margin: 0,
-      filename: model.fileName,
-      pagebreak: { mode: ['css', 'legacy'], avoid: ['.doc-foot', '.doc-totals', '.signs'] },
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, backgroundColor: '#ffffff', useCORS: true },
-      jsPDF: { unit: 'pt', format: 'a4', orientation: 'landscape' },
-    }).from(sheet).save();
+      html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0, useCORS: true },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+      pagebreak: { mode: ['avoid-all', 'css', 'legacy'], avoid: 'tr' },
+      image: { type: 'jpeg', quality: 0.95 },
+    };
+    const pdf = await html2pdf().set(Object.assign({ filename: model.fileName }, canvasOpts)).from(pages[0]).toPdf().get('pdf');
+    for (let index = 1; index < pages.length; index++) {
+      const canvas = await html2pdf().set(canvasOpts).from(pages[index]).toCanvas().get('canvas');
+      pdf.addPage('a4', 'landscape');
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 297, 210);
+    }
+    pdf.save(model.fileName);
   } catch (err) {
     status('Could not save the PDF', true);
   } finally {
-    stage.innerHTML = '';
+    stage.style.left = '-4000px';
   }
 }
 

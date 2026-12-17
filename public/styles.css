@@ -132,35 +132,42 @@ label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-r
 @media screen {
   .print-sheet { display: none !important; }
 }
-.aston-doc { box-sizing: border-box; width: 297mm; max-width: 100%; background: white; color: #111; font-family: Helvetica, Arial, sans-serif; font-size: 7pt; line-height: 1.25; padding: 10mm; }
-.doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8pt; }
-.doc-heading h1 { margin: 0; font-size: 16pt; font-weight: 700; line-height: 1.15; }
-.doc-number { font-size: 9pt; line-height: 1.25; }
-.doc-top img { max-height: 45pt; width: auto; }
-.doc-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; margin: 6pt 0 8pt; }
-.pair { display: grid; grid-template-columns: 68pt 1fr; gap: 3pt; margin: 0; font-size: 7pt; line-height: 1.25; align-items: start; }
+.sheet-page { box-sizing: border-box; width: 297mm; height: 210mm; padding: 10mm; position: relative; background: white; overflow: hidden; font-family: Helvetica, Arial, sans-serif; font-size: 7pt; line-height: 1.25; color: #111; }
+.doc-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.doc-top h1 { margin: 0; font-size: 18pt; font-weight: 400; line-height: 1; }
+.doc-top img { height: 40pt; width: auto; display: block; }
+.doc-meta { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8mm; margin-top: 12mm; align-items: start; }
+.pair { display: grid; grid-template-columns: 30mm 1fr; column-gap: 2mm; margin: 0 0 5pt; font-size: 7pt; line-height: 1.25; align-items: start; }
 .pair .lbl { font-weight: 700; }
 .pair .val { white-space: pre-line; }
 .pair.vendor .val { font-size: 9pt; font-weight: 700; }
-.doc-lines { width: 100%; border-collapse: collapse; font-size: 7pt; line-height: 1.25; margin-top: 4pt; }
-.doc-lines th { background: #ececec; text-align: left; font-weight: 700; padding: 2pt 3pt; border-bottom: 0.4pt solid #ccc; }
-.doc-lines td { padding: 2pt 3pt; border-bottom: 0.4pt solid #e4e4e4; vertical-align: top; }
+.doc-lines { width: 100%; border-collapse: collapse; font-size: 7pt; line-height: 1.25; }
+.doc-lines.after-head { margin-top: 8mm; }
+.doc-lines col.col-desc { width: auto; }
+.doc-lines col.col-num { width: 28mm; }
+.doc-lines col.col-text { width: 32mm; }
+.doc-lines th { background: #ececec; text-align: left; font-weight: 700; font-size: 7pt; padding: 3pt; border-bottom: 1px solid #222; }
+.doc-lines td { padding: 3pt; vertical-align: top; }
+.doc-lines tbody tr.zebra td { background: #f3f3f3; }
 .doc-lines .num, .doc-lines th.num { text-align: right; white-space: nowrap; }
 .doc-lines tr.section td { font-weight: 700; background: #f7f7f7; }
-.doc-totals { margin-left: auto; width: 240pt; margin-top: 4pt; }
-.total-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8pt; padding: 2pt 3pt; font-size: 8pt; line-height: 1.25; }
-.total-row:nth-child(odd) { background: #f3f3f3; }
-.total-row span:last-child, .total-row span:nth-child(2) { text-align: right; }
-.total-row.bold { font-weight: 700; }
+.doc-lines tr.grand td { font-size: 8pt; font-weight: 700; background: #ececec; }
 .signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10pt; margin-top: 8pt; font-size: 7pt; }
 .sign-line { border-bottom: 0.6pt solid #222; height: 14pt; margin-top: 3pt; }
-.doc-foot { display: flex; justify-content: space-between; gap: 8pt; margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
+.doc-foot { margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
+.doc-foot .thanks { font-weight: 700; }
+.page-num { position: absolute; left: 0; right: 0; bottom: 3mm; text-align: center; font-size: 7pt; }
+.mm-probe { height: 10mm; width: 10mm; }
 #pdf-stage { position: fixed; left: -4000px; top: 0; width: 297mm; background: white; }
 .doc-foot .thanks { font-weight: 700; }
 @media print {
   #pdf-stage { display: none !important; }
   #login-screen, #app, #status, .modal { display: none !important; }
   .print-sheet { display: block !important; }
+  .sheet-page { break-after: page; page-break-after: always; }
+  .sheet-page:last-child { break-after: auto; page-break-after: auto; }
+  tr, .doc-foot, .signs { break-inside: avoid; page-break-inside: avoid; }
+  thead { display: table-header-group; }
   .print-only { display: block; }
   body { background: white; margin: 0; }
   .print-sheet, .aston-doc { box-shadow: none; max-width: none; margin: 0; }
