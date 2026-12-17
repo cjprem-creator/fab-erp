@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const DxfParser = require('dxf-parser');
 const records = require('./lib/records');
+const { applyCompanyUpdate } = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
@@ -159,10 +160,7 @@ app.get('/api/company', authenticate, async (req, res) => {
 
 app.put('/api/company', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const body = req.body || {};
-    data.company = data.company || { name: 'Aston Precision', abn: '' };
-    if (body.name != null) data.company.name = String(body.name);
-    if (body.abn != null) data.company.abn = String(body.abn);
+    data.company = applyCompanyUpdate(data.company, req.body || {});
     res.json(data.company);
   });
 });
@@ -672,9 +670,15 @@ function presentWorks(data, wo) {
 
 function presentDocket(data, docket) {
   const order = (data.orders || []).find(row => row.id === docket.order_id);
-  return Object.assign({}, docket, customerBits(data, docket.customer_id), {
+  const customer = (data.customers || []).find(row => row.id === docket.customer_id);
+  const lines = (docket.lines || []).map(line => {
+    const item = order && (order.lines || []).find(row => row.id === line.order_item_id);
+    return Object.assign({}, line, { ordered_qty: item ? item.quantity : line.quantity });
+  });
+  return Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',
-    company: data.company || { name: 'Aston Precision', abn: '' },
+    phone: customer ? (customer.phone || '') : '',
+    company: data.company,
     po_files: order ? (order.po_files || []) : [],
   });
 }
@@ -688,8 +692,9 @@ function presentInvoice(data, invoice) {
   return Object.assign({}, invoice, customerBits(data, invoice.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     docket_numbers: numbers,
-    company: data.company || { name: 'Aston Precision', abn: '' },
+    company: data.company,
     po_files: order ? (order.po_files || []) : [],
+    discount_amount: records.Costing.round2((Number(invoice.subtotal) || 0) * (Number(invoice.discount_pct) || 0) / 100),
   });
 }
 
@@ -804,7 +809,7 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
     const body = req.body || {};
-    ['address', 'customer_po', 'docket_date', 'notes', 'delivered_by'].forEach(key => {
+    ['address', 'customer_po', 'docket_date', 'notes', 'delivered_by', 'delivery_terms'].forEach(key => {
       if (body[key] != null) docket[key] = String(body[key]);
     });
     if (body.packages != null) docket.packages = Math.max(0, Math.round(Number(body.packages) || 0));
@@ -890,6 +895,17 @@ app.put('/api/invoices/:id', authenticate, async (req, res) => {
     if (body.paid_at != null) invoice.paid_at = String(body.paid_at);
     if (body.notes != null) invoice.notes = String(body.notes);
     if (body.due_date != null) invoice.due_date = String(body.due_date);
+    ['billing_address', 'shipping_address', 'delivery_terms', 'reference', 'phone'].forEach(key => {
+      if (body[key] != null) invoice[key] = String(body[key]);
+    });
+    if (body.discount_pct != null) invoice.discount_pct = Number(body.discount_pct) || 0;
+    if (Array.isArray(body.lines)) {
+      body.lines.forEach(line => {
+        const found = (invoice.lines || []).find(row => row.id === Number(line.id));
+        if (found && line.delivery_date != null) found.delivery_date = String(line.delivery_date);
+      });
+    }
+    if (invoice.lines && invoice.lines.length) fulfilment.applyInvoiceTotals(invoice);
     res.json(presentInvoice(data, invoice));
   });
 });

@@ -125,13 +125,40 @@ button.btn-link:hover { background: #e8eef5; }
 .doc-title h2 { margin: 0; }
 .print-only { display: none; }
 label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-radius: 6px; font: inherit; min-height: 4.5rem; }
+.company-logo { height: 22mm; width: auto; background: transparent; margin: 0.5rem 0 1rem; }
+.print-sheet { margin-top: 1.5rem; }
+.aston-doc { background: white; color: #111; font-family: Helvetica, Arial, sans-serif; padding: 10mm 12mm 18mm; max-width: 277mm; }
+.doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.doc-top h1 { margin: 0; font-size: 22pt; font-weight: 700; letter-spacing: -0.02em; }
+.doc-top img { height: 22mm; width: auto; }
+.doc-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: 1rem 0 1.1rem; }
+.pair { display: grid; grid-template-columns: 8.2rem 1fr; gap: 0.35rem; margin: 0.12rem 0; font-size: 10pt; align-items: start; }
+.pair .lbl { font-weight: 700; }
+.pair .val { white-space: pre-line; }
+.doc-lines { width: 100%; border-collapse: collapse; font-size: 10pt; margin-top: 0.4rem; }
+.doc-lines th { background: #ececec; text-align: left; font-weight: 700; padding: 0.35rem 0.4rem; border-bottom: 1px solid #ccc; }
+.doc-lines td { padding: 0.32rem 0.4rem; border-bottom: 1px solid #e4e4e4; vertical-align: top; }
+.doc-lines .num, .doc-lines th.num { text-align: right; white-space: nowrap; }
+.doc-lines tr.section td { font-weight: 700; background: #f7f7f7; border-bottom: 1px solid #ddd; }
+.doc-totals { margin-left: auto; width: min(420px, 100%); margin-top: 0.35rem; }
+.total-row { display: grid; grid-template-columns: 1fr auto auto; gap: 1rem; padding: 0.28rem 0.4rem; font-size: 10pt; }
+.total-row:nth-child(odd) { background: #f3f3f3; }
+.total-row span:last-child, .total-row span:nth-child(2) { text-align: right; }
+.total-row.bold { font-weight: 700; font-size: 11pt; }
+.signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1.5rem; margin-top: 1.4rem; font-size: 10pt; }
+.sign-line { border-bottom: 1px solid #222; height: 1.6rem; margin-top: 0.35rem; }
+.doc-foot { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1.6rem; font-size: 9pt; }
+.doc-foot .thanks { font-weight: 700; }
 @media print {
-  .sidebar, #status, .page-back, .no-print, .modal, .list-toolbar { display: none !important; }
+  .sidebar, #status, .page-back, .page-head, .no-print, .modal, .list-toolbar, .editor > :not(.print-sheet), .record-page > :not(.print-sheet) { display: none !important; }
   .content { margin: 0; padding: 0; }
   .print-only { display: block; }
   body { background: white; }
-  .record-page, .print-sheet { box-shadow: none; }
+  .print-sheet, .aston-doc { box-shadow: none; max-width: none; margin: 0; padding: 0; }
+  .doc-foot { position: fixed; left: 0; right: 0; bottom: 0; }
+  .page-no::after { content: counter(page) " of " counter(pages); }
 }
+@page { size: A4 landscape; margin: 12mm 12mm 16mm 12mm; }
 html.embed .sidebar { display: none; }
 html.embed .content { margin-left: 0; }
 html.embed #stock > h1,
