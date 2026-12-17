@@ -1424,17 +1424,25 @@ test('saves update only the edited records and reject a stale version', async ()
     }
     return false;
   }
+  function rowKey(table, row) {
+    if (table === 'schema_migrations') return row.version;
+    if (row.key != null && row.id == null) return table + ':' + row.key;
+    if (table === 'invoice_dockets') return row.invoice_id + ':' + row.docket_id;
+    if (table === 'part_files') return row.part_id + ':' + row.id;
+    if (table === 'bom_lines') return row.bom_id + ':' + row.id;
+    if (table === 'routing_lines') return row.routing_id + ':' + row.id;
+    if (table === 'document_versions') return row.doc_type + ':' + row.doc_id + ':' + row.version_no;
+    return String(row.id);
+  }
   for (const table of tables) {
     assert.ok(after[table].length >= before[table].length, table + ' count dropped');
-    const afterByKey = new Map(after[table].map(row => [JSON.stringify([row.id, row.key, row.part_id, row.bom_id, row.routing_id, row.quote_id, row.order_id, row.invoice_id, row.docket_id, row.doc_type, row.doc_id, row.version_no]), row]));
+    const afterByKey = new Map(after[table].map(row => [rowKey(table, row), row]));
     for (const row of before[table]) {
       if (touched(table, row)) continue;
-      const key = JSON.stringify([row.id, row.key, row.part_id, row.bom_id, row.routing_id, row.quote_id, row.order_id, row.invoice_id, row.docket_id, row.doc_type, row.doc_id, row.version_no]);
-      const found = after[table].find(item => JSON.stringify([item.id, item.key, item.part_id, item.bom_id, item.routing_id, item.quote_id, item.order_id, item.invoice_id, item.docket_id, item.doc_type, item.doc_id, item.version_no]) === key);
+      const found = afterByKey.get(rowKey(table, row));
       assert.ok(found, table + ' lost a row');
-      assert.deepEqual(found, row, table);
+      assert.deepEqual(found, row, table + ' ' + rowKey(table, row));
     }
-    void afterByKey;
   }
   const numbers = await store.query('SELECT quote_number FROM quotes ORDER BY id');
   const previousNumbers = before.quotes.map(row => row.quote_number).sort();
