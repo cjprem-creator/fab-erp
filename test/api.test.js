@@ -1030,4 +1030,40 @@ test('an invoice can be raised before delivery and a later docket does not invoi
   assert.match(fromDocket.data.error, /Nothing left to invoice/);
 });
 
+test('company print details are seeded and an invoice copies the order reference', async () => {
+  const company = await api('GET', '/api/company');
+  assert.equal(company.status, 200);
+  assert.match(company.data.address, /Melverton Drive, Hallam 3803/);
+  assert.match(company.data.payment_details, /BSB 802919 Account 5868479/);
+  assert.match(company.data.trading_terms, /trading-terms/);
+  const kept = await api('PUT', '/api/company', { phone: '03 7050 9010' });
+  assert.equal(kept.status, 200);
+  assert.match(kept.data.payment_note, /invoice number/);
+  assert.match(kept.data.address, /Melverton/);
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const order = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    customer_po: 'PO "001"',
+    due_date: '2026-12-18',
+    lines: [{ part_id: part.id, quantity: 1, unit_price: 10 }],
+  });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  const invoice = await api('POST', '/api/orders/' + order.data.id + '/invoices', {
+    invoice_date: '2026-12-17',
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
+  });
+  assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
+  assert.equal(invoice.data.reference, 'PO "001"');
+  assert.equal(invoice.data.delivery_terms, 'CUSTOMER PICKUP');
+  assert.equal(invoice.data.lines[0].delivery_date, '2026-12-18');
+  assert.equal(invoice.data.phone, customer.phone || '');
+  assert.equal(invoice.data.discount_pct, 0);
+  const discounted = await api('PUT', '/api/invoices/' + invoice.data.id, { discount_pct: 10 });
+  assert.equal(discounted.status, 200, JSON.stringify(discounted.data));
+  assert.equal(discounted.data.discount_amount, 1);
+  assert.equal(discounted.data.gst, 0.9);
+  assert.equal(discounted.data.total, 9.9);
+});
+
 });

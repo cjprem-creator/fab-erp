@@ -39,6 +39,7 @@
         <li><a href="#procurement">Procurement</a></li>
         <li><a href="#production">Production</a></li>
         <li><a href="#rates">Rates</a></li>
+        <li><a href="#company">Company</a></li>
         <li><a href="#password">Change password</a></li>
         <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
@@ -244,13 +245,6 @@
         <h1>Rates</h1>
         <p class="hint">Laser and material rates feed AP Laser estimates and reference costs. Workstation groups below are the hourly rates used by routings.</p>
         <table id="rates-table"><thead><tr><th>Name</th><th>Value</th><th>Unit</th><th></th></tr></thead><tbody></tbody></table>
-        <h2>Company</h2>
-        <p class="hint">Aston Precision is printed on delivery dockets and tax invoices. Leave ABN blank until the number is known.</p>
-        <div class="form-box inline-form">
-          <label class="field"><span>Name</span><input id="company-name" value="Aston Precision" autocomplete="organization"></label>
-          <label class="field"><span>ABN</span><input id="company-abn" placeholder="ABN" autocomplete="off"></label>
-          <button type="button" onclick="saveCompany()">Save</button>
-        </div>
         <h2>Quote numbers</h2>
         <p class="hint">New quotes are the prefix plus the next number, with no dash. Quotes that already have a number keep it. The next number is the start, or one past the highest quote that already uses this prefix.</p>
         <div class="form-box inline-form">
@@ -261,6 +255,24 @@
         <p class="hint" id="quote-next"></p>
         <h2>Workstation groups</h2>
         <div id="groups-editor"></div>
+      </section>
+      <section id="company" class="section hidden">
+        <h1>Company</h1>
+        <p class="hint">These details are printed on quotations, order confirmations, tax invoices and delivery dockets. The logo is shared by every printout.</p>
+        <img src="/img/aston-logo.png" alt="Aston Precision" class="company-logo">
+        <div class="form-box">
+          <label class="field"><span>Vendor name</span><input id="co-name"></label>
+          <label class="field"><span>Address</span><input id="co-address"></label>
+          <label class="field"><span>Phone</span><input id="co-phone"></label>
+          <label class="field"><span>Website</span><input id="co-website"></label>
+          <label class="field"><span>Email</span><input id="co-email"></label>
+          <label class="field"><span>ABN</span><input id="co-abn"></label>
+          <label class="field"><span>Payment details</span><textarea id="co-payment"></textarea></label>
+          <label class="field"><span>Payment note</span><textarea id="co-note"></textarea></label>
+          <label class="field"><span>Trading terms line</span><textarea id="co-terms"></textarea></label>
+          <label class="field"><span>Thank-you line</span><textarea id="co-thanks"></textarea></label>
+          <button type="button" onclick="saveCompany()">Save</button>
+        </div>
       </section>
       <section id="password" class="section hidden">
         <h1>Change password</h1>
@@ -369,6 +381,7 @@
   <script src="costing.js"></script>
   <script src="typeahead.js"></script>
   <script src="lists.js"></script>
+  <script src="print.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
