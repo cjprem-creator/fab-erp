@@ -32,6 +32,7 @@
       if (keys.has(key)) return key;
       if (key === 'customer' && keys.has('customer_name')) return 'customer_name';
       if (key === 'supplier' && keys.has('supplier_name')) return 'supplier_name';
+      if ((key === 'part' || key === 'lines' || key === 'product') && keys.has('part_number')) return 'part_number';
       return '';
     }
     state.sortKey = mapKey(state.sortKey);
@@ -50,6 +51,11 @@
         const dest = /^(cn|v)\d/i.test(value.trim()) && keys.has(numberKey) ? numberKey : (keys.has(nameKey) ? nameKey : '');
         if (dest) filters[suffix ? dest + suffix[0] : dest] = state.filters[key];
       }
+      if (base === 'part' || base === 'lines' || base === 'product') {
+        const looksNumber = /^(ap|bom-|rt-)\d/i.test(value.trim()) || /^[A-Z]{1,4}\d/.test(value.trim());
+        const dest = looksNumber && keys.has('part_number') ? 'part_number' : (keys.has('description') ? 'description' : '');
+        if (dest) filters[suffix ? dest + suffix[0] : dest] = state.filters[key];
+      }
     });
     state.filters = filters;
     const hidden = [];
@@ -60,6 +66,9 @@
         const nameKey = key === 'customer' ? 'customer_name' : 'supplier_name';
         if (keys.has(numberKey)) hidden.push(numberKey);
         if (keys.has(nameKey)) hidden.push(nameKey);
+      } else if (key === 'part' || key === 'lines' || key === 'product') {
+        if (keys.has('part_number')) hidden.push('part_number');
+        if (keys.has('description')) hidden.push('description');
       }
     });
     state.hidden = hidden;
