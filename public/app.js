@@ -97,6 +97,7 @@ async function login() {
       }),
     });
     token = data.token;
+    sessionUser = data.user || null;
     localStorage.setItem('token', token);
     applyRoleNav();
     document.getElementById('login-screen').classList.add('hidden');
@@ -111,6 +112,7 @@ async function login() {
 }
 
 function currentRole() {
+  if (sessionUser && sessionUser.role) return sessionUser.role;
   if (!token) return '';
   try {
     const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -122,14 +124,55 @@ function currentRole() {
   }
 }
 
+const MENU_ROLES = {
+  dashboard: ['admin', 'office', 'workshop'],
+  customers: ['admin', 'office'],
+  suppliers: ['admin', 'office'],
+  parts: ['admin', 'office', 'workshop'],
+  boms: ['admin', 'office', 'workshop'],
+  routings: ['admin', 'office', 'workshop'],
+  quotes: ['admin', 'office'],
+  orders: ['admin', 'office'],
+  works: ['admin', 'office', 'workshop'],
+  dockets: ['admin', 'office', 'workshop'],
+  invoices: ['admin', 'office'],
+  stock: ['admin', 'office'],
+  procurement: ['admin', 'office'],
+  production: ['admin'],
+  rates: ['admin'],
+  company: ['admin'],
+  xero: ['admin'],
+  users: ['admin'],
+  password: ['admin', 'office', 'workshop'],
+};
+
+let sessionUser = null;
+
+function roleLabel(role) {
+  return { admin: 'Admin', office: 'Office', workshop: 'Workshop' }[role] || role || '';
+}
+
 function applyRoleNav() {
-  const link = document.getElementById('nav-xero');
-  if (link) link.classList.toggle('hidden', currentRole() !== 'admin');
+  const role = currentRole() || 'admin';
+  document.body.classList.toggle('role-workshop', role === 'workshop');
+  document.querySelectorAll('.sidebar [data-menu]').forEach(item => {
+    const allowed = MENU_ROLES[item.dataset.menu] || ['admin'];
+    item.classList.toggle('hidden', !allowed.includes(role));
+  });
+  const who = document.getElementById('signed-in');
+  if (who) {
+    who.textContent = sessionUser
+      ? (sessionUser.full_name || sessionUser.username) + ' · ' + (sessionUser.role_label || roleLabel(sessionUser.role))
+      : '';
+  }
 }
 
 function logout() {
   token = null;
+  sessionUser = null;
   localStorage.removeItem('token');
+  const who = document.getElementById('signed-in');
+  if (who) who.textContent = '';
   document.getElementById('app').classList.add('hidden');
   document.getElementById('login-screen').classList.remove('hidden');
 }
@@ -172,7 +215,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'company', 'xero', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'production', 'rates', 'company', 'xero', 'users', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -191,9 +234,16 @@ function hideEl(id) {
   if (el) el.classList.add('hidden');
 }
 
+function sectionAllowed(id) {
+  const allowedMenus = MENU_ROLES[id];
+  return !allowedMenus || allowedMenus.includes(currentRole() || 'admin');
+}
+
 function showSection(id, options) {
   const keep = options && (options.keep || options.keepPartEditor);
   if (!SECTIONS.includes(id)) id = 'dashboard';
+  const allowedMenus = MENU_ROLES[id];
+  if (allowedMenus && !allowedMenus.includes(currentRole() || 'admin')) id = 'dashboard';
   revealSection(id);
   setRecordMode(id, false);
   if (id === 'customers') { if (!keep) cancelCustomerForm(); loadCustomers(); }
@@ -204,6 +254,7 @@ function showSection(id, options) {
   }
   if (id === 'rates') loadRates();
   if (id === 'company') loadCompany();
+  if (id === 'users') loadUsers();
   if (id === 'xero') {
     if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
     loadXero();
@@ -376,6 +427,9 @@ function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) 
 }
 
 function mountRows(table, moduleName, columns, rows, openHash) {
+  if (currentRole() === 'workshop') {
+    columns = (columns || []).filter(column => !/price|cost|total|gst|margin|markup/i.test(column.key || ''));
+  }
   if (!table || typeof Lists === 'undefined') return;
   Lists.mount(table, {
     module: moduleName,
@@ -393,7 +447,7 @@ function mountRows(table, moduleName, columns, rows, openHash) {
 const RECORD_SECTION = {
   order: 'orders', quote: 'quotes', part: 'parts', bom: 'parts', routing: 'parts',
   customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices',
-  wo: 'works', docket: 'dockets',
+  wo: 'works', docket: 'dockets', user: 'users',
 };
 
 async function applyRoute() {
@@ -401,11 +455,12 @@ async function applyRoute() {
   captureScroll();
   const hash = location.hash || '#dashboard';
   routeHash = hash;
-  if (hash === '#quote/new') return openNewQuote();
-  if (hash === '#order/new') return openNewOrder();
-  if (hash === '#part/new') return openNewPart();
-  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket)\/(\d+)$/);
+  if (hash === '#quote/new') return sectionAllowed('quotes') ? openNewQuote() : showSection('dashboard');
+  if (hash === '#order/new') return sectionAllowed('orders') ? openNewOrder() : showSection('dashboard');
+  if (hash === '#part/new') return sectionAllowed('parts') ? openNewPart() : showSection('dashboard');
+  const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|wo|docket|user)\/(\d+)$/);
   if (record) {
+    if (!sectionAllowed(RECORD_SECTION[record[1]])) return showSection('dashboard');
     revealSection(RECORD_SECTION[record[1]]);
     restoreScroll(RECORD_SECTION[record[1]], true);
     return openRecordPage(record[1], record[2]);
@@ -414,9 +469,14 @@ async function applyRoute() {
   showSection(SECTIONS.includes(section) ? section : 'dashboard');
 }
 
+async function apiOrEmpty(path) {
+  try { return await api(path); }
+  catch (err) { if (err.status === 403) return []; throw err; }
+}
+
 async function loadRefs() {
   const [parts, stock, groups, productGroups, rates, customers, suppliers, terms] = await Promise.all([
-    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'), api('/suppliers'), api('/delivery-terms'),
+    apiOrEmpty('/parts'), apiOrEmpty('/stock'), apiOrEmpty('/workstation-groups'), apiOrEmpty('/product-groups'), apiOrEmpty('/rates'), apiOrEmpty('/customers'), apiOrEmpty('/suppliers'), apiOrEmpty('/delivery-terms'),
   ]);
   state.parts = parts;
   state.stock = stock;
@@ -944,6 +1004,12 @@ function fillPartyForm(prefix, row) {
   });
   applyCustomerErrors(prefix, {}, '');
   refreshDrivePreview(prefix);
+  const audit = document.getElementById(prefix + '-audit');
+  if (audit) {
+    audit.textContent = row && (row.created_by_name || row.updated_by_name)
+      ? 'Created by ' + (row.created_by_name || '—') + '. Last edited by ' + (row.updated_by_name || '—') + '.'
+      : '';
+  }
 }
 
 function showAddCustomer() {
@@ -1087,6 +1153,8 @@ function draftFromPart(part) {
     file_location: part.file_location || '',
     drive_url: part.drive_url || '',
     customer_id: part.customer_id || '',
+    created_by_name: part.created_by_name || '',
+    updated_by_name: part.updated_by_name || '',
     selling_prices: (part.selling_prices && part.selling_prices.length)
       ? part.selling_prices.map(row => ({ min_qty: row.min_qty == null ? '' : row.min_qty, price: row.price == null ? '' : row.price }))
       : [{ min_qty: 0, price: '' }],
@@ -1241,10 +1309,11 @@ function partFieldsHtml(draft, prefix) {
     ${checkHtml(prefix, 'show_parts', 'Show parts', draft.show_parts)}
     ${checkHtml(prefix, 'standalone_mo', 'Standalone MO', draft.standalone_mo)}
   </div>
-  <h2>Selling prices</h2>
+  <div class="money"><h2>Selling prices</h2>
   <p class="hint">Optional price tiers (minimum quantity to unit price, AUD). Use tier on a quote line to sell at that price instead of cost plus markup.</p>
   <div id="${prefix}-tiers">${tiersHtml(draft, prefix)}</div>
   <button type="button" class="btn-small" data-action="add-tier" data-prefix="${prefix}">+ Price tier</button>
+  </div>
   <h2>Files</h2>
   <div id="${prefix}-files">${filesHtml(draft.files || [], prefix)}</div>
   ${draft.part_id ? `<div class="price-row">
@@ -1276,16 +1345,16 @@ function bomTableHtml(draft, prefix) {
     return `<tr>
       <td><div class="typeahead-host" id="${prefix}-bom-${index}-group" data-search="product-group" data-prefix="${prefix}" data-row="${index}" data-field="product_group_id" data-value="${esc(line.product_group_id || '')}"></div></td>
       <td><div class="typeahead-host" id="${prefix}-bom-${index}-stock" data-search="stock" data-prefix="${prefix}" data-row="${index}" data-field="stock_id" data-value="${esc(line.stock_id || '')}"></div>
-        <div id="${prefix}-bom-${index}-link">${item ? recordAnchor('stock', item.id, item.sku || item.name) + (item.sku && item.name ? ' <span class="part-desc">' + esc(item.name) + '</span>' : '') + sourceNote : ''}</div></td>
+        <div id="${prefix}-bom-${index}-link">${item ? recordAnchor('stock', item.id, item.sku || item.name) + (item.sku && item.name ? ' <span class="part-desc">' + esc(item.name) + '</span>' : '') + (sourceNote ? '<span class="money">' + sourceNote + '</span>' : '') : ''}</div></td>
       <td><input class="desc" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="notes" value="${esc(line.notes || '')}" placeholder="Notes"></td>
       <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="uom" value="${esc(line.uom || '')}" placeholder="UoM"></td>
       <td><input id="${prefix}-bom-${index}-qty" data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="quantity" data-kind="number" type="number" step="any" value="${esc(line.quantity)}"></td>
       <td><input data-prefix="${prefix}" data-list="bomLines" data-row="${index}" data-bind="fixed_quantity" data-kind="number" type="number" step="any" value="${esc(line.fixed_quantity)}"></td>
-      <td class="right" id="${prefix}-bom-${index}-ext">${aud(extended)}</td>
+      <td class="right money" id="${prefix}-bom-${index}-ext">${aud(extended)}</td>
       <td><button type="button" class="btn-small btn-danger" data-action="remove-bom" data-prefix="${prefix}" data-row="${index}">×</button></td>
     </tr>`;
   }).join('');
-  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Product group</th><th>Part</th><th>Notes</th><th>UoM</th><th>Quantity</th><th>Fixed qty</th><th>Cost</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8">No components yet.</td></tr>'}</tbody></table></div>
+  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Product group</th><th>Part</th><th>Notes</th><th>UoM</th><th>Quantity</th><th>Fixed qty</th><th class="money">Cost</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8">No components yet.</td></tr>'}</tbody></table></div>
     <button type="button" class="btn-small" data-action="add-bom" data-prefix="${prefix}">+ Component</button>`;
 }
 
@@ -1302,29 +1371,29 @@ function routingTableHtml(draft, prefix) {
       <td><input class="desc" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="description" value="${esc(line.description || '')}" placeholder="Operation"></td>
       <td><input id="${prefix}-rt-${index}-setup" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="setup_min" data-kind="number" type="number" step="any" value="${esc(line.setup_min)}"></td>
       <td><input id="${prefix}-rt-${index}-cycle" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="cycle_min" data-kind="number" type="number" step="any" value="${esc(line.cycle_min)}"></td>
-      <td><input id="${prefix}-rt-${index}-fixed" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="fixed_cost" data-kind="money" type="number" step="0.01" value="${op.fixed.toFixed(2)}"></td>
-      <td><input id="${prefix}-rt-${index}-variable" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="variable_cost" data-kind="money" type="number" step="0.01" value="${op.variable.toFixed(2)}"></td>
-      <td><span class="hint" id="${prefix}-rt-${index}-hint">${overridden ? 'Override' : (op.hourlyRate ? ('Rate ' + aud(op.hourlyRate) + '/h') : 'Enter a cost')}</span>
+      <td class="money"><input id="${prefix}-rt-${index}-fixed" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="fixed_cost" data-kind="money" type="number" step="0.01" value="${op.fixed.toFixed(2)}"></td>
+      <td class="money"><input id="${prefix}-rt-${index}-variable" data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="variable_cost" data-kind="money" type="number" step="0.01" value="${op.variable.toFixed(2)}"></td>
+      <td><span class="hint money" id="${prefix}-rt-${index}-hint">${overridden ? 'Override' : (op.hourlyRate ? ('Rate ' + aud(op.hourlyRate) + '/h') : 'Enter a cost')}</span>
         <button type="button" class="btn-small btn-secondary" data-action="use-rate" data-prefix="${prefix}" data-row="${index}">Use rate</button>
         ${group && group.laser ? `<button type="button" class="btn-small" data-action="toggle-laser" data-prefix="${prefix}" data-row="${index}">AP Laser</button>` : ''}</td>
       <td><input data-prefix="${prefix}" data-list="routingLines" data-row="${index}" data-bind="department" value="${esc(line.department || '')}" placeholder="Department / worker"></td>
       <td><button type="button" class="btn-small btn-danger" data-action="remove-routing" data-prefix="${prefix}" data-row="${index}">×</button></td>
     </tr>${laser ? `<tr><td colspan="9">${laser}</td></tr>` : ''}`;
   }).join('');
-  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Workstation group</th><th>Operation</th><th>Setup min</th><th>Cycle min</th><th>Fixed cost</th><th>Variable cost</th><th></th><th>Department / worker</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="9">No operations yet.</td></tr>'}</tbody></table></div>
-    <div class="grid-2">
+  return `<div class="table-scroll"><table class="dense"><thead><tr><th>Workstation group</th><th>Operation</th><th>Setup min</th><th>Cycle min</th><th class="money">Fixed cost</th><th class="money">Variable cost</th><th></th><th>Department / worker</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="9">No operations yet.</td></tr>'}</tbody></table></div>
+    <div class="grid-2 money">
       ${fieldWrap('Other fixed cost', inputHtml(prefix, 'other_fixed_cost', draft.other_fixed_cost, { kind: 'number', placeholder: 'AUD' }))}
       ${fieldWrap('Other variable cost', inputHtml(prefix, 'other_variable_cost', draft.other_variable_cost, { kind: 'number', placeholder: 'AUD per unit' }))}
     </div>
     <button type="button" class="btn-small" data-action="add-routing" data-prefix="${prefix}">+ Operation</button>
-    <p class="hint">Fixed cost = setup minutes ÷ 60 × hourly rate. Variable cost = cycle minutes ÷ 60 × hourly rate, per unit. Type over a cost to override it. Subcontract lines usually have no time and a direct variable cost. Routing cost at quantity Q = fixed + variable × Q.</p>`;
+    <p class="hint money">Fixed cost = setup minutes ÷ 60 × hourly rate. Variable cost = cycle minutes ÷ 60 × hourly rate, per unit. Type over a cost to override it. Subcontract lines usually have no time and a direct variable cost. Routing cost at quantity Q = fixed + variable × Q.</p>`;
 }
 
 function laserPanel(line, prefix, index) {
   if (!line.laser_open) return '';
   const feed = line._feed === '' || line._feed == null ? (rateValue('Laser Feed') || 3000) : line._feed;
   const pierce = line._pierce === '' || line._pierce == null ? (rateValue('Pierce Time') || 1) : line._pierce;
-  return `<div class="laser-box">
+  return `<div class="laser-box money">
     <strong>AP Laser estimate</strong>
     <p class="hint">Cut length, feed and thickness are millimetres. A DXF is read as millimetres and is not stored. Minutes = (cut length ÷ feed) ÷ utilisation + pierces × pierce seconds ÷ 60. Variable cost = minutes × laser rate. Fixed cost = setup fee. Thickness is recorded with the operation and does not change that formula. Apply writes the costs onto this operation; you can still edit them.</p>
     <div class="price-row">
@@ -1354,7 +1423,7 @@ function materialSourceHtml(cost) {
 function breakdownHtml(prefix, cost, withSell) {
   const test = name => prefix.indexOf('ql-') === 0 ? ` data-testid="${prefix}-${name}"` : '';
   const source = materialSourceHtml(cost);
-  return `<div class="breakdown" id="${prefix}-costs">
+  return `<div class="breakdown money" id="${prefix}-costs">
     <span>Material</span><span class="right" id="${prefix}-material"${test('material')}>${aud(cost.material)}</span>
     <div class="span-2 hint" id="${prefix}-material-notes">${source}</div>
     <span>Labour / ops</span><span class="right" id="${prefix}-labour"${test('labour')}>${aud(cost.labour)}</span>
@@ -1370,11 +1439,11 @@ function bomRoutingHtml(draft, prefix) {
   const partLink = partLinkHtml(draft);
   const bomLabel = draft.bomNumber ? esc(draft.bomNumber) : 'New BOM';
   const routingLabel = draft.routingNumber ? esc(draft.routingNumber) : 'New routing';
-  return `<h2 id="${prefix}-bom-heading">BOM <span class="hint">${bomLabel}</span> <span id="${prefix}-bom-cost">${aud(cost.bomCost)}</span></h2>
+  return `<h2 id="${prefix}-bom-heading">BOM <span class="hint">${bomLabel}</span> <span class="money" id="${prefix}-bom-cost">${aud(cost.bomCost)}</span></h2>
     <p class="hint">Part ${partLink}</p>
     ${bomTableHtml(draft, prefix)}
     <details><summary>Version history</summary>${versionsHtml(draft.bomVersions)}</details>
-    <h2 id="${prefix}-routing-heading">Routing <span class="hint">${routingLabel}</span> <span id="${prefix}-routing-cost">${aud(cost.routingCost)}</span> <span class="hint" id="${prefix}-minutes">${cost.routingMinutes} min</span></h2>
+    <h2 id="${prefix}-routing-heading">Routing <span class="hint">${routingLabel}</span> <span class="money" id="${prefix}-routing-cost">${aud(cost.routingCost)}</span> <span class="hint" id="${prefix}-minutes">${cost.routingMinutes} min</span></h2>
     <p class="hint">Part ${partLink}</p>
     ${routingTableHtml(draft, prefix)}
     <details><summary>Version history</summary>${versionsHtml(draft.routingVersions)}</details>`;
@@ -1451,6 +1520,7 @@ function renderPartEditor() {
   const net = lineCost(Object.assign({}, draft, { quantity: 1, pricing_mode: 'markup', markup_pct: 0 }));
   root.innerHTML = `<div class="editor">
     <div class="record-banner" id="part-customer-banner">${partCustomerBanner(draft)}</div>
+    ${auditNote(draft)}
     <label class="field"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
     <div class="row-actions">
       <h2 style="margin:0">${draft.number ? esc(draft.number) : 'New part'}</h2>
@@ -1557,6 +1627,8 @@ function quoteStateFromServer(saved) {
     order_id: saved.order_id || null,
     order_number: saved.order_number || '',
     row_version: saved.row_version,
+    created_by_name: saved.created_by_name || '',
+    updated_by_name: saved.updated_by_name || '',
     lines: (saved.items || []).map(item => {
       const draft = item.part ? draftFromPart(item.part) : emptyLine();
       draft.quote_item_id = item.id;
@@ -1664,6 +1736,7 @@ function renderQuote() {
       : `<button type="button" data-action="convert-quote">Convert to order</button>`)
     : '';
   root.innerHTML = `<div class="editor">
+    ${auditNote(quote)}
     <div class="row-actions">
       <h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2>
       <span class="tag">${esc(statusLabel(quote.status || 'draft'))}</span>
@@ -1784,6 +1857,7 @@ async function openRecordEditor(kind, partId) {
 
 async function openRecordPage(kind, id) {
   const section = RECORD_SECTION[kind];
+  if (section && !sectionAllowed(section)) return showSection('dashboard');
   if (section) {
     revealSection(section);
     setRecordMode(section, true);
@@ -1793,6 +1867,10 @@ async function openRecordPage(kind, id) {
   if (kind === 'part') return openPart(id);
   if (kind === 'bom') return openPart(id, 'bom');
   if (kind === 'routing') return openPart(id, 'routing');
+  if (kind === 'user') {
+    await loadUsers();
+    return openUser(id);
+  }
   if (kind === 'customer') {
     await loadCustomers();
     if (!editCustomer(id)) status('Customer not found', true);
@@ -2600,6 +2678,10 @@ async function onClick(event) {
     if (action === 'wo-op') { await toggleWorksOp(button.dataset.op, button.checked); return; }
     if (action === 'finish-works') { await finishWorks(); return; }
     if (action === 'cancel-works') { await cancelWorks(); return; }
+    if (action === 'docket-from-works' && state.worksOrder && state.worksOrder.order_id) {
+      state.order = await api('/orders/' + state.worksOrder.order_id);
+      return openDocketModal();
+    }
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
@@ -2928,6 +3010,8 @@ function renderStockRecord(id) {
       moq: row.moq == null ? '' : row.moq,
       updated_at: row.updated_at || '',
     })),
+    created_by_name: item.created_by_name || '',
+    updated_by_name: item.updated_by_name || '',
   };
   setRecordMode('stock', true);
   hideEl('add-stock-form');
@@ -2948,7 +3032,7 @@ function paintStockRecord() {
       <label>Supplier number<div>${supplier && supplier.number ? recordAnchor('supplier', supplier.id, supplier.number) : '—'}</div></label>
       <label>Supplier name<div>${supplier && supplier.name ? recordAnchor('supplier', supplier.id, supplier.name) : '—'}</div></label>
       <label>Supplier<div class="typeahead-host" id="mat-sup-${index}" data-search="supplier" data-row="${index}" data-field="material-supplier" data-value="${esc(row.supplier_id || '')}"></div></label>
-      <label>AUD / ${esc(draft.unit || 'unit')}<input id="mat-price-${index}" data-row="${index}" data-bind="price" type="number" step="0.001" value="${esc(row.price)}"></label>
+      <label class="money">AUD / ${esc(draft.unit || 'unit')}<input id="mat-price-${index}" data-row="${index}" data-bind="price" type="number" step="0.001" value="${esc(row.price)}"></label>
       <label>Supplier part no<input id="mat-part-${index}" data-row="${index}" data-bind="supplier_part_no" value="${esc(row.supplier_part_no || '')}"></label>
       <label>Lead time (days)<input id="mat-lead-${index}" data-row="${index}" data-bind="lead_time_days" type="number" step="1" min="0" value="${esc(row.lead_time_days)}"></label>
       <label>Min order qty<input id="mat-moq-${index}" data-row="${index}" data-bind="moq" type="number" step="any" min="0" value="${esc(row.moq)}"></label>
@@ -2956,12 +3040,12 @@ function paintStockRecord() {
       <button type="button" class="btn-small btn-danger" data-action="remove-material-supplier" data-row="${index}">Remove</button>
     </div>`;
   }).join('');
-  host.innerHTML = `<h2>${recordAnchor('stock', draft.id, stockLabel(draft) || 'Material')}</h2>
+  host.innerHTML = `${auditNote(draft)}<h2>${recordAnchor('stock', draft.id, stockLabel(draft) || 'Material')}</h2>
     <div class="grid-2">
       <label class="field"><span>Name</span><input id="mat-name" value="${esc(draft.name)}"></label>
       <label class="field"><span>SKU</span><input id="mat-sku" value="${esc(draft.sku)}"></label>
       <label class="field"><span>On hand</span><input id="mat-qty" type="number" value="${esc(draft.on_hand)}"></label>
-      <label class="field"><span>Unit cost</span><input id="mat-cost" type="number" step="0.001" value="${esc(draft.cost)}"></label>
+      <label class="field money"><span>Unit cost</span><input id="mat-cost" type="number" step="0.001" value="${esc(draft.cost)}"></label>
       <label class="field"><span>Unit</span><select id="mat-unit">${units.map(unit => `<option value="${unit}" ${draft.unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></label>
       <label class="field"><span>Location</span><input id="mat-location" value="${esc(draft.location)}"></label>
       <label class="field"><span>Product group</span><div id="mat-group-search" class="typeahead-host" data-search="product-group" data-hidden-id="mat-group" data-value="${esc(draft.product_group_id || '')}"></div></label>
@@ -3214,6 +3298,7 @@ function renderOrder() {
       <p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>
     </div>` : '';
   root.innerHTML = `<div class="editor">
+    ${auditNote(order)}
     <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
       <span class="tag">${esc(statusLabel(order.status || 'confirmed'))}</span>
       <button type="button" data-action="save-order">Save order</button>
@@ -3690,7 +3775,7 @@ function renderPoDetail(row) {
   hideEl('add-po-form');
   root.classList.remove('hidden');
   const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
-  root.innerHTML = `<div class="record-page"><div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${docActions('po')}</div>
+  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${docActions('po')}</div>
     <label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
     <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>
     <p>Supplier number ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
@@ -3769,7 +3854,7 @@ function renderMoDetail(row) {
   setRecordMode('production', true);
   hideEl('add-mo-form');
   root.classList.remove('hidden');
-  root.innerHTML = `<div class="record-page"><h2>${esc(row.mo_number)}</h2>
+  root.innerHTML = `<div class="record-page">${auditNote(row)}<h2>${esc(row.mo_number)}</h2>
     <p>Part number ${row.part_id ? recordAnchor('part', row.part_id, ((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).number || 'Part') : '—'}</p>
     <p>Description ${esc(((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).name || row.product || '')}</p>
     <p>Quantity ${esc(row.quantity)}</p>
@@ -4080,8 +4165,10 @@ function renderWorksDetail() {
   </tr>`).join('');
   const finished = wo.status === 'finished' || wo.status === 'cancelled';
   root.innerHTML = `<div class="record-page">
+    ${auditNote(wo)}
     <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
       ${wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
+      ${currentRole() === 'workshop' && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
     </div>
     <div class="grid-2">
       <p>SO number ${wo.order_id ? recordAnchor('order', wo.order_id, wo.order_number || 'Order') : '—'}</p>
@@ -4188,6 +4275,7 @@ function renderDocketDetail() {
   </tr>`).join('');
   root.innerHTML = `<div class="record-page">
     ${docHead(docket.company, 'Delivery docket', docket.number)}
+    ${auditNote(docket)}
     <div class="row-actions no-print">
       <span class="tag">${esc(statusLabel(docket.status))}</span>
       <button type="button" data-action="save-docket">Save</button>
@@ -4287,6 +4375,7 @@ function invoiceSheet(row) {
     : 'Not delivered';
   return `<div class="record-page">
     ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
+    ${auditNote(row)}
     <div class="row-actions">
       <button type="button" data-action="save-invoice">Save</button>
       ${docActions('invoice')}
@@ -4730,7 +4819,9 @@ async function layoutDocument(model) {
 
 async function ensurePrint(kind) {
   readOpenPrintFields(kind);
-  if (!state.company || !state.company.address) state.company = await api('/company');
+  if (!state.company || !state.company.address) {
+    try { state.company = await api('/company'); } catch (err) { if (err.status !== 403) throw err; }
+  }
   if (!state.customers || !state.customers.length) {
     try { state.customers = await api('/customers'); } catch (err) { /* email falls back to a blank recipient */ }
   }
@@ -5054,12 +5145,102 @@ async function syncXeroPayments() {
   } catch (err) { status(err.message, true); }
 }
 
+function auditNote(row) {
+  if (!row || (!row.created_by_name && !row.updated_by_name)) return '';
+  return `<p class="hint audit-note">Created by ${esc(row.created_by_name || '—')}. Last edited by ${esc(row.updated_by_name || '—')}.</p>`;
+}
+
+let editingUserId = null;
+
+async function loadUsers() {
+  const rows = await api('/users');
+  state.users = rows;
+  mountRows(document.getElementById('users-table'), 'users', [
+    { key: 'username', label: 'Username', value: row => row.username || '' },
+    { key: 'full_name', label: 'Name', value: row => row.full_name || '' },
+    { key: 'email', label: 'Email', value: row => row.email || '' },
+    { key: 'role', label: 'Role', value: row => row.role_label || roleLabel(row.role) },
+    { key: 'active', label: 'Active', value: row => row.active ? 'Yes' : 'No' },
+    { key: 'last_login', label: 'Last login', type: 'date', value: row => formatDateAU(row.last_login), sortValue: row => row.last_login || '' },
+  ], rows, row => '#user/' + row.id);
+}
+
+function showAddUser() {
+  editingUserId = null;
+  setRecordMode('users', true);
+  document.getElementById('user-form').classList.remove('hidden');
+  document.getElementById('user-form-title').textContent = 'New user';
+  document.getElementById('user-username').value = '';
+  document.getElementById('user-full-name').value = '';
+  document.getElementById('user-email').value = '';
+  document.getElementById('user-role').value = 'office';
+  document.getElementById('user-active').checked = true;
+  document.getElementById('user-password').value = '';
+  document.getElementById('user-password-label').textContent = 'Initial password';
+  document.getElementById('user-audit').textContent = '';
+  document.getElementById('user-error').textContent = '';
+  document.getElementById('user-username').focus();
+}
+
+function cancelUserForm() {
+  editingUserId = null;
+  document.getElementById('user-form').classList.add('hidden');
+  setRecordMode('users', false);
+  if (!isEmbed() && /^#user\//.test(location.hash)) navigate('#users');
+}
+
+function fillUserForm(row) {
+  editingUserId = row.id;
+  setRecordMode('users', true);
+  document.getElementById('user-form').classList.remove('hidden');
+  document.getElementById('user-form-title').textContent = row.username;
+  document.getElementById('user-username').value = row.username || '';
+  document.getElementById('user-full-name').value = row.full_name || '';
+  document.getElementById('user-email').value = row.email || '';
+  document.getElementById('user-role').value = row.role || 'office';
+  document.getElementById('user-active').checked = row.active !== false;
+  document.getElementById('user-password').value = '';
+  document.getElementById('user-password-label').textContent = 'New password';
+  document.getElementById('user-audit').textContent = [row.created_by_name ? 'Created by ' + row.created_by_name : '', row.updated_by_name ? 'Last edited by ' + row.updated_by_name : ''].filter(Boolean).join('. ');
+  document.getElementById('user-error').textContent = '';
+}
+
+async function openUser(id) {
+  const row = await api('/users/' + id);
+  fillUserForm(row);
+  return true;
+}
+
+async function saveUser() {
+  const error = document.getElementById('user-error');
+  const body = {
+    username: document.getElementById('user-username').value,
+    full_name: document.getElementById('user-full-name').value,
+    email: document.getElementById('user-email').value,
+    role: document.getElementById('user-role').value,
+    active: document.getElementById('user-active').checked,
+  };
+  const password = document.getElementById('user-password').value;
+  if (password) body.password = password;
+  try {
+    if (editingUserId) await api('/users/' + editingUserId, { method: 'PUT', body: JSON.stringify(body) });
+    else await api('/users', { method: 'POST', body: JSON.stringify(body) });
+    cancelUserForm();
+    await loadUsers();
+    status('User saved');
+  } catch (err) {
+    if (error) error.textContent = err.message || 'Could not save user';
+  }
+}
+
 installBackButtons();
 applyRoleNav();
 if (token) {
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
-  const start = isEmbed() ? loadRefs().then(() => openFromHash()) : Promise.resolve().then(() => {
+  const start = isEmbed() ? loadRefs().then(() => openFromHash()) : api('/me').then(data => {
+    sessionUser = data.user;
+    applyRoleNav();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     return applyRoute();
   });

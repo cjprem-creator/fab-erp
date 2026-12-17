@@ -19,6 +19,7 @@ const { applySearch } = require('./lib/search');
 const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
 const xero = require('./lib/xero');
 const backup = require('./lib/backup');
+const access = require('./lib/access');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -73,7 +74,10 @@ function pwdStamp(value) {
 // An admin password that was changed is left as it is.
 function ensureAdminUser(data) {
   if (data.users && data.users.length) return false;
-  data.users = [{ id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin', password_changed_at: null }];
+  data.users = [{
+    id: 1, username: 'admin', password: bcrypt.hashSync('admin123', 10), role: 'admin', password_changed_at: null,
+    full_name: 'Admin', email: '', active: true, token_version: 1, created_at: new Date().toISOString(),
+  }];
   return true;
 }
 
@@ -86,9 +90,23 @@ const authenticate = async (req, res, next) => {
     return res.status(401).json({ error: 'Invalid token' });
   }
   try {
-    const found = await store.query('SELECT password_changed_at FROM users WHERE id = $1', [req.user.id]);
-    if (!found.rows.length || pwdStamp(found.rows[0].password_changed_at) !== pwdStamp(req.user.pwd)) {
+    const found = await store.query('SELECT role, active, password_changed_at, token_version, full_name, username FROM users WHERE id = $1', [req.user.id]);
+    const account = found.rows[0];
+    if (!account || account.active === false || pwdStamp(account.password_changed_at) !== pwdStamp(req.user.pwd)) {
       return res.status(401).json({ error: 'Invalid token' });
+    }
+    if (req.user.tv != null && Number(req.user.tv) !== Number(account.token_version || 1)) {
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+    req.user.role = account.role || 'admin';
+    req.user.full_name = account.full_name || '';
+    req.user.username = account.username;
+    if (!access.allowed(req.user.role, req.method, req.originalUrl || req.path)) {
+      return res.status(403).json({ error: 'You do not have access to that.' });
+    }
+    if (req.user.role === 'workshop') {
+      const sendJson = res.json.bind(res);
+      res.json = (body) => sendJson(access.stripWorkshop(body));
     }
     next();
   } catch {
@@ -222,9 +240,22 @@ function sendError(res, err) {
   res.status(status).json(body);
 }
 
+function decorateAudit(payload, names) {
+  const apply = row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return;
+    if (row.created_by == null && row.updated_by == null) return;
+    if (!row.created_by_name) row.created_by_name = names.get(row.created_by) || '';
+    if (!row.updated_by_name) row.updated_by_name = names.get(row.updated_by) || '';
+  };
+  if (Array.isArray(payload)) payload.forEach(apply);
+  else apply(payload);
+  return payload;
+}
+
 async function withDb(res, fn) {
   let payload;
   let statusCode = 200;
+  let names = new Map();
   const sendJson = res.json.bind(res);
   const sendStatus = res.status.bind(res);
   res.json = (body) => { payload = body; return res; };
@@ -233,10 +264,12 @@ async function withDb(res, fn) {
   try {
     await store.withData(async (data, client) => {
       records.ensureShape(data);
+      data._actor = res.req && res.req.user ? res.req.user.id : null;
+      names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
       await fn(data, client);
     });
     restore();
-    if (payload !== undefined) sendStatus(statusCode).json(payload);
+    if (payload !== undefined) sendStatus(statusCode).json(decorateAudit(payload, names));
   } catch (err) {
     restore();
     if (!res.headersSent) sendError(res, err);
@@ -246,15 +279,143 @@ async function withDb(res, fn) {
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body || {};
   const data = await store.loadState();
-  const user = (data.users || []).find(row => row.username === username);
-  if (!user || !bcrypt.compareSync(password || '', user.password)) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+  const user = (data.users || []).find(row => String(row.username || '').toLowerCase() === String(username || '').toLowerCase());
+  if (!user || user.active === false || !bcrypt.compareSync(password || '', user.password)) {
+    return res.status(401).json({ error: user && user.active === false ? 'This account is deactivated.' : 'Invalid credentials' });
   }
+  user.last_login = new Date().toISOString();
+  await store.query('UPDATE users SET last_login = now() WHERE id = $1', [user.id]);
   const token = jwt.sign({
-    id: user.id, username: user.username, role: user.role, pwd: pwdStamp(user.password_changed_at),
+    id: user.id, username: user.username, role: user.role, full_name: user.full_name || '',
+    pwd: pwdStamp(user.password_changed_at), tv: Number(user.token_version) || 1,
   }, JWT_SECRET, { expiresIn: '8h' });
-  res.json({ token, user: { username: user.username, role: user.role } });
+  res.json({ token, user: publicUser(user) });
 });
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    full_name: user.full_name || '',
+    email: user.email || '',
+    role: user.role || 'admin',
+    role_label: access.roleLabel(user.role || 'admin'),
+    active: user.active !== false,
+    created_at: user.created_at || null,
+    updated_at: user.updated_at || null,
+    last_login: user.last_login || null,
+    created_by_name: user.created_by_name || '',
+    updated_by_name: user.updated_by_name || '',
+  };
+}
+
+function guardLastAdmin(data, user, body) {
+  if (!user || user.role !== 'admin' || user.active === false) return;
+  const nextRole = body.role != null ? body.role : user.role;
+  const nextActive = body.active != null ? body.active !== false : user.active !== false;
+  if (nextRole === 'admin' && nextActive) return;
+  const others = (data.users || []).filter(row => row.id !== user.id && row.role === 'admin' && row.active !== false);
+  if (!others.length) throw records.httpError(400, 'There must be at least one active Admin.');
+}
+
+function normalRole(value) {
+  const role = String(value || '').toLowerCase();
+  if (role !== 'admin' && role !== 'office' && role !== 'workshop') throw records.httpError(400, 'Choose Admin, Office or Workshop.');
+  return role;
+}
+
+app.get('/api/me', authenticate, async (req, res) => {
+  const data = await store.loadState();
+  const user = (data.users || []).find(row => row.id === req.user.id);
+  if (!user) return res.status(401).json({ error: 'Invalid token' });
+  res.json({ user: publicUser(user) });
+});
+
+app.get('/api/users', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.users || []).map(publicUser));
+  });
+});
+
+app.get('/api/users/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const user = (data.users || []).find(row => row.id === Number(req.params.id));
+    if (!user) throw records.httpError(404, 'User not found');
+    res.json(records.attachAudit(data, publicUser(user)));
+  });
+});
+
+app.post('/api/users', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const body = req.body || {};
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    if (!username) throw records.httpError(400, 'Username is required');
+    if (password.length < 10) throw records.httpError(400, 'Password must be at least 10 characters.');
+    if ((data.users || []).some(row => String(row.username || '').toLowerCase() === username.toLowerCase())) {
+      throw records.httpError(400, 'That username is already used.');
+    }
+    const user = {
+      id: records.nextId(data.users),
+      username,
+      password: bcrypt.hashSync(password, 10),
+      role: normalRole(body.role || 'office'),
+      full_name: String(body.full_name || '').trim(),
+      email: String(body.email || '').trim(),
+      active: body.active !== false,
+      token_version: 1,
+      password_changed_at: null,
+      list_modes: {},
+      created_at: new Date().toISOString(),
+      created_by: data._actor || null,
+      updated_by: data._actor || null,
+    };
+    data.users.push(user);
+    res.json(publicUser(user));
+  });
+});
+
+app.put('/api/users/:id', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const user = (data.users || []).find(row => row.id === Number(req.params.id));
+    if (!user) throw records.httpError(404, 'User not found');
+    const body = req.body || {};
+    guardLastAdmin(data, user, body);
+    if (body.username != null) {
+      const username = String(body.username).trim();
+      if (!username) throw records.httpError(400, 'Username is required');
+      if ((data.users || []).some(row => row.id !== user.id && String(row.username || '').toLowerCase() === username.toLowerCase())) {
+        throw records.httpError(400, 'That username is already used.');
+      }
+      user.username = username;
+    }
+    if (body.full_name != null) user.full_name = String(body.full_name).trim();
+    if (body.email != null) user.email = String(body.email).trim();
+    if (body.role != null) user.role = normalRole(body.role);
+    if (body.active != null) user.active = body.active !== false;
+    if (body.password) {
+      const password = String(body.password);
+      if (password.length < 10) throw records.httpError(400, 'Password must be at least 10 characters.');
+      user.password = bcrypt.hashSync(password, 10);
+      user.password_changed_at = new Date().toISOString();
+      user.token_version = Number(user.token_version || 1) + 1;
+    }
+    if (body.active === false) user.token_version = Number(user.token_version || 1) + 1;
+    user.updated_at = new Date().toISOString();
+    user.updated_by = data._actor || user.updated_by || null;
+    res.json(publicUser(user));
+  });
+});
+
+function userNames(data, row) {
+  const nameOf = id => {
+    const person = (data.users || []).find(user => user.id === id);
+    return person ? (person.full_name || person.username || '') : '';
+  };
+  row.created_by_name = nameOf(row.created_by);
+  row.updated_by_name = nameOf(row.updated_by);
+  return row;
+}
 
 app.post('/api/me/password', authenticate, async (req, res) => {
   const body = req.body || {};
@@ -270,6 +431,7 @@ app.post('/api/me/password', authenticate, async (req, res) => {
     if (bcrypt.compareSync(next, user.password)) throw records.httpError(400, 'Choose a password that is different from the current one.');
     user.password = bcrypt.hashSync(next, 10);
     user.password_changed_at = new Date().toISOString();
+    user.token_version = Number(user.token_version || 1) + 1;
     res.json({ ok: true });
   });
 });
@@ -878,9 +1040,9 @@ function customerBits(data, customerId) {
 
 function presentWorks(data, wo) {
   const order = (data.orders || []).find(row => row.id === wo.order_id);
-  return Object.assign({}, wo, customerBits(data, wo.customer_id), {
+  return records.attachAudit(data, Object.assign({}, wo, customerBits(data, wo.customer_id), {
     order_number: order ? (order.order_number || '') : '',
-  });
+  }));
 }
 
 function presentDocket(data, docket) {
@@ -890,12 +1052,12 @@ function presentDocket(data, docket) {
     const item = order && (order.lines || []).find(row => row.id === line.order_item_id);
     return Object.assign({}, line, { ordered_qty: item ? item.quantity : line.quantity });
   });
-  return Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
+  return records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     phone: customer ? (customer.phone || '') : '',
     company: data.company,
     po_files: order ? (order.po_files || []) : [],
-  });
+  }));
 }
 
 function presentInvoice(data, invoice) {
@@ -904,13 +1066,13 @@ function presentInvoice(data, invoice) {
     const docket = (data.delivery_dockets || []).find(row => row.id === id);
     return docket ? docket.number : '';
   }).filter(Boolean);
-  return Object.assign({}, invoice, customerBits(data, invoice.customer_id), {
+  return records.attachAudit(data, Object.assign({}, invoice, customerBits(data, invoice.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     docket_numbers: numbers,
     company: data.company,
     po_files: order ? (order.po_files || []) : [],
     discount_amount: records.Costing.round2((Number(invoice.subtotal) || 0) * (Number(invoice.discount_pct) || 0) / 100),
-  });
+  }));
 }
 
 function orderById(data, id) {

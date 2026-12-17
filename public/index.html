@@ -23,24 +23,26 @@
   <div id="app" class="hidden">
     <nav class="sidebar">
       <h2>APRP</h2>
+      <p id="signed-in" class="signed-in"></p>
       <ul>
-        <li><a href="#dashboard">Dashboard</a></li>
-        <li><a href="#customers">CRM</a></li>
-        <li><a href="#suppliers">Suppliers</a></li>
-        <li><a href="#parts">Parts</a></li>
-        <li><a href="#boms">BOMs</a></li>
-        <li><a href="#routings">Routings</a></li>
-        <li><a href="#quotes">Quotes</a></li>
-        <li><a href="#orders">Orders</a></li>
-        <li><a href="#works">Works orders</a></li>
-        <li><a href="#dockets">Delivery dockets</a></li>
-        <li><a href="#invoices">Invoices</a></li>
-        <li><a href="#stock">Stock</a></li>
-        <li><a href="#procurement">Procurement</a></li>
-        <li><a href="#production">Production</a></li>
-        <li><a href="#rates">Rates</a></li>
-        <li><a href="#company">Company</a></li>
-        <li id="nav-xero" class="hidden"><a href="#xero">Xero</a></li>
+        <li data-menu="dashboard"><a href="#dashboard">Dashboard</a></li>
+        <li data-menu="customers"><a href="#customers">CRM</a></li>
+        <li data-menu="suppliers"><a href="#suppliers">Suppliers</a></li>
+        <li data-menu="parts"><a href="#parts">Parts</a></li>
+        <li data-menu="boms"><a href="#boms">BOMs</a></li>
+        <li data-menu="routings"><a href="#routings">Routings</a></li>
+        <li data-menu="quotes"><a href="#quotes">Quotes</a></li>
+        <li data-menu="orders"><a href="#orders">Orders</a></li>
+        <li data-menu="works"><a href="#works">Works orders</a></li>
+        <li data-menu="dockets"><a href="#dockets">Delivery dockets</a></li>
+        <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
+        <li data-menu="stock"><a href="#stock">Stock</a></li>
+        <li data-menu="procurement"><a href="#procurement">Procurement</a></li>
+        <li data-menu="production"><a href="#production">Production</a></li>
+        <li data-menu="rates"><a href="#rates">Rates</a></li>
+        <li data-menu="company"><a href="#company">Company</a></li>
+        <li id="nav-xero" data-menu="xero" class="hidden"><a href="#xero">Xero</a></li>
+        <li data-menu="users"><a href="#users">Users</a></li>
         <li><a href="#password">Change password</a></li>
         <li><a href="#" onclick="logout(); return false;">Logout</a></li>
       </ul>
@@ -81,6 +83,7 @@
           <label class="field"><span class="field-label">Drive path</span><input id="c-drive_path" placeholder="G:\My Drive\..."><span class="field-error" id="c-drive_path-error"></span></label>
           <div id="c-drive-preview" class="drive-row"></div>
           <p class="hint">The folder link opens in Google Drive. The G:\ path is kept as a reference and can be copied. A browser cannot open a G:\ path.</p>
+          <p id="c-audit" class="hint audit-note"></p>
           <p><strong>Orders</strong> <span id="c-orders"></span></p>
           <p id="c-form-error" class="error" role="alert"></p>
           <div class="row-actions">
@@ -107,6 +110,7 @@
           <label class="field"><span class="field-label">Phone</span><input id="sup-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="sup-phone-error"></span></label>
           <label class="field"><span class="field-label">Address</span><input id="sup-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="sup-address-error"></span></label>
           <label class="field"><span class="field-label">Notes</span><input id="sup-notes" placeholder="Notes"><span class="field-error" id="sup-notes-error"></span></label>
+          <p id="sup-audit" class="hint audit-note"></p>
           <p id="sup-form-error" class="error" role="alert"></p>
           <div class="row-actions">
             <button type="button" id="sup-save" onclick="addSupplier()">Save</button>
@@ -311,6 +315,35 @@
             <button type="button" id="xero-connect" onclick="connectXero()">Connect to Xero</button>
             <button type="button" class="btn-secondary" onclick="testXero()">Test connection</button>
             <button type="button" class="btn-secondary" onclick="syncXeroPayments()">Sync payments now</button>
+          </div>
+        </div>
+      </section>
+      <section id="users" class="section hidden">
+        <h1>Users</h1>
+        <button type="button" onclick="showAddUser()">+ Create new</button>
+        <div class="table-scroll">
+          <table id="users-table"><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th></tr></thead><tbody></tbody></table>
+        </div>
+        <div id="user-form" class="hidden form-box">
+          <h2 id="user-form-title">New user</h2>
+          <label class="field"><span>Username</span><input id="user-username" autocomplete="off"></label>
+          <label class="field"><span>Full name</span><input id="user-full-name" autocomplete="name"></label>
+          <label class="field"><span>Email</span><input id="user-email" type="email" autocomplete="email"></label>
+          <label class="field"><span>Role</span>
+            <select id="user-role">
+              <option value="office">Office</option>
+              <option value="workshop">Workshop</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+          <label class="field"><span>Active</span><input id="user-active" type="checkbox" checked></label>
+          <label class="field"><span id="user-password-label">Initial password</span><input id="user-password" type="password" autocomplete="new-password"></label>
+          <p class="hint">At least 10 characters. Leave the password blank when editing to keep the current one.</p>
+          <p id="user-audit" class="hint audit-note"></p>
+          <p id="user-error" class="error" role="alert"></p>
+          <div class="row-actions">
+            <button type="button" id="user-save" onclick="saveUser()">Save</button>
+            <button type="button" class="btn-secondary" onclick="cancelUserForm()">Cancel</button>
           </div>
         </div>
       </section>
