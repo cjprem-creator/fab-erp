@@ -984,4 +984,50 @@ test('a sales order stores customer PO links and shows them on the docket and in
   assert.equal(invoice.data.po_files[0].drive_path, 'G:\\My Drive\\Customers\\PO-77.pdf');
 });
 
+test('an invoice can be raised before delivery and a later docket does not invoice that quantity again', async () => {
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const order = await api('POST', '/api/orders', {
+    customer_id: customer.id,
+    lines: [{ part_id: part.id, quantity: 2, unit_price: 50 }],
+  });
+  assert.equal(order.status, 200, JSON.stringify(order.data));
+  const lineId = order.data.lines[0].id;
+  const over = await api('POST', '/api/orders/' + order.data.id + '/invoices', {
+    invoice_date: '2026-12-17',
+    lines: [{ order_item_id: lineId, quantity: 3 }],
+  });
+  assert.equal(over.status, 400);
+  assert.match(over.data.error, /cannot be more than the ordered quantity/);
+  const invoice = await api('POST', '/api/orders/' + order.data.id + '/invoices', {
+    invoice_date: '2026-12-17',
+    lines: [{ order_item_id: lineId, quantity: 2 }],
+  });
+  assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
+  assert.equal(invoice.data.lines[0].quantity, 2);
+  assert.equal(invoice.data.gst, 10);
+  assert.equal(invoice.data.docket_numbers.length, 0);
+  const invoiced = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(invoiced.data.status, 'invoiced');
+  const again = await api('POST', '/api/orders/' + order.data.id + '/invoices', {
+    lines: [{ order_item_id: lineId, quantity: 1 }],
+  });
+  assert.equal(again.status, 400);
+  const released = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: lineId, quantity: 2 }],
+  });
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  const finished = await api('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 2, finished_at: '2026-12-17' });
+  assert.equal(finished.status, 200);
+  const docket = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
+    lines: [{ order_item_id: lineId, quantity: 2 }],
+  });
+  assert.equal(docket.status, 200, JSON.stringify(docket.data));
+  const still = await api('GET', '/api/orders/' + order.data.id);
+  assert.equal(still.data.status, 'invoiced');
+  const fromDocket = await api('POST', '/api/delivery-dockets/' + docket.data.id + '/invoice', {});
+  assert.equal(fromDocket.status, 400);
+  assert.match(fromDocket.data.error, /Nothing left to invoice/);
+});
+
 });
