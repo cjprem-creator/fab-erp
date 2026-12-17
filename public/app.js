@@ -4459,6 +4459,7 @@ function renderDocPrint(kind) {
     model = {
       title: 'Tax Invoice ' + (row.invoice_number || ''),
       docNumber: row.invoice_number || '',
+      customerPo: row.customer_po || '',
       party: (state.customers || []).find(item => item.id === Number(row.customer_id)) || {},
       totalInc: Print.money(row.total || 0),
       left: [
@@ -4639,6 +4640,7 @@ async function emailDocument(kind, popup) {
   const draft = Print.emailDraft({
     kind,
     number: model.docNumber,
+    customerPo: model.customerPo || '',
     contactName: who.name,
     total: kind === 'docket' ? '' : model.totalInc,
     to: who.email,

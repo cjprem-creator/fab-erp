@@ -131,12 +131,21 @@
     const opts = options || {};
     const label = MAIL_LABELS[opts.kind] || 'Document';
     const number = opts.number || '';
-    const subject = label + ' ' + number + ' - Aston Precision';
-    const who = firstName(opts.contactName);
-    const lines = [who ? 'Hello ' + who + ',' : 'Hello,', '', 'Please find ' + label.toLowerCase() + ' ' + number + ' attached.'];
-    if (opts.total) lines.push('The total including GST is ' + opts.total + '.');
-    lines.push('The PDF is attached.', '', 'Best regards,', 'CJ', 'Aston Precision');
-    const body = lines.join('\n');
+    let subject;
+    let body;
+    if (opts.kind === 'invoice') {
+      subject = 'Invoice ' + number + ' from Aston Precision PTY LTD';
+      const po = String(opts.customerPo || '').trim();
+      const named = po ? 'Invoice ' + number + ' (' + po + ')' : 'Invoice ' + number;
+      body = 'Aston Precision PTY LTD has sent you ' + named + '.\nWe genuinely thank you for your support!';
+    } else {
+      subject = label + ' ' + number + ' - Aston Precision';
+      const who = firstName(opts.contactName);
+      const lines = [who ? 'Hello ' + who + ',' : 'Hello,', '', 'Please find ' + label.toLowerCase() + ' ' + number + ' attached.'];
+      if (opts.total) lines.push('The total including GST is ' + opts.total + '.');
+      lines.push('The PDF is attached.');
+      body = lines.join('\n');
+    }
     const params = new URLSearchParams();
     params.set('view', 'cm');
     params.set('fs', '1');

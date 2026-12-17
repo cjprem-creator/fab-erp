@@ -98,8 +98,13 @@ test('email uses the role address and a Gmail compose link', () => {
   assert.match(draft.body, /GRQ190009/);
   assert.match(draft.body, /AUD 1,100\.00/);
   assert.match(draft.body, /The PDF is attached\./);
-  assert.match(draft.body, /Best regards,\nCJ\nAston Precision/);
+  assert.doesNotMatch(draft.body, /Best regards/);
   assert.match(draft.url, /^https:\/\/mail\.google\.com\/mail\/\?/);
+  const invoice = Print.emailDraft({ kind: 'invoice', number: 'INV03600', customerPo: 'PO-77', to: 'ada@example.com' });
+  assert.equal(invoice.subject, 'Invoice INV03600 from Aston Precision PTY LTD');
+  assert.equal(invoice.body, 'Aston Precision PTY LTD has sent you Invoice INV03600 (PO-77).\nWe genuinely thank you for your support!');
+  const plain = Print.emailDraft({ kind: 'invoice', number: 'INV03600', customerPo: '  ', to: 'ada@example.com' });
+  assert.equal(plain.body, 'Aston Precision PTY LTD has sent you Invoice INV03600.\nWe genuinely thank you for your support!');
   assert.equal(Print.fileName('SO03930'), 'SO03930.pdf');
   assert.equal(Print.fileName('PO-123'), 'PO-123.pdf');
 });
