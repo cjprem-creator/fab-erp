@@ -4698,24 +4698,27 @@ async function printDocument(kind) {
 async function downloadPdf(kind) {
   const model = await ensurePrint(kind);
   if (!model) return;
-  const res = await fetch('/api/print/pdf', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    body: JSON.stringify({ filename: model.fileName, html: Print.pageHtml(model) }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    status(err.error || 'Could not save the PDF', true);
+  const stage = document.getElementById('pdf-stage');
+  if (!stage || typeof html2pdf === 'undefined') {
+    status('Could not save the PDF', true);
     return;
   }
-  const blob = await res.blob();
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = model.fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  stage.innerHTML = Print.documentHtml(model);
+  const sheet = stage.querySelector('.aston-doc');
+  try {
+    await html2pdf().set({
+      margin: 0,
+      filename: model.fileName,
+      pagebreak: { mode: ['css', 'legacy'], avoid: ['.doc-foot', '.doc-totals', '.signs'] },
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, backgroundColor: '#ffffff', useCORS: true },
+      jsPDF: { unit: 'pt', format: 'a4', orientation: 'landscape' },
+    }).from(sheet).save();
+  } catch (err) {
+    status('Could not save the PDF', true);
+  } finally {
+    stage.innerHTML = '';
+  }
 }
 
 async function emailDocument(kind, popup) {
