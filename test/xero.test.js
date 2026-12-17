@@ -81,7 +81,18 @@ test('the Xero settings view never returns the secret or tokens', () => {
   const dumped = JSON.stringify(view);
   assert.equal(view.secret_set, true);
   assert.equal(view.client_id, 'client-id');
-  assert.equal(view.redirect_uri, 'https://fab-erp.onrender.com/api/xero/callback');
+  assert.equal(view.redirect_uri, 'https://app.astonprecision.com/api/xero/callback');
+  const previous = process.env.PUBLIC_BASE_URL;
+  process.env.PUBLIC_BASE_URL = 'https://preview.example.com/';
+  try {
+    const overridden = xero.publicView(replaced);
+    assert.equal(overridden.redirect_uri, 'https://preview.example.com/api/xero/callback');
+    const url = xero.authorizeUrl({ client_id: 'client-id' }, 'state-1');
+    assert.equal(new URL(url).searchParams.get('redirect_uri'), 'https://preview.example.com/api/xero/callback');
+  } finally {
+    if (previous == null) delete process.env.PUBLIC_BASE_URL;
+    else process.env.PUBLIC_BASE_URL = previous;
+  }
   assert.equal(dumped.includes('super-secret-value'), false);
   assert.equal(dumped.includes('new-secret-value'), false);
   assert.equal(dumped.includes('access-token-value'), false);
