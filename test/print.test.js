@@ -67,4 +67,39 @@ test('the shared print uses the quotation layout for every document', () => {
   assert.match(docket, /Received by \(name\)/);
   assert.doesNotMatch(docket, /Price per UoM/);
   assert.match(Print.money(1750), /^AUD 1,750\.00$/);
+  assert.match(Print.PAGE_CSS, /margin:\s*0/);
+  assert.doesNotMatch(Print.PAGE_CSS, /position:\s*fixed/);
+  const page = Print.pageHtml({ title: 'Quotation GRQ190009', docNumber: 'GRQ190009', footerTerms: 'terms', footerThanks: 'thanks' });
+  assert.match(page, /<title>GRQ190009<\/title>/);
+  assert.doesNotMatch(page, /APRP/);
+  assert.match(page, /class="doc-foot"/);
+});
+
+test('email uses the role address and a Gmail compose link', () => {
+  const customer = {
+    contact: 'Sam Buyer',
+    email: 'sam@example.com',
+    accounts_name: 'Ada Accounts',
+    accounts_email: 'ada@example.com',
+    purchasing_name: 'Pat Purchasing',
+    purchasing_email: 'pat@example.com',
+  };
+  assert.equal(Print.recipient('quote', customer).email, 'sam@example.com');
+  assert.equal(Print.recipient('order', customer).email, 'sam@example.com');
+  assert.equal(Print.recipient('invoice', customer).email, 'ada@example.com');
+  assert.equal(Print.recipient('docket', customer).email, 'pat@example.com');
+  assert.equal(Print.recipient('invoice', Object.assign({}, customer, { accounts_email: '' })).email, 'sam@example.com');
+  assert.equal(Print.recipient('po', { sales_name: 'Lee Sales', sales_email: 'lee@steel.example', email: 'office@steel.example' }).email, 'lee@steel.example');
+  assert.equal(Print.recipient('po', { email: 'office@steel.example' }).email, 'office@steel.example');
+  assert.equal(Print.recipient('quote', {}).email, '');
+  const draft = Print.emailDraft({ kind: 'quote', number: 'GRQ190009', contactName: 'Sam Buyer', total: 'AUD 1,100.00', to: 'sam@example.com' });
+  assert.equal(draft.subject, 'Quotation GRQ190009 - Aston Precision');
+  assert.match(draft.body, /Hello Sam,/);
+  assert.match(draft.body, /GRQ190009/);
+  assert.match(draft.body, /AUD 1,100\.00/);
+  assert.match(draft.body, /The PDF is attached\./);
+  assert.match(draft.body, /Best regards,\nCJ\nAston Precision/);
+  assert.match(draft.url, /^https:\/\/mail\.google\.com\/mail\/\?/);
+  assert.equal(Print.fileName('SO03930'), 'SO03930.pdf');
+  assert.equal(Print.fileName('PO-123'), 'PO-123.pdf');
 });

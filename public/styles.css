@@ -159,11 +159,12 @@ label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-r
   .print-sheet { display: block !important; }
   .print-only { display: block; }
   body { background: white; margin: 0; }
-  .print-sheet, .aston-doc { box-shadow: none; max-width: none; margin: 0; padding: 0; }
-  .doc-foot { position: fixed; left: 0; right: 0; bottom: 0; }
+  .print-sheet, .aston-doc { box-shadow: none; max-width: none; margin: 0; }
+  .doc-foot { position: static; break-inside: avoid; page-break-inside: avoid; }
+  .doc-totals, .signs { break-inside: avoid; page-break-inside: avoid; }
   .page-no::after { content: counter(page) " of " counter(pages); }
 }
-@page { size: A4 landscape; margin: 12mm 12mm 16mm 12mm; }
+@page { size: A4 landscape; margin: 0; }
 html.embed .sidebar { display: none; }
 html.embed .content { margin-left: 0; }
 html.embed #stock > h1,
