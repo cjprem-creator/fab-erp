@@ -393,8 +393,8 @@ async function applyRoute() {
 }
 
 async function loadRefs() {
-  const [parts, stock, groups, productGroups, rates, customers, suppliers] = await Promise.all([
-    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'), api('/suppliers'),
+  const [parts, stock, groups, productGroups, rates, customers, suppliers, terms] = await Promise.all([
+    api('/parts'), api('/stock'), api('/workstation-groups'), api('/product-groups'), api('/rates'), api('/customers'), api('/suppliers'), api('/delivery-terms'),
   ]);
   state.parts = parts;
   state.stock = stock;
@@ -403,6 +403,21 @@ async function loadRefs() {
   state.rates = rates;
   state.customers = customers;
   state.suppliers = suppliers;
+  state.deliveryTerms = terms;
+}
+
+async function ensureDeliveryTerms() {
+  if (state.deliveryTerms) return state.deliveryTerms;
+  state.deliveryTerms = await api('/delivery-terms');
+  return state.deliveryTerms;
+}
+
+function termsSelect(id, value) {
+  const current = value || '';
+  const labels = (state.deliveryTerms || []).map(row => row.label);
+  const extra = current && !labels.includes(current) ? `<option value="${esc(current)}" selected>${esc(current)}</option>` : '';
+  const options = labels.map(label => `<option value="${esc(label)}"${label === current ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return `<select id="${id}"><option value="">—</option>${extra}${options}</select>`;
 }
 
 async function loadDashboard() {
@@ -1642,7 +1657,7 @@ function renderQuote() {
     <div class="inline-row">
       <label class="field"><span>Valid until</span><input id="q-valid" type="date" value="${esc(quote.valid_until || '')}"></label>
       <label class="field"><span>Reference</span><input id="q-reference" value="${esc(quote.reference || '')}" placeholder="Reference"></label>
-      <label class="field"><span>Delivery terms</span><input id="q-terms" value="${esc(quote.delivery_terms || '')}" placeholder="Delivery terms"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('q-terms', quote.delivery_terms)}</label>
       <label class="field"><span>Requested by</span><input id="q-requested" value="${esc(quote.requested_by || '')}" placeholder="Contact"></label>
     </div>
     <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
@@ -1774,6 +1789,7 @@ async function openRecordPage(kind, id) {
     return;
   }
   if (kind === 'po') {
+    await ensureDeliveryTerms();
     if (!state.purchaseOrders) await loadPOs();
     const row = (state.purchaseOrders || []).find(item => String(item.id) === String(id));
     if (!row) { status('Purchase order not found', true); return; }
@@ -2555,6 +2571,12 @@ async function onClick(event) {
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
+    if (action === 'save-po-terms') { await savePoTerms(); return; }
+    if (action === 'term-up' || action === 'term-down' || action === 'term-remove' || action === 'term-add') {
+      editDeliveryTerms(action, button.dataset.index);
+      return;
+    }
+    if (action === 'term-save') { await saveDeliveryTerms(); return; }
     if (action === 'print-doc') { await printDocument(button.dataset.kind); return; }
     if (action === 'save-pdf') { await downloadPdf(button.dataset.kind); return; }
     if (action === 'email-doc') {
@@ -3069,9 +3091,10 @@ function showNewOrder() {
   navigate('#order/new');
 }
 
-function openNewOrder() {
+async function openNewOrder() {
   revealSection('orders');
   setRecordMode('orders', true);
+  await ensureDeliveryTerms();
   if (!state.order || state.order.id) {
     const first = emptyOrderLine();
     first.editing = true;
@@ -3084,6 +3107,7 @@ function openNewOrder() {
 async function openOrder(id) {
   revealSection('orders');
   setRecordMode('orders', true);
+  await ensureDeliveryTerms();
   if (!state.order || String(state.order.id) !== String(id)) {
     state.order = await api('/orders/' + id);
   } else {
@@ -3164,7 +3188,7 @@ function renderOrder() {
     <div class="inline-row po-continued">
       <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
       <label class="field"><span>Shipping address</span><textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea></label>
-      <label class="field"><span>Delivery terms</span><input id="ord-terms" value="${esc(order.delivery_terms || '')}" placeholder="CUSTOMER PICKUP or DELIVERY"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('ord-terms', order.delivery_terms)}</label>
     </div>
     <label class="field"><span>Notes</span><input id="ord-notes" value="${esc(order.notes || '')}" placeholder="Notes"></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
@@ -3235,8 +3259,9 @@ function closeConvertModal() {
   if (modal) modal.classList.add('hidden');
 }
 
-function openConvertModal(another) {
+async function openConvertModal(another) {
   const quote = state.quote;
+  await ensureDeliveryTerms();
   if (!quote || !quote.id) { status('Save the quote before converting it to an order.', true); return; }
   if (quote.lines.some(line => line.part_id && !line.quote_item_id)) {
     status('Save the quote before converting it to an order.', true);
@@ -3263,6 +3288,7 @@ function openConvertModal(another) {
     <div class="inline-row">
       <label class="field"><span>Due date</span><input id="conv-due" type="date"></label>
       <label class="field"><span>Customer PO</span><input id="conv-po" placeholder="Customer PO number"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('conv-terms', quote.delivery_terms)}</label>
     </div>
     ${poAttachSection('cpo', state.convertPoFiles)}
     <label class="field"><span>Notes</span><input id="conv-notes" value="${esc(quote.notes || '')}"></label>
@@ -3290,6 +3316,7 @@ async function createOrderFromQuote() {
       another: !!state.convertAnother,
       due_date: document.getElementById('conv-due').value,
       customer_po: document.getElementById('conv-po').value,
+      delivery_terms: document.getElementById('conv-terms') ? document.getElementById('conv-terms').value : (quote.delivery_terms || ''),
       notes: document.getElementById('conv-notes').value,
       po_files: poFilesForSubmit('cpo'),
       lines,
@@ -3616,6 +3643,8 @@ function renderPoDetail(row) {
   root.classList.remove('hidden');
   const lines = (row.lines || []).map(line => `<li>${line.stock_id ? recordAnchor('stock', line.stock_id, ((line.sku ? line.sku + ' ' : '') + line.name).trim()) : esc(line.name)} × ${esc(line.quantity)} @ ${aud(line.unit_price)}</li>`).join('');
   root.innerHTML = `<div class="record-page"><div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${docActions('po')}</div>
+    <label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
+    <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>
     <p>Supplier number ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
     <p>Supplier name ${row.supplier_id ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(row.status || '')}</p>
@@ -3627,6 +3656,7 @@ function renderPoDetail(row) {
 }
 
 async function showAddPO() {
+  await ensureDeliveryTerms();
   setRecordMode('procurement', true);
   hideEl('po-detail');
   state.poDraft = { supplier_id: '', lines: [] };
@@ -3637,6 +3667,8 @@ async function showAddPO() {
   const host = document.getElementById('po-supplier-search');
   if (host) host.dataset.value = '';
   bindRecordSearches(document.getElementById('add-po-form'));
+  const terms = document.getElementById('po-terms');
+  if (terms) terms.outerHTML = termsSelect('po-terms', '');
   renderPoLines();
 }
 
@@ -3656,6 +3688,7 @@ async function addPO() {
         supplier_id: supplierId || null,
         total: lines.length ? undefined : (+document.getElementById('po-total').value || 0),
         expected_date: document.getElementById('po-due') ? document.getElementById('po-due').value : '',
+        delivery_terms: document.getElementById('po-terms') ? document.getElementById('po-terms').value : '',
         lines,
       }),
     });
@@ -3820,8 +3853,9 @@ function openReleaseModal() {
     </div>`);
 }
 
-function openDocketModal() {
+async function openDocketModal() {
   const order = state.order;
+  await ensureDeliveryTerms();
   if (!order || !order.id) return;
   state.flow = { kind: 'docket', orderId: order.id };
   const rows = (order.lines || []).map(line => {
@@ -3843,6 +3877,7 @@ function openDocketModal() {
       <label class="field"><span>Customer PO</span><input id="dd-po" value="${esc(order.customer_po || '')}"></label>
       <label class="field"><span>Packages</span><input id="dd-packages" type="number" min="0" step="1" value="1"></label>
       <label class="field"><span>Delivered by</span><input id="dd-by" placeholder="Name"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('dd-terms', order.delivery_terms)}</label>
     </div>
     <label class="field"><span>Delivery address</span><textarea id="dd-address">${esc(order.customer_address || '')}</textarea></label>
     <label class="field"><span>Notes</span><input id="dd-notes" placeholder="Notes"></label>
@@ -3854,12 +3889,15 @@ function openDocketModal() {
     </div>`);
 }
 
-function openInvoiceModal(source) {
+async function openInvoiceModal(source) {
+  await ensureDeliveryTerms();
   state.flow = source || { kind: 'invoice' };
+  const chosen = (state.order && state.order.delivery_terms) || (state.docket && state.docket.delivery_terms) || 'CUSTOMER PICKUP';
   if (source && source.docketId) {
     openFlowModal('Create invoice', `
       <p class="hint">This invoices the quantities on this delivery docket that are not yet invoiced, at the sales order prices. It will not invoice a quantity that is already on an invoice. GST is 10%. The due date is 30 days after the invoice date.</p>
       <label class="field"><span>Invoice date</span><input id="inv-date" type="date" value="${esc(todayInput())}"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('inv-terms', chosen)}</label>
       <p id="flow-warn" class="error"></p>
       <button type="button" data-action="submit-flow">Create invoice</button>`);
     return;
@@ -3882,6 +3920,7 @@ function openInvoiceModal(source) {
   openFlowModal('Create invoice', `
     <p class="hint">Tick the lines to invoice. If a quantity has been delivered and not yet invoiced, that is the starting quantity. Otherwise it starts at the ordered quantity that is not yet invoiced. A delivery is not required. The total invoiced for a line cannot be more than the ordered quantity. GST is 10%. The due date is 30 days after the invoice date.</p>
     <label class="field"><span>Invoice date</span><input id="inv-date" type="date" value="${esc(todayInput())}"></label>
+    <label class="field"><span>Delivery terms</span>${termsSelect('inv-terms', chosen)}</label>
     <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Left to invoice</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
     <button type="button" data-action="submit-flow">Create invoice</button>`);
@@ -3913,6 +3952,7 @@ async function submitFlow(confirmed) {
           customer_po: document.getElementById('dd-po').value,
           packages: Number(document.getElementById('dd-packages').value) || 0,
           delivered_by: document.getElementById('dd-by').value,
+          delivery_terms: document.getElementById('dd-terms') ? document.getElementById('dd-terms').value : '',
           address: document.getElementById('dd-address').value,
           notes: document.getElementById('dd-notes').value,
         }),
@@ -3920,6 +3960,8 @@ async function submitFlow(confirmed) {
       status('Created delivery docket ' + saved.number);
     } else {
       const payload = { invoice_date: document.getElementById('inv-date').value };
+      const terms = document.getElementById('inv-terms');
+      if (terms) payload.delivery_terms = terms.value;
       if (!flow.docketId) payload.lines = flowLines();
       const path = flow.docketId ? '/delivery-dockets/' + flow.docketId + '/invoice' : '/orders/' + flow.orderId + '/invoices';
       saved = await api(path, { method: 'POST', body: JSON.stringify(payload) });
@@ -4068,6 +4110,7 @@ async function loadDockets() {
 }
 
 async function openDocket(id) {
+  await ensureDeliveryTerms();
   const row = await api('/delivery-dockets/' + id);
   state.docket = row;
   revealSection('dockets');
@@ -4116,7 +4159,7 @@ function renderDocketDetail() {
     <div class="inline-row po-continued">
       <label class="field"><span>Packages</span><input id="docket-packages" type="number" min="0" step="1" value="${esc(docket.packages || 0)}"></label>
       <label class="field"><span>Delivered by</span><input id="docket-by" value="${esc(docket.delivered_by || '')}"></label>
-      <label class="field"><span>Delivery terms</span><input id="docket-terms" value="${esc(docket.delivery_terms || '')}" placeholder="CUSTOMER PICKUP or DELIVERY"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('docket-terms', docket.delivery_terms)}</label>
       <label class="field"><span>Status</span><select id="docket-status">
         <option value="draft" ${docket.status === 'draft' ? 'selected' : ''}>Draft</option>
         <option value="dispatched" ${docket.status === 'dispatched' ? 'selected' : ''}>Dispatched</option>
@@ -4151,6 +4194,7 @@ async function saveDocket() {
 }
 
 async function openInvoice(id) {
+  await ensureDeliveryTerms();
   const row = await api('/invoices/' + id);
   state.invoice = row;
   revealSection('invoices');
@@ -4196,7 +4240,7 @@ function invoiceSheet(row) {
       <label class="field"><span>Paid date</span><input id="invoice-paid" type="date" value="${esc(row.paid_at || '')}"></label>
       <label class="field"><span>Due date</span><input id="invoice-due" type="date" value="${esc((row.due_date || '').slice(0, 10))}"></label>
       <label class="field"><span>Discount %</span><input id="invoice-discount" type="number" step="0.01" value="${esc(row.discount_pct || 0)}"></label>
-      <label class="field"><span>Delivery terms</span><input id="invoice-terms" value="${esc(row.delivery_terms || '')}"></label>
+      <label class="field"><span>Delivery terms</span>${termsSelect('invoice-terms', row.delivery_terms)}</label>
       <label class="field"><span>Reference</span><input id="invoice-reference" value="${esc(row.reference || row.customer_po || '')}"></label>
     </div>
     <label class="field"><span>Billing address</span><textarea id="invoice-billing">${esc(row.billing_address || '')}</textarea></label>
@@ -4500,6 +4544,7 @@ function renderDocPrint(kind) {
         { label: 'Supplier', value: po.supplier || supplier.name || '' },
         { label: 'Address', value: supplier.address || '' },
         { label: 'Phone', value: supplier.phone || '' },
+        { label: 'Delivery terms', value: po.delivery_terms || '' },
       ],
       right: vendorPairs(company, false).filter(item => item.label !== 'Payment details'),
       columns: [
@@ -4537,6 +4582,10 @@ async function ensurePrint(kind) {
   if (!state.company || !state.company.address) state.company = await api('/company');
   if (!state.customers || !state.customers.length) {
     try { state.customers = await api('/customers'); } catch (err) { /* email falls back to a blank recipient */ }
+  }
+  if (kind === 'po') {
+    const chosen = document.getElementById('po-detail-terms');
+    if (chosen && state.poDocument) state.poDocument.delivery_terms = chosen.value;
   }
   if (kind === 'po' && (!state.suppliers || !state.suppliers.length)) {
     try { state.suppliers = await api('/suppliers'); } catch (err) { /* sales email falls back to the main supplier email */ }
@@ -4599,6 +4648,76 @@ async function emailDocument(kind, popup) {
   await downloadPdf(kind);
 }
 
+function captureDeliveryTerms() {
+  const rows = Array.from(document.querySelectorAll('#delivery-terms-editor [data-term]'));
+  if (!rows.length) return (state.deliveryTerms || []).map(row => ({ id: row.id, label: row.label }));
+  return rows.map(row => ({
+    id: row.dataset.term ? Number(row.dataset.term) : null,
+    label: row.querySelector('input').value,
+  }));
+}
+
+function renderDeliveryTermsEditor() {
+  const host = document.getElementById('delivery-terms-editor');
+  if (!host) return;
+  const rows = (state.deliveryTerms || []).map((row, index) => `<div class="inline-row" data-term="${row.id || ''}">
+      <input class="term-label" value="${esc(row.label || '')}" aria-label="Delivery term ${index + 1}">
+      <button type="button" class="btn-small btn-secondary" data-action="term-up" data-index="${index}">Up</button>
+      <button type="button" class="btn-small btn-secondary" data-action="term-down" data-index="${index}">Down</button>
+      <button type="button" class="btn-small btn-danger" data-action="term-remove" data-index="${index}">Remove</button>
+    </div>`).join('');
+  host.innerHTML = rows + `<div class="inline-row"><input id="term-new" placeholder="New delivery term" aria-label="New delivery term"><button type="button" data-action="term-add">Add</button></div>
+    <button type="button" data-action="term-save">Save delivery terms</button>`;
+}
+
+function editDeliveryTerms(action, index) {
+  const terms = captureDeliveryTerms();
+  const at = Number(index);
+  if (action === 'term-add') {
+    const input = document.getElementById('term-new');
+    const label = input ? input.value.trim() : '';
+    if (!label) { status('Enter a delivery term.', true); return; }
+    terms.push({ id: null, label });
+  } else if (action === 'term-remove') {
+    terms.splice(at, 1);
+  } else if (action === 'term-up' && at > 0) {
+    const [row] = terms.splice(at, 1);
+    terms.splice(at - 1, 0, row);
+  } else if (action === 'term-down' && at < terms.length - 1) {
+    const [row] = terms.splice(at, 1);
+    terms.splice(at + 1, 0, row);
+  }
+  state.deliveryTerms = terms.map((row, order) => ({ id: row.id, label: row.label, sort_order: order + 1 }));
+  renderDeliveryTermsEditor();
+}
+
+async function saveDeliveryTerms() {
+  try {
+    const saved = await api('/delivery-terms', {
+      method: 'PUT',
+      body: JSON.stringify({ terms: captureDeliveryTerms() }),
+    });
+    state.deliveryTerms = saved;
+    renderDeliveryTermsEditor();
+    status('Delivery terms saved');
+  } catch (err) { status(err.message, true); }
+}
+
+async function savePoTerms() {
+  if (!state.poDocument) return;
+  const chosen = document.getElementById('po-detail-terms');
+  if (!chosen) return;
+  try {
+    state.poDocument = await api('/purchase-orders/' + state.poDocument.id, {
+      method: 'PUT',
+      body: JSON.stringify({ delivery_terms: chosen.value }),
+    });
+    const listed = (state.purchaseOrders || []).find(row => row.id === state.poDocument.id);
+    if (listed) listed.delivery_terms = state.poDocument.delivery_terms;
+    status('Delivery terms saved');
+  } catch (err) { status(err.message, true); }
+}
+
 async function loadCompany() {
   try {
     state.company = await api('/company');
@@ -4613,6 +4732,8 @@ async function loadCompany() {
     set('co-note', state.company.payment_note);
     set('co-terms', state.company.trading_terms);
     set('co-thanks', state.company.footer_thanks);
+    state.deliveryTerms = await api('/delivery-terms');
+    renderDeliveryTermsEditor();
   } catch (err) { status(err.message, true); }
 }
 

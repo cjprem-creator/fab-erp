@@ -1186,4 +1186,38 @@ test('document contacts are stored and a PDF downloads under the document number
   assert.equal(buf.slice(0, 4).toString(), '%PDF');
 });
 
+test('delivery terms are a managed list and a document keeps a removed value', async () => {
+  const terms = await api('GET', '/api/delivery-terms');
+  assert.equal(terms.status, 200);
+  const labels = terms.data.map(row => row.label);
+  ['EXW - Ex Works Hallam (customer collect)', 'Delivered - freight included', 'Delivered - freight extra', 'Courier - freight extra', 'FIS - Free into store'].forEach(label => {
+    assert.ok(labels.includes(label), label);
+  });
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const part = (await api('GET', '/api/parts')).data.find(row => row.number === 'AP04655');
+  const quote = await api('POST', '/api/quotes', {
+    customer_id: customer.id,
+    delivery_terms: 'FIS - Free into store',
+    lines: [{ part_id: part.id, quantity: 1, pricing_mode: 'manual', unit_price: 10 }],
+  });
+  assert.equal(quote.status, 200, JSON.stringify(quote.data));
+  assert.equal(quote.data.delivery_terms, 'FIS - Free into store');
+  const kept = terms.data.filter(row => row.label !== 'FIS - Free into store');
+  const updated = await api('PUT', '/api/delivery-terms', {
+    terms: [{ id: kept[0].id, label: 'EXW - Ex Works Hallam' }].concat(kept.slice(1).map(row => ({ id: row.id, label: row.label }))),
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  assert.equal(updated.data[0].label, 'EXW - Ex Works Hallam');
+  assert.equal(updated.data.some(row => row.label === 'FIS - Free into store'), false);
+  const again = await api('GET', '/api/quotes/' + quote.data.id);
+  assert.equal(again.data.delivery_terms, 'FIS - Free into store');
+  const po = await api('POST', '/api/purchase-orders', {
+    supplier_id: (await api('GET', '/api/suppliers')).data[0].id,
+    delivery_terms: 'Courier - freight extra',
+    total: 12,
+  });
+  assert.equal(po.status, 200, JSON.stringify(po.data));
+  assert.equal(po.data.delivery_terms, 'Courier - freight extra');
+});
+
 });
