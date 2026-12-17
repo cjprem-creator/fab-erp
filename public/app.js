@@ -999,6 +999,8 @@ async function addCustomer() {
       return;
     }
     if (state.editingCustomerId) {
+      const current = state.customers.find(row => row.id === state.editingCustomerId);
+      data.row_version = current && current.row_version;
       await api('/customers/' + state.editingCustomerId, { method: 'PUT', body: JSON.stringify(data) });
     } else {
       const created = await submitNewCustomer('c');
@@ -1554,6 +1556,7 @@ function quoteStateFromServer(saved) {
     customer_contact: saved.customer_contact || '',
     order_id: saved.order_id || null,
     order_number: saved.order_number || '',
+    row_version: saved.row_version,
     lines: (saved.items || []).map(item => {
       const draft = item.part ? draftFromPart(item.part) : emptyLine();
       draft.quote_item_id = item.id;
@@ -2456,6 +2459,7 @@ async function saveQuote() {
     reference: quote.reference || '',
     delivery_terms: quote.delivery_terms || '',
     requested_by: quote.requested_by || '',
+    row_version: quote.row_version,
     lines: quote.lines.map(line => ({
       part_id: line.part_id || undefined,
       section: line.section || '',
@@ -3279,6 +3283,7 @@ async function saveOrderEditor() {
     delivery_terms: order.delivery_terms || '',
     notes: order.notes,
     quote_id: order.quote_id,
+    row_version: order.row_version,
     po_files: poFilesForSubmit('po'),
     lines: order.lines.map(line => ({
       part_id: line.part_id,
@@ -4376,7 +4381,7 @@ async function saveInvoice() {
   const statusValue = document.getElementById('invoice-status').value;
   let paidAt = document.getElementById('invoice-paid').value;
   if (statusValue !== 'paid') paidAt = '';
-  const payload = { status: statusValue, paid_at: paidAt };
+  const payload = { status: statusValue, paid_at: paidAt, row_version: invoice.row_version };
   if (!invoiceIsLocked(invoice)) {
     readInvoiceEditor();
     Object.assign(payload, {
