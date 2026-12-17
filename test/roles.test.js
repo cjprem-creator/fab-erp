@@ -135,7 +135,7 @@ test('workshop can use the floor and receives no prices or costs', async () => {
   assert.equal(routingKeys.has('hourly_rate'), false);
   assert.equal(routingKeys.has('fixed_cost'), false);
   assert.equal(routingKeys.has('variable_cost'), false);
-  for (const path of ['/api/quotes', '/api/invoices', '/api/purchase-orders', '/api/customers', '/api/users', '/api/xero']) {
+  for (const path of ['/api/quotes', '/api/invoices', '/api/customers', '/api/users', '/api/xero', '/api/supplier-bills']) {
     const denied = await call('GET', path, null, token);
     assert.equal(denied.status, 403, path);
   }

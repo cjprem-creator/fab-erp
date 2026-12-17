@@ -221,6 +221,59 @@ test('payment sync marks a Xero paid invoice paid and leaves drafts alone', asyn
   assert.equal(invoices[1].xero_status, 'AUTHORISED');
   assert.equal(invoices[2].status, 'draft');
   assert.equal(invoices[2].xero_status, 'DRAFT');
+  const bills = [{ id: 9, supplier_invoice_number: 'SUP-44', xero_bill_id: 'bill-1', status: 'draft', total: 110, amount_paid: 0 }];
+  const remoteBills = remote.concat([{ InvoiceID: 'bill-1', Type: 'ACCPAY', InvoiceNumber: 'SUP-44', Status: 'PAID', AmountPaid: 110, FullyPaidOnDate: '2026-12-17' }]);
+  const paidBills = xero.applyRemoteBills(bills, remoteBills, () => Date.parse('2026-12-17T00:00:00Z'));
+  assert.deepEqual(paidBills, [9]);
+  assert.equal(bills[0].status, 'paid');
+  assert.equal(bills[0].amount_paid, 110);
+});
+
+test('a supplier bill is an ACCPAY draft and the supplier invoice number is the Xero reference', async () => {
+  const settings = connected();
+  settings.accounts = [{ code: '310', name: 'MATERIAL COST', type: 'DIRECTCOSTS' }];
+  settings.purchases_account = '';
+  settings.purchases_tax_type = '';
+  assert.equal(xero.defaultPurchasesAccount(settings.accounts), '310');
+  assert.equal(xero.defaultPurchasesAccount([{ code: '300', name: 'Purchases' }]), '300');
+  settings.purchases_account = '310';
+  settings.purchases_tax_type = 'INPUT';
+  const bill = {
+    supplier_invoice_number: 'INV-8841',
+    number: 'BIL00001',
+    invoice_date: '2026-12-17',
+    due_date: '2027-01-16',
+    lines: [
+      { sku: 'SHT-1', name: 'Zinc sheet', quantity: 2, unit_price: 40 },
+      { sku: 'NEW-9', name: 'Custom bracket', quantity: 1, unit_price: 15 },
+    ],
+  };
+  const supplier = { number: 'V00007', name: 'Steel Co', email: 'ap@steel.test', xero_contact_id: 'sup-1' };
+  const sent = mockIo([
+    { match: '/Items', body: { Items: [{ Code: 'SHT-1', Name: 'Zinc sheet' }] } },
+    { match: '/Invoices', method: 'POST', body: { Invoices: [{ InvoiceID: 'bill-9', Status: 'DRAFT' }] } },
+  ]);
+  const result = await xero.pushBill(sent.io, settings, bill, supplier);
+  assert.equal(result.xero_status, 'DRAFT');
+  assert.equal(result.xero_bill_id, 'bill-9');
+  assert.equal(result.xero_contact_id, 'sup-1');
+  const posted = JSON.parse(sent.calls.find(call => call.method === 'POST').body).Invoices[0];
+  assert.equal(posted.Type, 'ACCPAY');
+  assert.equal(posted.Status, 'DRAFT');
+  assert.equal(posted.InvoiceNumber, 'INV-8841');
+  assert.equal(posted.Reference, undefined);
+  assert.equal(posted.CurrencyCode, 'AUD');
+  assert.equal(posted.LineAmountTypes, 'Exclusive');
+  assert.equal(posted.LineItems[0].ItemCode, 'SHT-1');
+  assert.equal(posted.LineItems[0].Description, 'SHT-1 Zinc sheet');
+  assert.equal(posted.LineItems[0].Quantity, 2);
+  assert.equal(posted.LineItems[0].UnitAmount, 40);
+  assert.equal(posted.LineItems[0].AccountCode, '310');
+  assert.equal(posted.LineItems[0].TaxType, 'INPUT');
+  assert.equal(posted.LineItems[1].ItemCode, undefined);
+  assert.equal(posted.LineItems[1].Description, 'NEW-9 Custom bracket');
+  assert.equal(JSON.stringify(posted).includes('BIL00001'), false);
+  await assert.rejects(() => xero.pushBill(sent.io, settings, { supplier_invoice_number: '  ', lines: [] }, supplier), /supplier invoice number/);
 });
 
 test('a 401 insufficient_scope asks to reconnect for the new permissions', async () => {
