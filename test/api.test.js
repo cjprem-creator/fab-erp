@@ -1287,7 +1287,7 @@ test('xero settings never return or store the client secret in plain text', asyn
   const again = await api('GET', '/api/xero');
   assert.equal(again.status, 200);
   assert.equal(JSON.stringify(again.data).includes(secret), false);
-  assert.equal(again.data.redirect_uri, 'https://fab-erp.onrender.com/api/xero/callback');
+  assert.equal(again.data.redirect_uri, 'https://app.astonprecision.com/api/xero/callback');
   const { store } = require('../server');
   const row = await store.query('SELECT client_secret_enc FROM xero_settings WHERE id = 1');
   assert.ok(row.rows[0].client_secret_enc);

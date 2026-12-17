@@ -4988,7 +4988,7 @@ async function loadXero() {
     document.getElementById('xero-client-id').value = row.client_id || '';
     document.getElementById('xero-client-secret').value = '';
     document.getElementById('xero-client-secret').placeholder = row.secret_set ? 'Saved — enter a new secret to replace it' : 'Client secret';
-    document.getElementById('xero-redirect').value = row.redirect_uri || 'https://fab-erp.onrender.com/api/xero/callback';
+    document.getElementById('xero-redirect').value = row.redirect_uri || '';
     document.getElementById('xero-auto').checked = !!row.auto_send;
     fillXeroSelect('xero-account', row.accounts, row.sales_account || '200', 'code', 'name');
     fillXeroSelect('xero-tax', row.tax_rates, row.tax_type || 'OUTPUT', 'tax_type', 'name');
