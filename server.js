@@ -1020,6 +1020,10 @@ app.post('/api/orders', authenticate, async (req, res) => {
   });
 });
 
+app.delete('/api/orders/:id', authenticate, (req, res) => {
+  res.status(403).json({ error: 'Orders are not deleted.' });
+});
+
 app.put('/api/orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const existing = data.orders.find(row => row.id === parseInt(req.params.id, 10));
@@ -1055,6 +1059,10 @@ function presentDocket(data, docket) {
   return records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     phone: customer ? (customer.phone || '') : '',
+    contact: customer ? (customer.contact || '') : '',
+    email: customer ? (customer.email || '') : '',
+    purchasing_name: customer ? (customer.purchasing_name || '') : '',
+    purchasing_email: customer ? (customer.purchasing_email || '') : '',
     company: data.company,
     po_files: order ? (order.po_files || []) : [],
   }));

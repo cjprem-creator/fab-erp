@@ -118,6 +118,25 @@ test('email uses the role address and a Gmail compose link', () => {
   assert.equal(invoice.body, 'Aston Precision PTY LTD has sent you Invoice INV03600 (PO-77).\nWe genuinely thank you for your support!');
   const plain = Print.emailDraft({ kind: 'invoice', number: 'INV03600', customerPo: '  ', to: 'ada@example.com' });
   assert.equal(plain.body, 'Aston Precision PTY LTD has sent you Invoice INV03600.\nWe genuinely thank you for your support!');
+  const docket = Print.emailDraft({
+    kind: 'docket',
+    number: 'DEL03500',
+    contactName: 'Pat Purchasing',
+    to: 'pat@example.com',
+    cc: Print.docketCc('workshop', { email: 'sales@astonprecision.com' }),
+  });
+  assert.match(docket.url, /cc=sales%40astonprecision\.com/);
+  assert.doesNotMatch(docket.body, /AUD/);
+  const officeDocket = Print.emailDraft({
+    kind: 'docket',
+    number: 'DEL03500',
+    to: 'pat@example.com',
+    cc: Print.docketCc('office', { email: 'sales@astonprecision.com' }),
+  });
+  assert.equal(officeDocket.cc, '');
+  assert.doesNotMatch(officeDocket.url, /(?:^|[?&])cc=/);
+  assert.equal(Print.docketCc('admin', { email: 'sales@astonprecision.com' }), '');
+  assert.equal(Print.recipient('docket', { email: 'main@yard.example', purchasing_email: '' }).email, 'main@yard.example');
   assert.equal(Print.fileName('SO03930'), 'SO03930.pdf');
   assert.equal(Print.fileName('PO-123'), 'PO-123.pdf');
 });
