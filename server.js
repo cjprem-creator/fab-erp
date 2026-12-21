@@ -1812,7 +1812,7 @@ app.get('/api/purchase-orders/:id', authenticate, async (req, res) => {
 });
 
 app.post('/api/purchase-orders', authenticate, async (req, res) => {
-  await withDb(res, async data => {
+  await withDb(res, async (data, client) => {
     const body = req.body || {};
     const requestedLines = Array.isArray(body.lines) ? body.lines : [];
     let supplier = data.suppliers.find(row => row.id === Number(body.supplier_id));
@@ -1829,7 +1829,7 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
     if (!supplier) throw records.httpError(400, 'Choose a supplier, or add one');
     const lines = buildPurchaseLines(data, requestedLines, supplier.id, [], body.expected_date || '');
     const id = records.nextId(data.purchase_orders);
-    const po_number = 'PO-' + Date.now().toString().slice(-6);
+    const po_number = await store.allocatePurchaseOrderNumber(client);
     const total = lines.length
       ? records.Costing.round2(lines.reduce((sum, line) => sum + line.line_total, 0))
       : (Number(body.total) || 0);
