@@ -491,7 +491,8 @@
     renderToolbar(table);
     renderHead(table);
     renderBody(table);
-    spec.api.list(spec.module).then(views => {
+    const viewsReady = Array.isArray(spec.views) ? Promise.resolve(spec.views) : spec.api.list(spec.module);
+    viewsReady.then(views => {
       if (!table._list || table._list.module !== spec.module) return;
       table._list.views = views || [];
 if (!table._list.touched) {

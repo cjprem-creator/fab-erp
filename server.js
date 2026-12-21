@@ -279,12 +279,20 @@ async function withDb(res, fn) {
   res.status = (code) => { statusCode = code; return res; };
   const restore = () => { res.json = sendJson; res.status = sendStatus; };
   try {
-    await store.withData(async (data, client) => {
-      records.ensureShape(data);
-      data._actor = res.req && res.req.user ? res.req.user.id : null;
-      names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
-      await fn(data, client);
-    });
+    const method = res.req && res.req.method;
+    if (method === 'GET' || method === 'HEAD') {
+      await store.withRead(async data => {
+        names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
+        await fn(data, null);
+      }, data => { records.ensureShape(data); });
+    } else {
+      await store.withData(async (data, client) => {
+        records.ensureShape(data);
+        data._actor = res.req && res.req.user ? res.req.user.id : null;
+        names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
+        await fn(data, client);
+      });
+    }
     restore();
     if (payload !== undefined) sendStatus(statusCode).json(decorateAudit(payload, names));
   } catch (err) {
@@ -913,6 +921,23 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
     if (leadTime !== undefined) supplier.default_lead_time_days = leadTime;
     records.bumpVersion(supplier);
     res.json(supplier);
+  });
+});
+
+app.get('/api/refs', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    const role = req.user && req.user.role;
+    const can = path => access.allowed(role, 'GET', path);
+    res.json({
+      parts: can('/api/parts') ? data.parts.map(part => records.presentPart(data, part)) : [],
+      stock: can('/api/stock') ? data.stock.map(item => presentStock(data, item)) : [],
+      workstation_groups: can('/api/workstation-groups') ? data.workstation_groups : [],
+      product_groups: can('/api/product-groups') ? data.product_groups : [],
+      rates: can('/api/rates') ? data.rates : [],
+      customers: can('/api/customers') ? data.customers : [],
+      suppliers: can('/api/suppliers') ? data.suppliers : [],
+      delivery_terms: can('/api/delivery-terms') ? deliveryTerms.listDeliveryTerms(data) : [],
+    });
   });
 });
 
