@@ -11,6 +11,11 @@ const helpers = {
   quoteLink: () => '',
   deleteQuote: () => '',
   poAttached: () => '',
+  customerLink: (row, field) => row && row.customer_id ? `<a href="#customer/${row.customer_id}">${row[field] || ''}</a>` : (row && row[field]) || '',
+  recordLink: (kind, id, label) => id && label ? `<a href="#${kind}/${id}">${label}</a>` : (label || ''),
+  partLink: (row, field) => row && row.part_id && row[field] ? `<a href="#part/${row.part_id}">${row[field]}</a>` : ((row && row[field]) || ''),
+  stockLink: (row, field) => row && row.stock_id && row[field] ? `<a href="#stock/${row.stock_id}">${row[field]}</a>` : ((row && row[field]) || ''),
+  supplierLink: (row, field) => row && row.supplier_id && row[field] ? `<a href="#supplier/${row.supplier_id}">${row[field]}</a>` : ((row && row[field]) || ''),
 };
 
 test('collated columns have no part number and line columns keep number and description apart', () => {
@@ -49,6 +54,7 @@ test('a quote with two lines becomes two rows that open the same quote', () => {
   assert.equal(rows[0].customer_id, 2);
   assert.equal(rows[0].customer_number, 'CN1');
   assert.equal(rows[0].customer_name, 'Acme');
+  assert.equal(rows[0].part_id, 5);
 });
 
 test('an order line carries progress quantities and a purchase line uses the material code', () => {
@@ -81,4 +87,44 @@ test('an order line carries progress quantities and a purchase line uses the mat
   assert.equal(purchase[0].description, 'Sheet');
   assert.equal(purchase[0].unit, 'sht');
   assert.equal(purchase[0].supplier_number, 'V00001');
+  assert.equal(orders[0].part_id, 5);
+  assert.equal(purchase[0].stock_id, 9);
+  assert.equal(purchase[0].supplier_id, 7);
+});
+
+test('identifying list columns are links and value columns stay plain text', () => {
+  const quotes = DocumentLists.quoteSets(helpers);
+  const orders = DocumentLists.orderSets(helpers);
+  const purchase = DocumentLists.purchaseSets(helpers);
+  const quote = { id: 1, quote_number: 'GRQ1', number: 'GRQ1', part_id: 5, part_number: 'AP1', description: 'Plate', customer_id: 2, customer_number: 'CN1', customer_name: 'Acme', quantity: 2, unit_price: 10, line_total: 20, status: 'draft' };
+  const order = { id: 3, order_number: 'SO1', number: 'SO1', part_id: 5, part_number: 'AP1', description: 'Plate', customer_id: 2, customer_number: 'CN1', customer_name: 'Acme', quantity: 4, unit_price: 10, line_total: 40, status: 'confirmed' };
+  const po = { id: 4, po_number: 'PO1', number: 'PO1', stock_id: 9, part_number: 'SH1', description: 'Sheet', supplier_id: 7, supplier_number: 'V1', supplier: 'Steel', supplier_name: 'Steel', quantity: 2, unit_price: 3, line_total: 6, status: 'draft' };
+
+  assert.match(quotes.collated.find(column => column.key === 'number').html(quote), /href="#quote\/1"/);
+  assert.match(quotes.lines.find(column => column.key === 'part_number').html(quote), /href="#part\/5"/);
+  assert.match(quotes.lines.find(column => column.key === 'description').html(quote), /href="#part\/5"/);
+  assert.equal(quotes.lines.find(column => column.key === 'quantity').html, undefined);
+  assert.equal(quotes.lines.find(column => column.key === 'unit_price').html, undefined);
+  assert.equal(quotes.lines.find(column => column.key === 'line_total').html, undefined);
+  assert.equal(quotes.collated.find(column => column.key === 'status').html, undefined);
+  assert.equal(quotes.collated.find(column => column.key === 'total').html, undefined);
+
+  assert.match(orders.collated.find(column => column.key === 'number').html(order), /href="#order\/3"/);
+  assert.match(orders.lines.find(column => column.key === 'number').html(order), /href="#order\/3"/);
+  assert.match(orders.lines.find(column => column.key === 'part_number').html(order), /href="#part\/5"/);
+  assert.match(orders.lines.find(column => column.key === 'customer_number').html(order), /href="#customer\/2"/);
+  assert.equal(orders.lines.find(column => column.key === 'quantity').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'unit_price').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'line_total').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'due').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'status').html, undefined);
+
+  assert.match(purchase.collated.find(column => column.key === 'number').html(po), /href="#po\/4"/);
+  assert.match(purchase.collated.find(column => column.key === 'supplier_number').html(po), /href="#supplier\/7"/);
+  assert.match(purchase.lines.find(column => column.key === 'part_number').html(po), /href="#stock\/9"/);
+  assert.match(purchase.lines.find(column => column.key === 'supplier_name').html(po), /href="#supplier\/7"/);
+  assert.equal(purchase.lines.find(column => column.key === 'quantity').html, undefined);
+  assert.equal(purchase.lines.find(column => column.key === 'unit_price').html, undefined);
+  assert.equal(purchase.lines.find(column => column.key === 'line_total').html, undefined);
+  assert.equal(purchase.collated.find(column => column.key === 'status').html, undefined);
 });

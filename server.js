@@ -358,6 +358,8 @@ app.get('/api/dashboard', authenticate, async (req, res) => {
       return {
         id: row.id,
         number: row.number || '',
+        part_id: row.part_id || null,
+        order_id: row.order_id || null,
         part_number: row.part_number || '',
         part_name: row.part_name || '',
         quantity: row.quantity,

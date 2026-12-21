@@ -25,7 +25,7 @@
   function quoteSets(h) {
     return {
       collated: [
-        text('number', 'Quote', row => row.quote_number),
+        { key: 'number', label: 'Quote', value: row => row.quote_number || '', html: row => h.recordLink('quote', row.id, row.quote_number) },
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.valid_until), sortValue: row => row.valid_until || '' },
         customerText('customer_number', 'Customer number', 'customer_number', h),
@@ -37,10 +37,10 @@
         { key: 'actions', label: '', value: () => '', html: row => h.deleteQuote(row) },
       ],
       lines: [
-        text('number', 'Quote', row => row.number),
+        { key: 'number', label: 'Quote', value: row => row.number || '', html: row => h.recordLink('quote', row.id, row.number) },
         { key: 'line_no', label: 'Line #', type: 'number', value: row => row.line_no, sortValue: row => Number(row.line_no) || 0 },
-        text('part_number', 'Part number', row => row.part_number),
-        text('description', 'Description', row => row.description),
+        { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => h.partLink(row, 'part_number') },
+        { key: 'description', label: 'Description', value: row => row.description || '', html: row => h.partLink(row, 'description') },
         { key: 'quantity', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
         text('unit', 'Unit', row => row.unit),
         money('unit_price', 'Unit price', { show: row => h.aud(row.unit_price || 0), sort: row => row.unit_price }),
@@ -58,7 +58,7 @@
   function orderSets(h) {
     return {
       collated: [
-        text('number', 'Order', row => row.order_number),
+        { key: 'number', label: 'Order', value: row => row.order_number || '', html: row => h.recordLink('order', row.id, row.order_number) },
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         text('customer_po', 'Customer PO', row => row.customer_po),
@@ -71,10 +71,10 @@
         money('total', 'Total ex GST', { show: row => h.aud(row.total || 0), sort: row => row.total }),
       ],
       lines: [
-        text('number', 'Order', row => row.number),
+        { key: 'number', label: 'Order', value: row => row.number || '', html: row => h.recordLink('order', row.id, row.number) },
         { key: 'line_no', label: 'Line #', type: 'number', value: row => row.line_no, sortValue: row => Number(row.line_no) || 0 },
-        text('part_number', 'Part number', row => row.part_number),
-        text('description', 'Description', row => row.description),
+        { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => h.partLink(row, 'part_number') },
+        { key: 'description', label: 'Description', value: row => row.description || '', html: row => h.partLink(row, 'description') },
         { key: 'quantity', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
         text('unit', 'Unit', row => row.unit),
         money('unit_price', 'Unit price', { show: row => h.aud(row.unit_price || 0), sort: row => row.unit_price }),
@@ -96,9 +96,9 @@
   function purchaseSets(h) {
     return {
       collated: [
-        text('number', 'PO', row => row.po_number),
-        text('supplier_number', 'Supplier number', row => row.supplier_number),
-        text('supplier_name', 'Supplier name', row => row.supplier),
+        { key: 'number', label: 'PO', value: row => row.po_number || '', html: row => h.recordLink('po', row.id, row.po_number) },
+        { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '', html: row => h.supplierLink(row, 'supplier_number') },
+        { key: 'supplier_name', label: 'Supplier name', value: row => row.supplier || '', html: row => h.supplierLink({ supplier_id: row.supplier_id, supplier: row.supplier }, 'supplier') },
         { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
         { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
         money('total', 'Total ex GST', { show: row => h.aud(row.total || 0), sort: row => row.total }),
@@ -106,18 +106,18 @@
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
       ],
       lines: [
-        text('number', 'PO', row => row.number),
+        { key: 'number', label: 'PO', value: row => row.number || '', html: row => h.recordLink('po', row.id, row.number) },
         { key: 'line_no', label: 'Line #', type: 'number', value: row => row.line_no, sortValue: row => Number(row.line_no) || 0 },
-        text('part_number', 'Material code', row => row.part_number),
-        text('description', 'Description', row => row.description),
+        { key: 'part_number', label: 'Material code', value: row => row.part_number || '', html: row => h.stockLink(row, 'part_number') },
+        { key: 'description', label: 'Description', value: row => row.description || '', html: row => h.stockLink(row, 'description') },
         { key: 'quantity', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
         text('unit', 'Unit', row => row.unit),
         money('unit_price', 'Unit price', { show: row => h.aud(row.unit_price || 0), sort: row => row.unit_price }),
         money('line_total', 'Line total ex GST', { show: row => h.aud(row.line_total || 0), sort: row => row.line_total }),
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
-        text('supplier_number', 'Supplier number', row => row.supplier_number),
-        text('supplier_name', 'Supplier name', row => row.supplier_name),
+        { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '', html: row => h.supplierLink(row, 'supplier_number') },
+        { key: 'supplier_name', label: 'Supplier name', value: row => row.supplier_name || '', html: row => h.supplierLink(row, 'supplier_name') },
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
       ],
     };

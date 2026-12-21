@@ -84,3 +84,9 @@ test('a second click of the same key is described as descending', () => {
   const matched = Lists.apply(rows, columns, { sortKey: 'number', sortDir: 'desc' });
   assert.equal(matched[0].number, 'SO04000');
 });
+
+test('list rows are not marked as whole-row open targets', () => {
+  const source = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
+  assert.equal(source.includes('data-open'), false);
+  assert.equal(/onOpen\(event\)/.test(source), false);
+});
