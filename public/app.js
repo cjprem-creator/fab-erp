@@ -145,7 +145,7 @@ async function login() {
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('login-error').textContent = '';
-    await loadRefs();
+    await reloadRefs();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     await applyRoute();
   } catch (err) {
@@ -217,6 +217,8 @@ function applyRoleNav() {
 function logout() {
   token = null;
   sessionUser = null;
+  state.refsLoaded = false;
+  state.refsLoading = null;
   localStorage.removeItem('token');
   const who = document.getElementById('signed-in');
   if (who) who.textContent = '';
@@ -467,7 +469,7 @@ function withoutMoneyColumns(columns) {
   return (columns || []).filter(column => !/price|cost|total|gst|margin|markup|discount/i.test(column.key || ''));
 }
 
-function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) {
+function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode, views) {
   if (!table || typeof Lists === 'undefined') return;
   if (currentRole() === 'workshop' && columnSets) {
     columnSets = {
@@ -485,6 +487,7 @@ function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) 
     onOpen: navigate,
     onStatus: status,
     api: listApi(),
+    views,
     fetchRows: next => api(documentListPath(moduleName, next)),
     onMode: next => api('/list-modes', { method: 'PUT', body: JSON.stringify({ module: moduleName, mode: next }) }).catch(() => {}),
   });
@@ -492,7 +495,7 @@ function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode) 
   if (section) restoreScroll(section.id, false);
 }
 
-function mountRows(table, moduleName, columns, rows, openHash) {
+function mountRows(table, moduleName, columns, rows, openHash, views) {
   if (currentRole() === 'workshop') columns = withoutMoneyColumns(columns);
   if (!table || typeof Lists === 'undefined') return;
   Lists.mount(table, {
@@ -503,9 +506,26 @@ function mountRows(table, moduleName, columns, rows, openHash) {
     onOpen: navigate,
     onStatus: status,
     api: listApi(),
+    views,
   });
   const section = table.closest('.section');
   if (section) restoreScroll(section.id, false);
+}
+
+async function listViews(moduleName) {
+  try { return await api('/saved-views?module=' + encodeURIComponent(moduleName)); }
+  catch (err) { return []; }
+}
+
+async function loadDocumentList(moduleName) {
+  const base = moduleName === 'purchase-orders' ? '/purchase-orders' : '/' + moduleName;
+  const [mode, rows, lines, views] = await Promise.all([
+    documentListMode(moduleName),
+    api(base),
+    api(base + '/lines'),
+    listViews(moduleName),
+  ]);
+  return { mode, rows, shown: mode === 'lines' ? lines : rows, views };
 }
 
 const RECORD_SECTION = {
@@ -541,18 +561,29 @@ async function apiOrEmpty(path) {
   catch (err) { if (err.status === 403) return []; throw err; }
 }
 
-async function loadRefs() {
-  const [parts, stock, groups, productGroups, rates, customers, suppliers, terms] = await Promise.all([
-    apiOrEmpty('/parts'), apiOrEmpty('/stock'), apiOrEmpty('/workstation-groups'), apiOrEmpty('/product-groups'), apiOrEmpty('/rates'), apiOrEmpty('/customers'), apiOrEmpty('/suppliers'), apiOrEmpty('/delivery-terms'),
-  ]);
-  state.parts = parts;
-  state.stock = stock;
-  state.groups = groups;
-  state.productGroups = productGroups;
-  state.rates = rates;
-  state.customers = customers;
-  state.suppliers = suppliers;
-  state.deliveryTerms = terms;
+async function loadRefs(force) {
+  if (!force && state.refsLoaded) return;
+  if (!force && state.refsLoading) return state.refsLoading;
+  const pending = (async () => {
+    const refs = await api('/refs');
+    state.parts = refs.parts || [];
+    state.stock = refs.stock || [];
+    state.groups = refs.workstation_groups || [];
+    state.productGroups = refs.product_groups || [];
+    state.rates = refs.rates || [];
+    state.customers = refs.customers || [];
+    state.suppliers = Array.isArray(refs.suppliers) ? refs.suppliers : [];
+    state.deliveryTerms = refs.delivery_terms || [];
+    state.refsLoaded = true;
+  })();
+  state.refsLoading = pending;
+  try { await pending; }
+  finally { if (state.refsLoading === pending) state.refsLoading = null; }
+}
+
+async function reloadRefs() {
+  state.refsLoaded = false;
+  await loadRefs(true);
 }
 
 async function ensureDeliveryTerms() {
@@ -837,7 +868,7 @@ function bindRecordSearches(root) {
 }
 
 async function loadCustomers() {
-  const rows = await api('/customers');
+  const [rows, views] = await Promise.all([api('/customers'), listViews('customers')]);
   state.customers = rows.slice();
   mountRows(document.getElementById('customers-table'), 'customers', [
     { key: 'number', label: 'Number', value: row => row.number || '', html: row => customerPageLink(row.id, row.number) },
@@ -880,7 +911,7 @@ async function loadCustomers() {
     { key: 'shipping_phone', label: 'Address phone (Shipping)', value: row => row.shipping_phone || '' },
     { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.drive_path || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], state.customers, row => '#customer/' + row.id);
+  ], state.customers, row => '#customer/' + row.id, views);
 }
 
 const PARTY_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address', 'notes'];
@@ -1251,6 +1282,7 @@ async function deleteCurrentCustomer() {
   if (!confirmDeleteRecord('customer', row.number, row.name)) return;
   await deleteRecord('/customers/' + row.id, async () => {
     cancelCustomerForm();
+    await reloadRefs();
     await loadCustomers();
     status('Deleted customer ' + (row.number || '') + (row.name ? ' (' + row.name + ')' : ''));
   });
@@ -1304,6 +1336,7 @@ async function addCustomer() {
       if (!created) return;
     }
     cancelCustomerForm();
+    await reloadRefs();
     await loadCustomers();
     status('Customer saved');
   } catch (err) {
@@ -1685,7 +1718,7 @@ function bomRoutingHtml(draft, prefix) {
     <details><summary>Version history</summary>${versionsHtml(draft.routingVersions)}</details>`;
 }
 
-function renderPartsTable() {
+function renderPartsTable(views) {
   mountRows(document.getElementById('parts-table'), 'parts', [
     { key: 'number', label: 'Part number', value: row => row.number || '' },
     { key: 'name', label: 'Description', value: row => row.name || '' },
@@ -1697,7 +1730,7 @@ function renderPartsTable() {
     { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.file_location || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.file_location) || '<span class="hint">No folder</span>' },
     { key: 'cost', label: 'Net cost', type: 'number', value: row => aud(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], state.parts, row => '#part/' + row.id);
+  ], state.parts, row => '#part/' + row.id, views);
 }
 
 function partCustomerField(row, field) {
@@ -1714,8 +1747,8 @@ function customerLabelById(id) {
 
 async function loadParts() {
   try {
-    await loadRefs();
-    renderPartsTable();
+    const [, views] = await Promise.all([loadRefs(), listViews('parts')]);
+    renderPartsTable(views);
   } catch (err) { status(err.message, true); }
 }
 
@@ -1797,7 +1830,7 @@ async function savePart() {
     ? await api('/parts/' + draft.part_id, { method: 'PUT', body: JSON.stringify(payload) })
     : await api('/parts', { method: 'POST', body: JSON.stringify(payload) });
   state.partDraft = draftFromPart(saved);
-  await loadRefs();
+  await reloadRefs();
   applySavedPartToOpenQuote(saved);
   if (isEmbed() && window.parent && window.parent !== window) {
     window.parent.postMessage({ type: 'aprp-part-saved', part: saved }, window.location.origin);
@@ -1826,8 +1859,7 @@ async function deleteCurrentPart() {
 
 async function loadBoms() {
   try {
-    await loadRefs();
-    const rows = await api('/boms');
+    const [, rows, views] = await Promise.all([loadRefs(), api('/boms'), listViews('boms')]);
     document.getElementById('boms-list').innerHTML = '<table id="boms-table"></table>';
     mountRows(document.getElementById('boms-table'), 'boms', [
       { key: 'number', label: 'BOM number', value: row => row.number || '' },
@@ -1838,14 +1870,13 @@ async function loadBoms() {
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'version', label: 'Version', value: row => { const version = (row.versions || []).slice(-1)[0]; return version ? (version.version_no + ' ' + formatWhen(version.created_at) + ' ' + (version.user || '')) : ''; } },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    ], rows, row => '#bom/' + row.part_id);
+    ], rows, row => '#bom/' + row.part_id, views);
   } catch (err) { status(err.message, true); }
 }
 
 async function loadRoutings() {
   try {
-    await loadRefs();
-    const rows = await api('/routings');
+    const [, rows, views] = await Promise.all([loadRefs(), api('/routings'), listViews('routings')]);
     document.getElementById('routings-list').innerHTML = '<table id="routings-table"></table>';
     mountRows(document.getElementById('routings-table'), 'routings', [
       { key: 'number', label: 'Routing number', value: row => row.number || '' },
@@ -1856,7 +1887,7 @@ async function loadRoutings() {
       { key: 'minutes', label: 'Minutes', type: 'number', value: row => row.minutes || 0, sortValue: row => Number(row.minutes) || 0 },
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    ], rows, row => '#routing/' + row.part_id);
+    ], rows, row => '#routing/' + row.part_id, views);
   } catch (err) { status(err.message, true); }
 }
 
@@ -1900,11 +1931,9 @@ function quoteStateFromServer(saved) {
 
 async function loadQuotes() {
   try {
-    const mode = await documentListMode('quotes');
-    const rows = await api('/quotes');
-    state.quotes = rows;
-    const shown = mode === 'lines' ? await api('/quotes/lines') : rows;
-    mountDocumentList(document.getElementById('quotes-table'), 'quotes', DocumentLists.quoteSets(listHelpers()), shown, row => '#quote/' + row.id, mode);
+    const list = await loadDocumentList('quotes');
+    state.quotes = list.rows;
+    mountDocumentList(document.getElementById('quotes-table'), 'quotes', DocumentLists.quoteSets(listHelpers()), list.shown, row => '#quote/' + row.id, list.mode, list.views);
   } catch (err) { status(err.message, true); }
 }
 
@@ -2860,7 +2889,7 @@ async function saveQuote() {
   const saved = quote.id
     ? await api('/quotes/' + quote.id, { method: 'PUT', body: JSON.stringify(payload) })
     : await api('/quotes', { method: 'POST', body: JSON.stringify(payload) });
-  await loadRefs();
+  await reloadRefs();
   state.quote = quoteStateFromServer(saved);
   renderQuote();
   loadQuotes();
@@ -3339,7 +3368,7 @@ async function saveQuoteNumbers() {
 async function updateRate(id) {
   try {
     await api('/rates/' + id, { method: 'PUT', body: JSON.stringify({ value: parseFloat(document.getElementById('rate-' + id).value) }) });
-    await loadRefs();
+    await reloadRefs();
     status('Rate updated');
   } catch (err) { status(err.message, true); }
 }
@@ -3400,7 +3429,7 @@ async function addGroup() {
       laser: document.getElementById('g-new-laser').checked,
     }),
   });
-  await loadRefs();
+  await reloadRefs();
   renderGroups();
   status('Workstation group added');
 }
@@ -3575,7 +3604,7 @@ async function saveMaterialRecord() {
 
 async function loadStock() {
   try {
-    await loadRefs();
+    const [, views, groupViews] = await Promise.all([loadRefs(), listViews('stock'), listViews('product-groups')]);
     mountRows(document.getElementById('stock-table'), 'stock', [
       { key: 'name', label: 'Item', value: row => row.name || '', html: row => esc(row.name || '') + (row.procured ? ' <span class="tag">Procured</span>' : '') },
       { key: 'sku', label: 'SKU', value: row => row.sku || '' },
@@ -3584,14 +3613,14 @@ async function loadStock() {
       { key: 'on_hand', label: 'On hand', type: 'number', value: row => row.on_hand, sortValue: row => Number(row.on_hand) || 0 },
       { key: 'location', label: 'Location', value: row => row.location || '' },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-    ], state.stock, row => '#stock/' + row.id);
+    ], state.stock, row => '#stock/' + row.id, views);
     const groups = document.getElementById('product-groups');
     if (groups) {
       groups.innerHTML = '<table id="product-groups-table"></table>';
       mountRows(document.getElementById('product-groups-table'), 'product-groups', [
         { key: 'code', label: 'Code', value: row => row.code || '' },
         { key: 'name', label: 'Name', value: row => row.name || '' },
-      ], state.productGroups);
+      ], state.productGroups, null, groupViews);
     }
   } catch (err) { status(err.message, true); }
 }
@@ -3624,6 +3653,7 @@ async function addStock() {
     else await api('/stock', { method: 'POST', body: JSON.stringify(payload) });
     state.editingStockId = null;
     document.getElementById('add-stock-form').classList.add('hidden');
+    await reloadRefs();
     loadStock();
   } catch (err) { status(err.message, true); }
 }
@@ -3635,16 +3665,15 @@ async function addProductGroup() {
     await api('/product-groups', { method: 'POST', body: JSON.stringify({ code: document.getElementById('pg-code').value.trim(), name }) });
     document.getElementById('pg-code').value = '';
     document.getElementById('pg-name').value = '';
+    await reloadRefs();
     loadStock();
   } catch (err) { status(err.message, true); }
 }
 
 async function loadOrders() {
-  const mode = await documentListMode('orders');
-  const rows = await api('/orders');
-  state.orders = rows;
-  const shown = mode === 'lines' ? await api('/orders/lines') : rows;
-  mountDocumentList(document.getElementById('orders-table'), 'orders', DocumentLists.orderSets(listHelpers()), shown, row => '#order/' + row.id, mode);
+  const list = await loadDocumentList('orders');
+  state.orders = list.rows;
+  mountDocumentList(document.getElementById('orders-table'), 'orders', DocumentLists.orderSets(listHelpers()), list.shown, row => '#order/' + row.id, list.mode, list.views);
 }
 
 function emptyOrderLine() {
@@ -3919,7 +3948,7 @@ async function createOrderFromQuote() {
 }
 
 async function loadInvoices() {
-  const rows = await api('/invoices');
+  const [rows, views] = await Promise.all([api('/invoices'), listViews('invoices')]);
   state.invoices = rows;
   mountRows(document.getElementById('invoices-table'), 'invoices', [
     { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
@@ -3937,7 +3966,7 @@ async function loadInvoices() {
     { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], rows, row => '#invoice/' + row.id);
+  ], rows, row => '#invoice/' + row.id, views);
 }
 
 function renderInvoiceDetail(row) {
@@ -3969,7 +3998,7 @@ async function addInvoice() {
 }
 
 async function loadSuppliers() {
-  const rows = await api('/suppliers');
+  const [rows, views] = await Promise.all([api('/suppliers'), listViews('suppliers')]);
   state.suppliers = rows.slice();
   mountRows(document.getElementById('suppliers-table'), 'suppliers', [
     { key: 'number', label: 'Number', value: row => row.number || '' },
@@ -3979,7 +4008,7 @@ async function loadSuppliers() {
     { key: 'phone', label: 'Phone', value: row => row.phone || '' },
     { key: 'default_lead_time_days', label: 'Default lead time (days)', type: 'number', value: row => row.default_lead_time_days == null ? '' : row.default_lead_time_days, sortValue: row => row.default_lead_time_days == null ? -1 : Number(row.default_lead_time_days) },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], state.suppliers, row => '#supplier/' + row.id);
+  ], state.suppliers, row => '#supplier/' + row.id, views);
 }
 
 async function fillNextSupplierNumber(inputId) {
@@ -4073,6 +4102,7 @@ async function addSupplier() {
       await api('/suppliers/' + state.editingSupplierId, { method: 'PUT', body: JSON.stringify(data) });
     } else await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
     cancelSupplierForm();
+    await reloadRefs();
     await loadSuppliers();
     status('Supplier saved');
   } catch (err) {
@@ -4323,11 +4353,9 @@ function closePoForm() {
 }
 
 async function loadPOs() {
-  const mode = await documentListMode('purchase-orders');
-  const rows = await api('/purchase-orders');
-  state.purchaseOrders = rows;
-  const shown = mode === 'lines' ? await api('/purchase-orders/lines') : rows;
-  mountDocumentList(document.getElementById('po-table'), 'purchase-orders', DocumentLists.purchaseSets(listHelpers()), shown, row => '#po/' + row.id, mode);
+  const list = await loadDocumentList('purchase-orders');
+  state.purchaseOrders = list.rows;
+  mountDocumentList(document.getElementById('po-table'), 'purchase-orders', DocumentLists.purchaseSets(listHelpers()), list.shown, row => '#po/' + row.id, list.mode, list.views);
 }
 
 function docActions(kind) {
@@ -4554,7 +4582,7 @@ function renderBillDetail(bill) {
 }
 
 async function loadBills() {
-  const rows = await api('/supplier-bills');
+  const [rows, views] = await Promise.all([api('/supplier-bills'), listViews('supplier-bills')]);
   state.supplierBills = rows;
   mountRows(document.getElementById('bills-table'), 'supplier-bills', [
     { key: 'number', label: 'Number', value: row => row.number || '' },
@@ -4568,7 +4596,7 @@ async function loadBills() {
     { key: 'amount_paid', label: 'Paid', type: 'number', value: row => aud(row.amount_paid || 0), sortValue: row => Number(row.amount_paid) || 0 },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'xero', label: 'Xero', value: row => row.xero_label || row.xero_status || 'Not sent' },
-  ], rows, row => '#bill/' + row.id);
+  ], rows, row => '#bill/' + row.id, views);
 }
 
 async function loadDocumentNumbers() {
@@ -4681,7 +4709,7 @@ async function addPO() {
 }
 
 async function loadMOs() {
-  const rows = await api('/manufacturing-orders');
+  const [rows, views] = await Promise.all([api('/manufacturing-orders'), listViews('manufacturing-orders')]);
   state.manufacturingOrders = rows;
   mountRows(document.getElementById('mo-table'), 'manufacturing-orders', [
     { key: 'number', label: 'MO', value: row => row.mo_number || '' },
@@ -4693,7 +4721,7 @@ async function loadMOs() {
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], rows, row => '#mo/' + row.id);
+  ], rows, row => '#mo/' + row.id, views);
 }
 
 function renderMoDetail(row) {
@@ -4982,7 +5010,7 @@ function floorBucket(row, bucket, today, weekEnd) {
 }
 
 async function loadWorks() {
-  let rows = await api('/works-orders');
+  let [rows, views] = await Promise.all([api('/works-orders'), listViews('works')]);
   const bucket = state.worksBucket || '';
   state.worksBucket = '';
   if (bucket && state.floor && state.floor.today) {
@@ -5003,7 +5031,7 @@ async function loadWorks() {
     { key: 'due', label: 'Due date', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], rows, row => '#wo/' + row.id);
+  ], rows, row => '#wo/' + row.id, views);
 }
 
 async function openWorks(id) {
@@ -5096,7 +5124,7 @@ async function cancelWorks() {
 }
 
 async function loadDockets() {
-  const rows = await api('/delivery-dockets');
+  const [rows, views] = await Promise.all([api('/delivery-dockets'), listViews('delivery-dockets')]);
   state.dockets = rows;
   mountRows(document.getElementById('dockets-table'), 'dockets', [
     { key: 'number', label: 'Docket', value: row => row.number || '' },
@@ -5110,7 +5138,7 @@ async function loadDockets() {
     { key: 'packages', label: 'Packages', type: 'number', value: row => row.packages, sortValue: row => Number(row.packages) || 0 },
     { key: 'by', label: 'Delivered by', value: row => row.delivered_by || '' },
     { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
-  ], rows, row => '#docket/' + row.id);
+  ], rows, row => '#docket/' + row.id, views);
 }
 
 async function openDocket(id) {
@@ -5832,6 +5860,7 @@ async function saveDeliveryTerms() {
       body: JSON.stringify({ terms: captureDeliveryTerms() }),
     });
     state.deliveryTerms = saved;
+    state.refsLoaded = true;
     renderDeliveryTermsEditor();
     status('Delivery terms saved');
   } catch (err) { status(err.message, true); }
@@ -6038,7 +6067,7 @@ function auditNote(row) {
 let editingUserId = null;
 
 async function loadUsers() {
-  const rows = await api('/users');
+  const [rows, views] = await Promise.all([api('/users'), listViews('users')]);
   state.users = rows;
   mountRows(document.getElementById('users-table'), 'users', [
     { key: 'username', label: 'Username', value: row => row.username || '' },
@@ -6047,7 +6076,7 @@ async function loadUsers() {
     { key: 'role', label: 'Role', value: row => row.role_label || roleLabel(row.role) },
     { key: 'active', label: 'Active', value: row => row.active ? 'Yes' : 'No' },
     { key: 'last_login', label: 'Last login', type: 'date', value: row => formatDateAU(row.last_login), sortValue: row => row.last_login || '' },
-  ], rows, row => '#user/' + row.id);
+  ], rows, row => '#user/' + row.id, views);
 }
 
 function showAddUser() {
