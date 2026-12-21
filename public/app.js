@@ -3944,6 +3944,7 @@ function cancelSupplierForm() {
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.add('hidden');
   syncPartyDeleteButton('sup-delete', false);
+  setRecordMode('suppliers', false);
   if (!isEmbed() && /^#supplier\//.test(location.hash)) navigate('#suppliers');
 }
 
