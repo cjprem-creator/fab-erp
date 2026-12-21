@@ -737,6 +737,8 @@ function onSearchPick(host, item) {
     if (!line) return;
     line.stock_id = item ? Number(item.id) : '';
     if (item) fillPoLinePrice(line, true);
+    if (!line.expected_date) line.expected_date = (document.getElementById('po-due') || {}).value || '';
+    ensurePoBlankRow();
     renderPoLines();
     return;
   }
@@ -2143,6 +2145,7 @@ async function openRecordPage(kind, id) {
   }
   if (kind === 'po') {
     await ensureDeliveryTerms();
+    await loadRefs();
     const row = await api('/purchase-orders/' + id);
     state.poDocument = row;
     renderPoDetail(row);
@@ -2345,6 +2348,16 @@ function onField(event) {
   if (el.dataset.file) {
     if (event.type !== 'change') return;
     handleFile(el);
+    return;
+  }
+  if (el.id && el.id.indexOf('po-qty-') === 0 || el.id && el.id.indexOf('po-price-') === 0) {
+    if (!state.poDraft) return;
+    readPoLines();
+    const index = Number(String(el.id).split('-').pop());
+    const line = state.poDraft.lines[index];
+    const sub = document.getElementById('po-sub-' + index);
+    if (sub && line) sub.textContent = line.stock_id ? aud(poLineSubtotal(line)) : '';
+    refreshPoTotals();
     return;
   }
   if (el.id === 'q-customer') {
@@ -2857,6 +2870,8 @@ async function onClick(event) {
     }
     if (action === 'remove-po-line' && state.poDraft) {
       readPoLines();
+      const line = state.poDraft.lines[Number(button.dataset.row)];
+      if (line && Number(line.received) > 0) { status('Cannot delete a line that already has goods received.', true); return; }
       state.poDraft.lines.splice(Number(button.dataset.row), 1);
       renderPoLines();
       return;
@@ -4113,16 +4128,41 @@ function renderMoMaterials(part) {
   slot.innerHTML = materials.length ? '<strong>Materials</strong><br>' + poMaterialsHtml(materials) : '';
 }
 
+function productGroupLabel(stock) {
+  const group = stock && (state.productGroups || []).find(row => row.id === Number(stock.product_group_id));
+  return group ? ((group.code || '') + ' ' + (group.name || '')).trim() : '';
+}
+
+function emptyPoLine() {
+  return { id: null, stock_id: '', quantity: '', unit_price: '', supplier_part_no: '', expected_date: '', received: 0 };
+}
+
+function ensurePoBlankRow() {
+  if (!state.poDraft) return;
+  const lines = state.poDraft.lines || [];
+  const last = lines[lines.length - 1];
+  if (!last || last.stock_id) lines.push(emptyPoLine());
+  state.poDraft.lines = lines;
+}
+
 function readPoLines() {
   if (!state.poDraft) return;
   state.poDraft.lines.forEach((line, index) => {
     const qty = document.getElementById('po-qty-' + index);
     const price = document.getElementById('po-price-' + index);
+    const part = document.getElementById('po-part-' + index);
+    const due = document.getElementById('po-line-due-' + index);
     if (qty) line.quantity = qty.value;
     if (price) line.unit_price = price.value;
+    if (part) line.supplier_part_no = part.value;
+    if (due) line.expected_date = due.value;
   });
   const supplier = document.getElementById('po-supplier');
   if (supplier && supplier.value) state.poDraft.supplier_id = Number(supplier.value);
+  const due = document.getElementById('po-due');
+  if (due) state.poDraft.expected_date = due.value;
+  const terms = document.getElementById('po-terms');
+  if (terms) state.poDraft.delivery_terms = terms.value;
 }
 
 function fillPoLinePrice(line, autoSupplier) {
@@ -4188,44 +4228,79 @@ function poHintHtml() {
   return parts.map(text => '<div>' + text + '</div>').join('');
 }
 
+function poLineSubtotal(line) {
+  return Costing.round2((Number(line.quantity) || 0) * (Number(line.unit_price) || 0));
+}
+
+function refreshPoTotals() {
+  const slot = document.getElementById('po-totals');
+  if (!slot || !state.poDraft) return;
+  const lines = (state.poDraft.lines || []).filter(line => line.stock_id);
+  const qty = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
+  const floor = currentRole() === 'workshop';
+  if (floor) {
+    slot.textContent = 'Total quantity ' + qty;
+    return;
+  }
+  const total = lines.reduce((sum, line) => sum + poLineSubtotal(line), 0);
+  slot.textContent = 'Total quantity ' + qty + ' · Total ' + aud(total);
+}
+
 function renderPoLines() {
   const root = document.getElementById('po-lines');
   const hints = document.getElementById('po-hints');
-  const total = document.getElementById('po-total');
   if (!root || !state.poDraft) return;
-  root.innerHTML = state.poDraft.lines.map((line, index) => {
+  const floor = currentRole() === 'workshop';
+  const saved = !!state.poDraft.id;
+  ensurePoBlankRow();
+  const rows = state.poDraft.lines.map((line, index) => {
     const stock = stockOf(line.stock_id);
-    const best = Costing.cheapestSupplier(stock);
-    const bestSupplier = best ? supplierById(best.supplier_id) : null;
-    const cheapest = best ? '<div class="hint">Cheapest: ' + (bestSupplier ? esc(customerOptionLabel(bestSupplier)) : '') + ' ' + aud(best.price) + (stock && stock.unit ? '/' + esc(stock.unit) : '') + '</div>' : '';
-    const link = stock ? '<div>' + recordAnchor('stock', stock.id, stock.sku || stock.name) + (stock.sku && stock.name ? ' <span class="part-desc">' + esc(stock.name) + '</span>' : '') + '</div>' : '';
-    return `<div class="line-card">
-      <label class="field"><span>Material</span><div class="typeahead-host" id="po-mat-${index}" data-search="stock" data-row="${index}" data-field="po-material" data-value="${esc(line.stock_id || '')}"></div></label>
-      ${link}
-      <label>Qty<input id="po-qty-${index}" type="number" step="any" value="${esc(line.quantity)}"></label>
-      <label>Unit price AUD<input id="po-price-${index}" type="number" step="0.001" value="${esc(line.unit_price)}"></label>
-      ${cheapest}
-      <button type="button" class="btn-small btn-danger" data-action="remove-po-line" data-row="${index}">Remove</button>
-    </div>`;
+    const blank = !line.stock_id;
+    const locked = Number(line.received) > 0;
+    const desc = stock ? (stock.name || '') : '';
+    const group = productGroupLabel(stock);
+    const item = floor || state.poDraft.readOnly
+      ? `<div>${stock ? recordAnchor('stock', stock.id, stock.sku || stock.name || '') : ''}</div><span class="po-item-desc">${esc(desc)}</span>`
+      : `<div class="typeahead-host" id="po-mat-${index}" data-search="stock" data-split="name" data-row="${index}" data-field="po-material" data-value="${esc(line.stock_id || '')}"></div><span class="po-item-desc">${esc(desc)}</span>`;
+    const received = saved ? `<td>${esc(line.received || 0)}</td><td>${esc(line.outstanding == null ? '' : line.outstanding)}</td>` : '';
+    const money = floor ? '' : `<td><input id="po-price-${index}" type="number" step="0.001" value="${esc(line.unit_price)}"${state.poDraft.readOnly ? ' readonly' : ''}></td>
+      <td class="right" id="po-sub-${index}">${blank ? '' : aud(poLineSubtotal(line))}</td>`;
+    const remove = state.poDraft.readOnly || blank ? '' : `<button type="button" class="btn-small btn-danger" data-action="remove-po-line" data-row="${index}"${locked ? ' disabled' : ''}>Delete</button>`;
+    return `<tr>
+      <td>${esc(group)}</td>
+      <td>${item}</td>
+      <td><input id="po-part-${index}" value="${esc(line.supplier_part_no || '')}"${state.poDraft.readOnly ? ' readonly' : ''}></td>
+      <td><input id="po-qty-${index}" type="number" step="any" min="${locked ? esc(line.received) : '0'}" value="${esc(line.quantity)}"${state.poDraft.readOnly ? ' readonly' : ''}></td>
+      ${received}
+      ${money}
+      <td><input id="po-line-due-${index}" type="date" value="${esc(line.expected_date || '')}"${state.poDraft.readOnly ? ' readonly' : ''}></td>
+      <td>${remove}</td>
+    </tr>`;
   }).join('');
-  bindRecordSearches(root);
-  if (hints) hints.innerHTML = poHintHtml();
-  if (total) {
-    if (state.poDraft.lines.length) {
-      const sum = state.poDraft.lines.reduce((acc, line) => acc + (Number(line.quantity) || 0) * (Number(line.unit_price) || 0), 0);
-      total.value = Costing.round2(sum).toFixed(2);
-      total.readOnly = true;
-    } else {
-      total.readOnly = false;
-    }
-  }
+  root.innerHTML = `<div class="table-scroll"><table class="dense po-lines-table"><thead><tr>
+    <th>Product group</th><th>Item</th><th>Vendor part no.</th><th>Ordered quantity</th>
+    ${saved ? '<th>Received</th><th>Outstanding</th>' : ''}
+    ${floor ? '' : '<th>Price</th><th>Subtotal</th>'}
+    <th>Expected date</th><th>Delete</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>`;
+  if (!state.poDraft.readOnly) bindRecordSearches(root);
+  if (hints) hints.innerHTML = floor ? '' : poHintHtml();
+  refreshPoTotals();
 }
 
 function addPoLine() {
   if (!state.poDraft) state.poDraft = { supplier_id: '', lines: [] };
   readPoLines();
-  state.poDraft.lines.push({ stock_id: '', quantity: 1, unit_price: '', supplier_part_no: '' });
+  ensurePoBlankRow();
   renderPoLines();
+}
+
+function closePoForm() {
+  state.poDraft = null;
+  hideEl('add-po-form');
+  hideEl('po-detail');
+  setRecordMode('procurement', false);
+  if (!isEmbed() && /^#po\//.test(location.hash)) navigate('#procurement');
 }
 
 async function loadPOs() {
@@ -4247,17 +4322,9 @@ function renderPoDetail(row) {
   if (!root || !row) return;
   state.poDocument = row;
   setRecordMode('procurement', true);
-  hideEl('add-po-form');
+  fillPoEditor(row);
   root.classList.remove('hidden');
   const floor = currentRole() === 'workshop';
-  const lines = (row.lines || []).map(line => `<tr>
-      <td>${line.stock_id ? recordAnchor('stock', line.stock_id, line.sku || '') : esc(line.sku || '')}</td>
-      <td>${esc(line.name || '')}</td>
-      <td>${esc(line.quantity)}</td>
-      <td>${esc(line.received || 0)}</td>
-      <td>${esc(line.outstanding == null ? line.quantity : line.outstanding)}</td>
-      ${floor ? '' : `<td class="right">${aud(line.unit_price || 0)}</td><td class="right">${aud(line.line_total || 0)}</td>`}
-    </tr>`).join('');
   const receipts = (row.receipts || []).map(receipt => `<tr>
       <td>${esc(receipt.number)}</td>
       <td>${esc(formatDateAU(receipt.received_at) || '')}</td>
@@ -4281,16 +4348,10 @@ function renderPoDetail(row) {
         <td>${esc(bill.xero_label || bill.xero_status || 'Not sent')}${bill.last_error ? ' <span class="error">' + esc(bill.last_error) + '</span>' : ''}</td>
       </tr>`).join('') || '<tr><td colspan="8">No bills yet</td></tr>'}
     </tbody></table></div>`;
-  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${floor ? '' : docActions('po')}${floor ? '' : deleteButtonHtml('delete-po', row.id)}</div>
-    ${floor ? '' : `<label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
-    <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>`}
+  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions">${floor ? '' : docActions('po')}${floor ? '' : deleteButtonHtml('delete-po', row.id)}</div>
     <p>Supplier number ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
     <p>Supplier name ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(statusLabel(row.status || ''))}</p>
-    ${floor ? '' : `<p class="money">Total ${aud(row.total || 0)}</p>`}
-    <p>Due ${esc(formatDateAU(row.expected_date) || '—')}</p>
-    <h2>Lines</h2>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Material code</th><th>Description</th><th>Qty</th><th>Received</th><th>Outstanding</th>${floor ? '' : '<th>Unit price</th><th>Line total</th>'}</tr></thead><tbody>${lines || '<tr><td colspan="5">No lines</td></tr>'}</tbody></table></div>
     <h2>Goods received</h2>
     <button type="button" data-action="receive-goods">+ Goods received</button>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Date</th><th>Received by</th><th>Qty</th><th>Notes</th><th>Documents</th><th></th></tr></thead><tbody>${receipts || '<tr><td colspan="7">Nothing received yet</td></tr>'}</tbody></table></div>
@@ -4516,47 +4577,77 @@ async function saveDocumentNumbers() {
   } catch (err) { status(err.message, true); }
 }
 
+function fillPoEditor(row) {
+  const floor = currentRole() === 'workshop';
+  state.poDraft = {
+    id: row && row.id || null,
+    row_version: row && row.row_version,
+    supplier_id: row && row.supplier_id || '',
+    expected_date: row && row.expected_date || '',
+    delivery_terms: row && row.delivery_terms || '',
+    readOnly: floor,
+    lines: ((row && row.lines) || []).map(line => ({
+      id: line.id,
+      stock_id: line.stock_id || '',
+      quantity: line.quantity,
+      unit_price: line.unit_price,
+      supplier_part_no: line.supplier_part_no || '',
+      expected_date: line.expected_date || '',
+      received: line.received || 0,
+      outstanding: line.outstanding,
+    })),
+  };
+  const title = document.getElementById('po-form-title');
+  if (title) title.textContent = row && row.po_number ? row.po_number : 'New purchase order';
+  const due = document.getElementById('po-due');
+  if (due) { due.value = state.poDraft.expected_date || ''; due.readOnly = floor; }
+  const terms = document.getElementById('po-terms');
+  if (terms) terms.outerHTML = termsSelect('po-terms', state.poDraft.delivery_terms || '');
+  const termsNow = document.getElementById('po-terms');
+  if (termsNow) termsNow.disabled = floor;
+  const host = document.getElementById('po-supplier-search');
+  if (host) host.dataset.value = state.poDraft.supplier_id || '';
+  const save = document.getElementById('po-save');
+  if (save) save.classList.toggle('hidden', floor);
+  document.getElementById('add-po-form').classList.remove('hidden');
+  bindRecordSearches(document.getElementById('add-po-form'));
+  renderPoLines();
+}
+
 async function showAddPO() {
   await ensureDeliveryTerms();
   setRecordMode('procurement', true);
   hideEl('po-detail');
-  state.poDraft = { supplier_id: '', lines: [] };
-  document.getElementById('add-po-form').classList.remove('hidden');
-  const total = document.getElementById('po-total');
-  if (total) { total.value = ''; total.readOnly = false; }
   await loadRefs();
-  const host = document.getElementById('po-supplier-search');
-  if (host) host.dataset.value = '';
-  bindRecordSearches(document.getElementById('add-po-form'));
-  const terms = document.getElementById('po-terms');
-  if (terms) terms.outerHTML = termsSelect('po-terms', '');
-  renderPoLines();
+  fillPoEditor(null);
 }
 
 async function addPO() {
   readPoLines();
   const supplierId = state.poDraft && state.poDraft.supplier_id;
   const lines = (state.poDraft && state.poDraft.lines || []).filter(line => line.stock_id).map(line => ({
+    id: line.id || undefined,
     stock_id: Number(line.stock_id),
     quantity: Number(line.quantity) || 1,
     unit_price: line.unit_price === '' ? null : Number(line.unit_price),
+    supplier_part_no: line.supplier_part_no || '',
+    expected_date: line.expected_date || '',
   }));
   if (!supplierId && !lines.length) { status('Choose a supplier, or add a material.', true); return; }
+  const payload = {
+    supplier_id: supplierId || null,
+    expected_date: state.poDraft.expected_date || '',
+    delivery_terms: state.poDraft.delivery_terms || '',
+    lines,
+  };
   try {
-    await api('/purchase-orders', {
-      method: 'POST',
-      body: JSON.stringify({
-        supplier_id: supplierId || null,
-        total: lines.length ? undefined : (+document.getElementById('po-total').value || 0),
-        expected_date: document.getElementById('po-due') ? document.getElementById('po-due').value : '',
-        delivery_terms: document.getElementById('po-terms') ? document.getElementById('po-terms').value : '',
-        lines,
-      }),
-    });
-    document.getElementById('add-po-form').classList.add('hidden');
-    state.poDraft = null;
-    setRecordMode('procurement', false);
-    loadPOs();
+    const saved = state.poDraft.id
+      ? await api('/purchase-orders/' + state.poDraft.id, { method: 'PUT', body: JSON.stringify(Object.assign({ row_version: state.poDraft.row_version }, payload)) })
+      : await api('/purchase-orders', { method: 'POST', body: JSON.stringify(payload) });
+    state.poDocument = saved;
+    await loadPOs();
+    status('Purchase order saved');
+    navigate('#po/' + saved.id);
   } catch (err) { status(err.message, true); }
 }
 
@@ -5583,7 +5674,7 @@ async function ensurePrint(kind) {
     try { state.customers = await api('/customers'); } catch (err) { /* email falls back to a blank recipient */ }
   }
   if (kind === 'po') {
-    const chosen = document.getElementById('po-detail-terms');
+    const chosen = document.getElementById('po-terms') || document.getElementById('po-detail-terms');
     if (chosen && state.poDocument) state.poDocument.delivery_terms = chosen.value;
   }
   if (kind === 'po' && (!state.suppliers || !state.suppliers.length)) {
@@ -5719,7 +5810,7 @@ async function saveDeliveryTerms() {
 
 async function savePoTerms() {
   if (!state.poDocument) return;
-  const chosen = document.getElementById('po-detail-terms');
+  const chosen = document.getElementById('po-terms') || document.getElementById('po-detail-terms');
   if (!chosen) return;
   try {
     state.poDocument = await api('/purchase-orders/' + state.poDocument.id, {
