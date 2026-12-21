@@ -416,6 +416,43 @@ test('old BOM and routing numbers are rewritten from the part number', async () 
   assert.deepEqual(again.rows.map(row => row.number), ['BOM-AP91001', 'BOM-AP91001-2']);
 });
 
+test('a typed part number is kept, duplicates are rejected, and linked documents follow a rename', async () => {
+  const suggested = await api('GET', '/api/parts/next-number');
+  assert.equal(suggested.status, 200, JSON.stringify(suggested.data));
+  assert.match(suggested.data.number, /^AP\d{5}$/);
+  const again = await api('GET', '/api/parts/next-number');
+  assert.equal(again.data.number, suggested.data.number);
+
+  const custom = await api('POST', '/api/parts', { name: 'Imported plate', number: 'MRP-100' });
+  assert.equal(custom.status, 200, JSON.stringify(custom.data));
+  assert.equal(custom.data.number, 'MRP-100');
+  assert.equal(custom.data.bom.number, 'BOM-MRP-100');
+  assert.equal(custom.data.routing.number, 'RT-MRP-100');
+
+  const clash = await api('POST', '/api/parts', { name: 'Copy', number: ' mrp-100 ' });
+  assert.equal(clash.status, 400);
+  assert.match(clash.data.error, /already used/);
+
+  const auto = await api('POST', '/api/parts', { name: 'Auto plate', number: suggested.data.number });
+  assert.equal(auto.status, 200, JSON.stringify(auto.data));
+  assert.equal(auto.data.number, suggested.data.number);
+
+  const customer = (await api('GET', '/api/customers')).data[0];
+  const { store } = require('../server');
+  await store.query(`INSERT INTO orders (id, order_number, customer_id, status, total, part_id, part_number, part_name, quantity)
+    VALUES (9410, 'SO-PART-RENAME', $1, 'confirmed', 10, $2, 'MRP-100', 'Imported plate', 1)
+    ON CONFLICT (id) DO UPDATE SET part_id = $2, part_number = 'MRP-100'`, [customer.id, custom.data.id]);
+  await store.query(`INSERT INTO order_items (id, order_id, line_no, part_id, part_number, part_name, quantity, unit_price, line_total)
+    VALUES (9411, 9410, 0, $1, 'MRP-100', 'Imported plate', 1, 10, 10)
+    ON CONFLICT (id) DO UPDATE SET part_id = $1, part_number = 'MRP-100'`, [custom.data.id]);
+  const renamed = await api('PUT', '/api/parts/' + custom.data.id, { name: 'Imported plate', number: 'MRP-200' });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.data));
+  assert.equal(renamed.data.bom.number, 'BOM-MRP-200');
+  const seen = await api('GET', '/api/orders/9410');
+  assert.equal(seen.data.lines[0].part_id, custom.data.id);
+  assert.equal(seen.data.lines[0].part_number, 'MRP-200');
+});
+
 test('changing a part number keeps its BOM and routing in step', async () => {
   const created = await api('POST', '/api/parts', { name: 'Numbered plate', uom: 'pcs' });
   assert.equal(created.status, 200, JSON.stringify(created.data));

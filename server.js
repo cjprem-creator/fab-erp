@@ -840,6 +840,12 @@ app.get('/api/parts', authenticate, async (req, res) => {
   });
 });
 
+app.get('/api/parts/next-number', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json({ number: records.peekPartNumber(data) });
+  });
+});
+
 app.get('/api/parts/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const part = data.parts.find(row => row.id === parseInt(req.params.id, 10));
