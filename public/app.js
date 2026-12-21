@@ -1177,7 +1177,16 @@ function fillPartyForm(prefix, row) {
   }
 }
 
-function showAddCustomer() {
+async function fillNextCustomerNumber(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  try {
+    const next = await api('/customers/next-number');
+    if (!input.value) input.value = next.number || '';
+  } catch (err) { /* the number can still be typed */ }
+}
+
+async function showAddCustomer() {
   setRecordMode('customers', true);
   state.editingCustomerId = null;
   const form = document.getElementById('add-customer-form');
@@ -1186,6 +1195,7 @@ function showAddCustomer() {
   renderCustomerExtraFields('c');
   fillPartyForm('c', null);
   syncPartyDeleteButton('c-delete', false);
+  await fillNextCustomerNumber('c-number');
   document.getElementById('c-number').focus();
 }
 
@@ -2472,6 +2482,7 @@ function renderCreateForm(kind, text) {
       if (input && !input.value) input.value = next.number || '';
     }).catch(() => {});
   }
+  if (kind === 'customer') fillNextCustomerNumber('cr-number');
   if (name) name.focus();
 }
 
@@ -2612,10 +2623,11 @@ async function saveTypeaheadCreate() {
 let customerModalSelectId = 'q-customer';
 let customerModalSaving = false;
 
-function openAddCustomerModal(selectId) {
+async function openAddCustomerModal(selectId) {
   customerModalSelectId = selectId || 'q-customer';
   clearCustomerForm('qc');
   document.getElementById('customer-modal').classList.remove('hidden');
+  await fillNextCustomerNumber('qc-number');
   document.getElementById('qc-name').focus();
 }
 
