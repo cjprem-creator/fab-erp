@@ -141,7 +141,7 @@ test('workshop can use the floor and receives no prices or costs', async () => {
   }
   const part = parts.data.find(row => row.number === 'AP04655');
   assert.ok(part);
-  const customer = await call('POST', '/api/customers', { name: 'Workshop Yard' }, adminToken);
+  const customer = await call('POST', '/api/customers', { number: 'CN00911', name: 'Workshop Yard' }, adminToken);
   assert.equal(customer.status, 200, JSON.stringify(customer.data));
   const order = await call('POST', '/api/orders', {
     customer_id: customer.data.id,
@@ -233,6 +233,7 @@ test('workshop can read sales orders without money and can prepare a delivery do
   assert.equal(created.status, 200, JSON.stringify(created.data));
   const token = await login('floor.orders', 'floor-orders-1');
   const customer = await call('POST', '/api/customers', {
+    number: 'CN00912',
     name: 'Yard Dispatch',
     email: 'main@yard.example',
     contact: 'Main Desk',
@@ -295,7 +296,7 @@ test('workshop can read sales orders without money and can prepare a delivery do
 });
 
 test('a saved customer records who created it', async () => {
-  const created = await call('POST', '/api/customers', { name: 'Audit Yard' }, adminToken);
+  const created = await call('POST', '/api/customers', { number: 'CN00913', name: 'Audit Yard' }, adminToken);
   assert.equal(created.status, 200, JSON.stringify(created.data));
   assert.equal(created.data.created_by_name, 'Admin');
   const { store } = require('../server');

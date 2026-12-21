@@ -77,7 +77,7 @@
         </div>
         <div id="add-customer-form" class="hidden form-box">
           <h2 id="c-form-title">New customer</h2>
-          <p id="c-number" class="hint"></p>
+          <label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="c-number" placeholder="CN00000" autocomplete="off"><span class="field-error" id="c-number-error"></span></label>
           <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="c-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="c-name-error"></span></label>
           <label class="field"><span class="field-label">Main contact</span><input id="c-contact" placeholder="Main contact" autocomplete="name"><span class="field-error" id="c-contact-error"></span></label>
           <label class="field"><span class="field-label">Company</span><input id="c-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="c-company-error"></span></label>
@@ -88,6 +88,7 @@
           <label class="field"><span class="field-label">Purchasing email</span><input id="c-purchasing_email" type="email" placeholder="Purchasing email"><span class="field-error" id="c-purchasing_email-error"></span></label>
           <label class="field"><span class="field-label">Phone</span><input id="c-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="c-phone-error"></span></label>
           <label class="field"><span class="field-label">Address</span><input id="c-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="c-address-error"></span></label>
+          <div id="c-extra-fields"></div>
           <label class="field"><span class="field-label">Notes</span><input id="c-notes" placeholder="Notes"><span class="field-error" id="c-notes-error"></span></label>
           <label class="field"><span class="field-label">Google Drive folder</span><input id="c-drive_url" placeholder="https://drive.google.com/drive/folders/..."><span class="field-error" id="c-drive_url-error"></span></label>
           <label class="field"><span class="field-label">Drive path</span><input id="c-drive_path" placeholder="G:\My Drive\..."><span class="field-error" id="c-drive_path-error"></span></label>
@@ -397,6 +398,7 @@
       <div class="modal-backdrop" onclick="closeCustomerModal()"></div>
       <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="customer-modal-title">
         <h2 id="customer-modal-title">Add customer</h2>
+        <label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="qc-number" placeholder="CN00000" autocomplete="off"><span class="field-error" id="qc-number-error"></span></label>
         <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="qc-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="qc-name-error"></span></label>
         <label class="field"><span class="field-label">Main contact</span><input id="qc-contact" placeholder="Main contact" autocomplete="name"><span class="field-error" id="qc-contact-error"></span></label>
         <label class="field"><span class="field-label">Company</span><input id="qc-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="qc-company-error"></span></label>

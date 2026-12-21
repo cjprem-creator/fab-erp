@@ -835,13 +835,58 @@ async function loadCustomers() {
     { key: 'contact', label: 'Contact', value: row => row.contact || '' },
     { key: 'company', label: 'Company', value: row => row.company || '' },
     { key: 'phone', label: 'Phone', value: row => row.phone || '' },
+    { key: 'status', label: 'Status', value: row => row.status || '' },
+    { key: 'abn', label: 'ABN', value: row => row.abn || '' },
+    { key: 'contact_started', label: 'Contact started', type: 'date', value: row => formatDateAU(row.contact_started), sortValue: row => row.contact_started || '' },
+    { key: 'next_contact', label: 'Next contact', type: 'date', value: row => formatDateAU(row.next_contact), sortValue: row => row.next_contact || '' },
+    { key: 'account_manager', label: 'Account manager', value: row => row.account_manager || '' },
+    { key: 'web', label: 'Web', value: row => row.web || '' },
+    { key: 'shipping_address', label: 'Shipping address', value: row => row.shipping_address || '' },
+    { key: 'trade_credit_limit', label: 'Trade credit limit', type: 'number', value: row => row.trade_credit_limit === '' || row.trade_credit_limit == null ? '' : row.trade_credit_limit, sortValue: row => Number(row.trade_credit_limit) || 0 },
+    { key: 'available_credit', label: 'Available credit', type: 'number', value: row => row.available_credit === '' || row.available_credit == null ? '' : row.available_credit, sortValue: row => Number(row.available_credit) || 0 },
+    { key: 'tax_rate', label: 'Tax rate', type: 'number', value: row => row.tax_rate === '' || row.tax_rate == null ? '' : row.tax_rate, sortValue: row => Number(row.tax_rate) || 0 },
+    { key: 'default_discount', label: 'Default discount', type: 'number', value: row => row.default_discount === '' || row.default_discount == null ? '' : row.default_discount, sortValue: row => Number(row.default_discount) || 0 },
+    { key: 'unallocated_prepayments', label: 'Unallocated prepayments', type: 'number', value: row => row.unallocated_prepayments === '' || row.unallocated_prepayments == null ? '' : row.unallocated_prepayments, sortValue: row => Number(row.unallocated_prepayments) || 0 },
+    { key: 'b2b_portal', label: "B2B customer's portal", value: row => row.b2b_portal || '' },
+    { key: 'billing_first_name', label: 'First name', value: row => row.billing_first_name || '' },
+    { key: 'billing_last_name', label: 'Last name', value: row => row.billing_last_name || '' },
+    { key: 'billing_company', label: 'Address company name', value: row => row.billing_company || '' },
+    { key: 'billing_line1', label: 'First line of address', value: row => row.billing_line1 || '' },
+    { key: 'billing_line2', label: 'Second line of address', value: row => row.billing_line2 || '' },
+    { key: 'billing_city', label: 'City', value: row => row.billing_city || '' },
+    { key: 'billing_state', label: 'State', value: row => row.billing_state || '' },
+    { key: 'billing_postal_code', label: 'Postal code', value: row => row.billing_postal_code || '' },
+    { key: 'billing_country', label: 'Country', value: row => row.billing_country || '' },
+    { key: 'billing_phone', label: 'Address phone', value: row => row.billing_phone || '' },
+    { key: 'shipping_first_name', label: 'First name (Shipping)', value: row => row.shipping_first_name || '' },
+    { key: 'shipping_last_name', label: 'Last name (Shipping)', value: row => row.shipping_last_name || '' },
+    { key: 'shipping_company', label: 'Address company name (Shipping)', value: row => row.shipping_company || '' },
+    { key: 'shipping_line1', label: 'First line of address (Shipping)', value: row => row.shipping_line1 || '' },
+    { key: 'shipping_line2', label: 'Second line of address (Shipping)', value: row => row.shipping_line2 || '' },
+    { key: 'shipping_city', label: 'City (Shipping)', value: row => row.shipping_city || '' },
+    { key: 'shipping_state', label: 'State (Shipping)', value: row => row.shipping_state || '' },
+    { key: 'shipping_postal_code', label: 'Postal Code (Shipping)', value: row => row.shipping_postal_code || '' },
+    { key: 'shipping_country', label: 'Country (Shipping)', value: row => row.shipping_country || '' },
+    { key: 'shipping_phone', label: 'Address phone (Shipping)', value: row => row.shipping_phone || '' },
     { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.drive_path || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.customers, row => '#customer/' + row.id);
 }
 
 const PARTY_FIELDS = ['name', 'contact', 'company', 'email', 'phone', 'address', 'notes'];
-const CUSTOMER_FIELDS = PARTY_FIELDS.concat(['accounts_name', 'accounts_email', 'purchasing_name', 'purchasing_email', 'drive_url', 'drive_path']);
+const CUSTOMER_EXTRA_FIELDS = [
+  ['status', 'Status', 'text'], ['abn', 'ABN', 'text'], ['contact_started', 'Contact started', 'date'], ['next_contact', 'Next contact', 'date'],
+  ['account_manager', 'Account manager', 'text'], ['web', 'Web', 'text'], ['shipping_address', 'Shipping address', 'text'],
+  ['trade_credit_limit', 'Trade credit limit', 'number'], ['available_credit', 'Available credit', 'number'], ['tax_rate', 'Tax rate', 'number'],
+  ['default_discount', 'Default discount', 'number'], ['unallocated_prepayments', 'Unallocated prepayments', 'number'], ['b2b_portal', "B2B customer's portal", 'text'],
+  ['billing_first_name', 'First name', 'text'], ['billing_last_name', 'Last name', 'text'], ['billing_company', 'Address company name', 'text'],
+  ['billing_line1', 'First line of address', 'text'], ['billing_line2', 'Second line of address', 'text'], ['billing_city', 'City', 'text'],
+  ['billing_state', 'State', 'text'], ['billing_postal_code', 'Postal code', 'text'], ['billing_country', 'Country', 'text'], ['billing_phone', 'Address phone', 'text'],
+  ['shipping_first_name', 'First name (Shipping)', 'text'], ['shipping_last_name', 'Last name (Shipping)', 'text'], ['shipping_company', 'Address company name (Shipping)', 'text'],
+  ['shipping_line1', 'First line of address (Shipping)', 'text'], ['shipping_line2', 'Second line of address (Shipping)', 'text'], ['shipping_city', 'City (Shipping)', 'text'],
+  ['shipping_state', 'State (Shipping)', 'text'], ['shipping_postal_code', 'Postal Code (Shipping)', 'text'], ['shipping_country', 'Country (Shipping)', 'text'], ['shipping_phone', 'Address phone (Shipping)', 'text'],
+];
+const CUSTOMER_FIELDS = ['number'].concat(PARTY_FIELDS, ['accounts_name', 'accounts_email', 'purchasing_name', 'purchasing_email', 'drive_url', 'drive_path'], CUSTOMER_EXTRA_FIELDS.map(row => row[0]));
 const SUPPLIER_FIELDS = PARTY_FIELDS.concat(['sales_name', 'sales_email']);
 
 function customerOptionLabel(customer) {
@@ -1093,6 +1138,8 @@ function clearCustomerForm(prefix) {
 async function submitNewCustomer(prefix) {
   const data = readCustomerFields(prefix);
   const fields = customerFieldErrors(data);
+  const numberError = customerNumberError(data.number);
+  if (numberError) fields.number = numberError;
   if (Object.keys(fields).length) {
     applyCustomerErrors(prefix, fields, 'Please fix the highlighted fields.');
     return null;
@@ -1108,11 +1155,17 @@ async function submitNewCustomer(prefix) {
   }
 }
 
+function renderCustomerExtraFields(prefix) {
+  const host = document.getElementById(prefix + '-extra-fields');
+  if (!host) return;
+  host.innerHTML = CUSTOMER_EXTRA_FIELDS.map(([key, label, type]) => `<label class="field"><span class="field-label">${label}</span><input id="${prefix}-${key}" type="${type}" step="${type === 'number' ? 'any' : ''}" placeholder="${label}"><span class="field-error" id="${prefix}-${key}-error"></span></label>`).join('');
+}
+
 function fillPartyForm(prefix, row) {
   const keys = prefix === 'sup' || prefix === 'ns' ? SUPPLIER_FIELDS : CUSTOMER_FIELDS;
   keys.forEach(key => {
     const input = document.getElementById(prefix + '-' + key);
-    if (input) input.value = row && row[key] ? row[key] : '';
+    if (input) input.value = row && row[key] != null && row[key] !== '' ? row[key] : '';
   });
   applyCustomerErrors(prefix, {}, '');
   refreshDrivePreview(prefix);
@@ -1130,10 +1183,10 @@ function showAddCustomer() {
   const form = document.getElementById('add-customer-form');
   form.classList.remove('hidden');
   document.getElementById('c-form-title').textContent = 'New customer';
-  document.getElementById('c-number').textContent = 'A number is assigned when you save, starting at CN00486.';
+  renderCustomerExtraFields('c');
   fillPartyForm('c', null);
   syncPartyDeleteButton('c-delete', false);
-  document.getElementById('c-name').focus();
+  document.getElementById('c-number').focus();
 }
 
 function syncPartyDeleteButton(id, show) {
@@ -1145,6 +1198,7 @@ function cancelCustomerForm() {
   state.editingCustomerId = null;
   document.getElementById('add-customer-form').classList.add('hidden');
   syncPartyDeleteButton('c-delete', false);
+  setRecordMode('customers', false);
   if (!isEmbed() && /^#customer\//.test(location.hash)) navigate('#customers');
 }
 
@@ -1166,7 +1220,7 @@ function editCustomer(id) {
   state.editingCustomerId = row.id;
   document.getElementById('add-customer-form').classList.remove('hidden');
   document.getElementById('c-form-title').textContent = 'Edit customer';
-  document.getElementById('c-number').textContent = row.number || '';
+  renderCustomerExtraFields('c');
   fillPartyForm('c', row);
   const orders = document.getElementById('c-orders');
   if (orders) orders.innerHTML = '<span class="hint">Loading orders…</span>';
@@ -1191,6 +1245,9 @@ async function addCustomer() {
   try {
     const data = readCustomerFields('c');
     const fields = customerFieldErrors(data);
+    const current = state.editingCustomerId ? state.customers.find(row => row.id === state.editingCustomerId) : null;
+    const numberError = customerNumberError(data.number, current && current.number);
+    if (numberError) fields.number = numberError;
     if (Object.keys(fields).length) {
       applyCustomerErrors('c', fields, 'Please fix the highlighted fields.');
       return;
@@ -2376,7 +2433,7 @@ function renderCreateForm(kind, text) {
   document.getElementById('create-modal-title').textContent = titles[kind] || 'New record';
   let body = '';
   if (kind === 'customer') {
-    body = partyFieldsHtml('cr', true) + '<p class="hint">A CN number is assigned when you save.</p>';
+    body = '<label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="cr-number" placeholder="CN00000"><span class="field-error" id="cr-number-error"></span></label>' + partyFieldsHtml('cr', true);
   } else if (kind === 'supplier') {
     body = partyFieldsHtml('cr', false) + '<p class="hint">A V number is assigned when you save.</p>';
   } else if (kind === 'part') {
@@ -2456,6 +2513,10 @@ async function saveTypeaheadCreate() {
       const keys = kind === 'customer' ? CUSTOMER_FIELDS : SUPPLIER_FIELDS;
       const data = readPartyFields('cr', keys);
       const fields = customerFieldErrors(data);
+      if (kind === 'customer') {
+        const numberError = customerNumberError(data.number);
+        if (numberError) fields.number = numberError;
+      }
       if (Object.keys(fields).length) {
         applyCustomerErrors('cr', fields, 'Please fix the highlighted fields.');
         return;

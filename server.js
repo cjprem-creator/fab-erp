@@ -16,7 +16,7 @@ const { applyCompanyUpdate } = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
-const { normalizeCustomer, customerFieldErrors } = require('./public/customer-validation');
+const { normalizeCustomer, customerFieldErrors, customerNumberError, storedCustomerNumber } = require('./public/customer-validation');
 const xero = require('./lib/xero');
 const backup = require('./lib/backup');
 const access = require('./lib/access');
@@ -726,9 +726,27 @@ app.post('/api/ap-laser/estimate', authenticate, async (req, res) => {
 
 app.get('/api/customers', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(applySearch(req, data.customers, row => [row.number, row.name, row.company, row.contact, row.email]));
+    res.json(applySearch(req, data.customers, row => [row.number, row.name, row.company, row.contact, row.email, row.abn, row.status, row.account_manager]));
   });
 });
+
+function customerNumberClash(customers, number, exceptId) {
+  const key = String(number || '').trim().toLowerCase();
+  return (customers || []).find(row => row.id !== exceptId && String(row.number || '').trim().toLowerCase() === key) || null;
+}
+
+function rejectCustomerNumber(res, customers, number, exceptId, existingNumber) {
+  const fields = {};
+  const format = customerNumberError(number, existingNumber);
+  if (format) fields.number = format;
+  else {
+    const clash = customerNumberClash(customers, number, exceptId);
+    if (clash) fields.number = 'Customer number ' + String(number).trim() + ' is already used by ' + (clash.name || clash.number) + '.';
+  }
+  if (!fields.number) return false;
+  res.status(400).json({ error: fields.number, fields });
+  return true;
+}
 
 app.post('/api/customers', authenticate, async (req, res) => {
   const customerData = normalizeCustomer(req.body);
@@ -736,9 +754,11 @@ app.post('/api/customers', authenticate, async (req, res) => {
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
   }
-  await withDb(res, async (data, client) => {
-    const number = await store.allocateCustomerNumber(client);
-    const customer = Object.assign({ id: records.nextId(data.customers), number, created_at: new Date().toISOString() }, customerData);
+  await withDb(res, async data => {
+    if (rejectCustomerNumber(res, data.customers, customerData.number, null, '')) return;
+    const customer = Object.assign({ id: records.nextId(data.customers), created_at: new Date().toISOString() }, customerData, {
+      number: storedCustomerNumber(customerData.number),
+    });
     data.customers.push(customer);
     res.json(customer);
   });
@@ -756,7 +776,9 @@ app.put('/api/customers/:id', authenticate, async (req, res) => {
     const customer = data.customers.find(row => row.id === parseInt(req.params.id, 10));
     if (!customer) throw records.httpError(404, 'Customer not found');
     records.assertFresh(customer, req.body, 'customer');
-    Object.assign(customer, customerData);
+    const nextNumber = customerData.number || customer.number;
+    if (rejectCustomerNumber(res, data.customers, nextNumber, customer.id, customer.number)) return;
+    Object.assign(customer, customerData, { number: storedCustomerNumber(nextNumber) });
     records.bumpVersion(customer);
     res.json(customer);
   });
@@ -772,6 +794,7 @@ app.post('/api/suppliers', authenticate, async (req, res) => {
   const supplierData = normalizeCustomer(req.body);
   delete supplierData.drive_url;
   delete supplierData.drive_path;
+  delete supplierData.number;
   const fields = customerFieldErrors(supplierData);
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
@@ -790,6 +813,7 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
   const supplierData = normalizeCustomer(req.body);
   delete supplierData.drive_url;
   delete supplierData.drive_path;
+  delete supplierData.number;
   const fields = customerFieldErrors(supplierData);
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });

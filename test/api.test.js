@@ -178,7 +178,7 @@ test('a quote can create a part, then a second quote reuses it', async () => {
   const folding = groups.data.find(row => row.code === 'WCT00005');
   const fasteners = groups.data.find(row => row.code === 'V00009');
 
-  const customer = await api('POST', '/api/customers', { name: 'Heidelberg', company: 'Bayswater', email: 'cj@example.com' });
+  const customer = await api('POST', '/api/customers', { number: 'CN00486', name: 'Heidelberg', company: 'Bayswater', email: 'cj@example.com' });
   assert.equal(customer.status, 200);
   assert.equal(customer.data.number, 'CN00486');
   const customerHit = await api('GET', '/api/customers?q=bays');
@@ -437,6 +437,7 @@ test('customers can be edited, numbered, and linked to a Drive folder', async ()
   const nums = before.data.map(row => Number(String(row.number || '').replace(/\D/g, ''))).filter(n => n > 0);
   const next = Math.max(485, ...nums) + 1;
   const created = await api('POST', '/api/customers', {
+    number: 'CN' + String(next).padStart(5, '0'),
     name: 'Folder Co',
     company: 'Folder Co',
     notes: 'dock',
@@ -530,7 +531,7 @@ test('a part shows the customer from its quote, unless the quotes disagree', asy
   const heidelberg = (await api('GET', '/api/customers')).data.find(row => row.name === 'Heidelberg');
   assert.ok(gate && heidelberg);
   assert.equal(gate.customer_id, heidelberg.id);
-  const other = await api('POST', '/api/customers', { name: 'Other Yard' });
+  const other = await api('POST', '/api/customers', { number: 'CN00901', name: 'Other Yard' });
   const moved = await api('PUT', '/api/parts/' + gate.id, { name: gate.name, customer_id: other.data.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.data));
   assert.equal(moved.data.customer_id, other.data.id);
@@ -1233,6 +1234,7 @@ test('line lists split part number from description and a saved view keeps the m
 
 test('document contacts are stored and a PDF downloads under the document number', async () => {
   const customer = await api('POST', '/api/customers', {
+    number: 'CN00902',
     name: 'Mail Co',
     contact: 'Sam Buyer',
     email: 'sam@example.com',

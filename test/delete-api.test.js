@@ -48,7 +48,7 @@ test.after(async () => {
 });
 
 test('deletes stay blocked while linked, then succeed without reusing numbers', async () => {
-  const customer = await call('POST', '/api/customers', { name: 'Acme Delete', email: 'acme-delete@example.com' }, adminToken);
+  const customer = await call('POST', '/api/customers', { number: 'CN00921', name: 'Acme Delete', email: 'acme-delete@example.com' }, adminToken);
   assert.equal(customer.status, 200, JSON.stringify(customer.data));
   const part = await call('POST', '/api/parts', { name: 'Delete plate', customer_id: customer.data.id }, adminToken);
   assert.equal(part.status, 200, JSON.stringify(part.data));
@@ -213,7 +213,7 @@ test('purchase records and workshop deletes follow the same rules', async () => 
   assert.equal(workshop.status, 200, JSON.stringify(workshop.data));
   const officeToken = await login('office.delete', 'office-delete-1');
   const workshopToken = await login('floor.delete', 'floor-delete-1');
-  const customer = await call('POST', '/api/customers', { name: 'Office Customer' }, officeToken);
+  const customer = await call('POST', '/api/customers', { number: 'CN00922', name: 'Office Customer' }, officeToken);
   assert.equal(customer.status, 200, JSON.stringify(customer.data));
   const officePart = await call('POST', '/api/parts', { name: 'Office plate' }, officeToken);
   assert.equal(officePart.status, 200, JSON.stringify(officePart.data));
