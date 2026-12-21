@@ -237,16 +237,21 @@
       <section id="procurement" class="section hidden">
         <h1>Procurement</h1>
         <button type="button" id="new-po" onclick="showAddPO()">+ New PO</button>
-        <div id="add-po-form" class="hidden form-box">
-          <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
-          <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
+        <div id="add-po-form" class="hidden po-editor">
+          <div class="po-head">
+            <h2 id="po-form-title">New purchase order</h2>
+            <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
+            <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
+            <label class="field"><span>Due date</span><input id="po-due" type="date"></label>
+            <label class="field"><span>Delivery terms</span><select id="po-terms"><option value="">—</option></select></label>
+          </div>
           <div id="po-lines"></div>
-          <button type="button" class="btn-small" onclick="addPoLine()">+ Material</button>
           <div id="po-hints" class="hint"></div>
-          <label class="field"><span>Due date</span><input id="po-due" type="date"></label>
-          <label class="field"><span>Delivery terms</span><select id="po-terms"><option value="">—</option></select></label>
-          <input id="po-total" type="number" placeholder="Total">
-          <button type="button" onclick="addPO()">Save</button>
+          <p id="po-totals" class="po-totals"></p>
+          <div class="row-actions">
+            <button type="button" id="po-save" onclick="addPO()">Save</button>
+            <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
+          </div>
         </div>
         <div id="po-detail" class="hidden"></div>
         <div class="table-scroll">

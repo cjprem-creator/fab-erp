@@ -1623,28 +1623,88 @@ function poCheaperHints(data, lines, supplierId) {
   };
 }
 
-function buildPurchaseLines(data, bodyLines, supplierId) {
+function buildPurchaseLines(data, bodyLines, supplierId, existingLines, headerDate) {
+  const existing = existingLines || [];
   let nextId = nextNestedId((data.purchase_orders || []).flatMap(order => order.lines || []));
-  return (bodyLines || []).map(row => {
+  return (bodyLines || []).filter(row => row && row.stock_id).map(row => {
     const stock = data.stock.find(item => item.id === Number(row.stock_id));
     if (!stock) throw records.httpError(400, 'Material not found');
+    const previous = row.id ? existing.find(line => Number(line.id) === Number(row.id)) : null;
     const best = records.Costing.cheapestSupplier(stock);
     const offer = (stock.suppliers || []).find(entry => Number(entry.supplier_id) === Number(supplierId));
     let unit = row.unit_price;
     if (unit == null || unit === '') unit = offer ? offer.price : (best ? best.price : stock.cost);
     unit = Number(unit) || 0;
     const quantity = Number(row.quantity) > 0 ? Number(row.quantity) : 1;
+    const typedPart = row.supplier_part_no != null ? String(row.supplier_part_no).trim() : '';
     return {
-      id: nextId++,
+      id: previous ? previous.id : nextId++,
       stock_id: stock.id,
       sku: stock.sku || '',
       name: stock.name || '',
       quantity,
       unit_price: unit,
       line_total: records.Costing.round2(quantity * unit),
-      supplier_part_no: offer ? (offer.supplier_part_no || '') : '',
+      supplier_part_no: typedPart || (offer ? (offer.supplier_part_no || '') : ''),
+      expected_date: row.expected_date != null && String(row.expected_date).trim() ? String(row.expected_date).trim() : (headerDate || ''),
     };
   });
+}
+
+function receivedOnLine(data, lineId) {
+  let got = 0;
+  (data.goods_receipts || []).forEach(receipt => {
+    (receipt.lines || []).forEach(line => {
+      if (Number(line.purchase_order_line_id) === Number(lineId)) got += Number(line.quantity) || 0;
+    });
+  });
+  return receiving.round2(got);
+}
+
+function billedOnLine(data, lineId) {
+  let billed = 0;
+  (data.supplier_bills || []).forEach(bill => {
+    (bill.lines || []).forEach(line => {
+      if (Number(line.purchase_order_line_id) === Number(lineId)) billed += Number(line.quantity) || 0;
+    });
+  });
+  return receiving.round2(billed);
+}
+
+function applyPurchaseOrderUpdate(data, order, body) {
+  records.assertFresh(order, body, 'purchase order');
+  if (body.delivery_terms != null) order.delivery_terms = String(body.delivery_terms);
+  if (body.expected_date != null) order.expected_date = String(body.expected_date);
+  if (body.supplier_id != null && body.supplier_id !== '') {
+    const supplier = (data.suppliers || []).find(row => row.id === Number(body.supplier_id));
+    if (!supplier) throw records.httpError(400, 'Choose a supplier, or add one');
+    order.supplier_id = supplier.id;
+    order.supplier = supplier.name;
+  }
+  if (!Array.isArray(body.lines)) return;
+  const nextLines = buildPurchaseLines(data, body.lines, order.supplier_id, order.lines || [], order.expected_date || '');
+  const kept = new Set(nextLines.map(line => Number(line.id)));
+  (order.lines || []).forEach(line => {
+    if (kept.has(Number(line.id))) return;
+    const received = receivedOnLine(data, line.id);
+    if (received > 0) throw records.httpError(400, 'Cannot remove ' + (line.sku || line.name || 'a line') + ' because ' + received + ' has already been received');
+    const billed = billedOnLine(data, line.id);
+    if (billed > 0) throw records.httpError(400, 'Cannot remove ' + (line.sku || line.name || 'a line') + ' because it is on a supplier bill');
+  });
+  nextLines.forEach(line => {
+    const received = receivedOnLine(data, line.id);
+    if (line.quantity + 1e-9 < received) {
+      throw records.httpError(400, 'Quantity for ' + (line.sku || line.name || 'a line') + ' cannot be less than the ' + received + ' already received');
+    }
+    const billed = billedOnLine(data, line.id);
+    if (line.quantity + 1e-9 < billed) {
+      throw records.httpError(400, 'Quantity for ' + (line.sku || line.name || 'a line') + ' cannot be less than the ' + billed + ' already billed');
+    }
+  });
+  order.lines = nextLines;
+  order.total = records.Costing.round2(nextLines.reduce((sum, line) => sum + line.line_total, 0));
+  refreshPurchaseStatus(data, order);
+  records.bumpVersion(order);
 }
 
 function paymentTermsDays(body) {
@@ -1730,8 +1790,8 @@ app.put('/api/purchase-orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
     if (!order) throw records.httpError(404, 'Purchase order not found');
-    if (req.body && req.body.delivery_terms != null) order.delivery_terms = String(req.body.delivery_terms);
-    res.json(presentPurchaseOrder(data, order));
+    applyPurchaseOrderUpdate(data, order, req.body || {});
+    res.json(presentPurchaseOrder(data, order, req.user && req.user.role));
   });
 });
 
@@ -1767,7 +1827,7 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
       }
     }
     if (!supplier) throw records.httpError(400, 'Choose a supplier, or add one');
-    const lines = buildPurchaseLines(data, requestedLines, supplier.id);
+    const lines = buildPurchaseLines(data, requestedLines, supplier.id, [], body.expected_date || '');
     const id = records.nextId(data.purchase_orders);
     const po_number = 'PO-' + Date.now().toString().slice(-6);
     const total = lines.length

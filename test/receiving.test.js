@@ -161,3 +161,64 @@ test('goods receipts and supplier bills are numbered and workshop cannot see bil
   const denied = await call('DELETE', '/api/goods-receipts/' + made.data.id, null, token);
   assert.equal(denied.status, 403);
 });
+
+test('a saved purchase order can change lines but not below goods already received', async () => {
+  const supplier = await call('POST', '/api/suppliers', { name: 'Edit Steel' }, adminToken);
+  const stock = await call('POST', '/api/stock', { name: 'Edit sheet', sku: 'EDIT-SHT', unit: 'sht', cost: 8 }, adminToken);
+  const extra = await call('POST', '/api/stock', { name: 'Edit bar', sku: 'EDIT-BAR', unit: 'pcs', cost: 3 }, adminToken);
+  const po = await call('POST', '/api/purchase-orders', {
+    supplier_id: supplier.data.id,
+    expected_date: '2026-12-20',
+    lines: [{ stock_id: stock.data.id, quantity: 5, unit_price: 10, supplier_part_no: 'V-1', expected_date: '2026-12-18' }],
+  }, adminToken);
+  assert.equal(po.status, 200, JSON.stringify(po.data));
+  assert.equal(po.data.lines[0].supplier_part_no, 'V-1');
+  assert.equal(po.data.lines[0].expected_date, '2026-12-18');
+  assert.equal(po.data.total, 50);
+  const lineId = po.data.lines[0].id;
+  const receipt = await call('POST', '/api/purchase-orders/' + po.data.id + '/receipts', {
+    lines: [{ purchase_order_line_id: lineId, quantity: 2 }],
+  }, adminToken);
+  assert.equal(receipt.status, 200, JSON.stringify(receipt.data));
+
+  const tooLow = await call('PUT', '/api/purchase-orders/' + po.data.id, {
+    lines: [{ id: lineId, stock_id: stock.data.id, quantity: 1, unit_price: 10, supplier_part_no: 'V-1' }],
+  }, adminToken);
+  assert.equal(tooLow.status, 400);
+  assert.match(tooLow.data.error, /already received/i);
+
+  const removed = await call('PUT', '/api/purchase-orders/' + po.data.id, {
+    lines: [{ stock_id: extra.data.id, quantity: 1, unit_price: 3 }],
+  }, adminToken);
+  assert.equal(removed.status, 400);
+  assert.match(removed.data.error, /already been received/i);
+
+  const saved = await call('PUT', '/api/purchase-orders/' + po.data.id, {
+    supplier_id: supplier.data.id,
+    expected_date: '2026-12-22',
+    delivery_terms: 'CUSTOMER PICKUP',
+    row_version: po.data.row_version,
+    lines: [
+      { id: lineId, stock_id: stock.data.id, quantity: 4, unit_price: 11, supplier_part_no: 'V-2', expected_date: '2026-12-21' },
+      { stock_id: extra.data.id, quantity: 2, unit_price: 3, supplier_part_no: 'BAR-1', expected_date: '2026-12-22' },
+    ],
+  }, adminToken);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.expected_date, '2026-12-22');
+  assert.equal(saved.data.delivery_terms, 'CUSTOMER PICKUP');
+  assert.equal(saved.data.lines.length, 2);
+  assert.equal(saved.data.lines[0].id, lineId);
+  assert.equal(saved.data.lines[0].quantity, 4);
+  assert.equal(saved.data.lines[0].received, 2);
+  assert.equal(saved.data.lines[0].supplier_part_no, 'V-2');
+  assert.equal(saved.data.lines[0].line_total, 44);
+  assert.equal(saved.data.total, 50);
+  assert.equal(saved.data.status, 'partially_received');
+
+  const current = await call('GET', '/api/purchase-orders/' + po.data.id, null, adminToken);
+  const stale = await call('PUT', '/api/purchase-orders/' + po.data.id, {
+    delivery_terms: 'EX WORKS',
+    row_version: Number(current.data.row_version) - 1,
+  }, adminToken);
+  assert.equal(stale.status, 409);
+});
