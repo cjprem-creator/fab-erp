@@ -41,6 +41,22 @@ test.after(async () => {
   await store.getPool().end();
 });
 
+test('the next customer number is one above the highest plain CN number', async () => {
+  const empty = await api('GET', '/api/customers/next-number');
+  assert.equal(empty.status, 200, JSON.stringify(empty.data));
+  assert.equal(empty.data.number, 'CN00001');
+  const plain = await api('POST', '/api/customers', { number: 'CN00489', name: 'Top plain' });
+  assert.equal(plain.status, 200, JSON.stringify(plain.data));
+  const odd = await api('POST', '/api/customers', { number: 'CN00489', name: 'Clash' });
+  assert.equal(odd.status, 400);
+  const { store } = require('../server');
+  await store.query(`INSERT INTO customers (id, name, number, created_at) VALUES (9901, 'Odd number', 'CN00489CS', now())`);
+  const next = await api('GET', '/api/customers/next-number');
+  assert.equal(next.data.number, 'CN00490');
+  const kept = await api('GET', '/api/customers?q=CN00489');
+  assert.ok(kept.data.some(row => row.number === 'CN00489' && row.name === 'Top plain'));
+});
+
 test('customer numbers are entered, required, and unique regardless of case', async () => {
   const missing = await api('POST', '/api/customers', { name: 'No Number' });
   assert.equal(missing.status, 400);

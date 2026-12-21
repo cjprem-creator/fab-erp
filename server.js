@@ -730,6 +730,21 @@ app.get('/api/customers', authenticate, async (req, res) => {
   });
 });
 
+function peekCustomerNumber(customers) {
+  let max = 0;
+  (customers || []).forEach(row => {
+    const match = String(row.number || '').trim().match(/^CN(\d{5})$/i);
+    if (match) max = Math.max(max, parseInt(match[1], 10));
+  });
+  return 'CN' + String(max + 1).padStart(5, '0');
+}
+
+app.get('/api/customers/next-number', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json({ number: peekCustomerNumber(data.customers) });
+  });
+});
+
 function customerNumberClash(customers, number, exceptId) {
   const key = String(number || '').trim().toLowerCase();
   return (customers || []).find(row => row.id !== exceptId && String(row.number || '').trim().toLowerCase() === key) || null;
