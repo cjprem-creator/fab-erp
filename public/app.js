@@ -1371,6 +1371,7 @@ function draftFromPart(part) {
     part_id: part.id,
     number: part.number || '',
     name: part.name || '',
+    notes: part.notes || '',
     uom: part.uom || 'pcs',
     weight: part.weight == null ? '' : part.weight,
     weight_unit: 'kg',
@@ -1436,6 +1437,7 @@ function partPayload(draft, options) {
   const body = {
     number: String(draft.number || '').trim(),
     name: String(draft.name || '').trim(),
+    notes: draft.notes || '',
     uom: draft.uom || '',
     weight: draft.weight === '' || draft.weight == null ? null : Number(draft.weight),
     weight_unit: 'kg',
@@ -1776,7 +1778,8 @@ function renderPartEditor() {
     </div>
     <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
     ${fieldWrap('Part number', inputHtml('part', 'number', draft.number, { id: 'part-number', placeholder: 'AP00000' }))}
-    ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Description' }))}
+    ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Customer part number and part name' }))}
+    <label class="field"><span>Notes</span><textarea id="part-notes" data-prefix="part" data-bind="notes" placeholder="Material, thickness, revision and other detail">${esc(draft.notes || '')}</textarea></label>
     ${partFieldsHtml(draft, 'part')}
     ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
     ${breakdownHtml('part', net, false)}
@@ -1964,6 +1967,24 @@ function namedCustomer(id, fallback) {
     number: fallback && fallback.customer_number ? fallback.customer_number : '',
     name: fallback && fallback.customer_name && fallback.customer_name !== '-' ? fallback.customer_name : '',
   };
+}
+
+function currentPartDescription(line) {
+  const part = (state.parts || []).find(row => row.id === Number(line && line.part_id));
+  if (part && part.name) return part.name;
+  return (line && (line.part_name || line.name)) || '';
+}
+
+function currentPartNotes(line) {
+  const part = (state.parts || []).find(row => row.id === Number(line && (line.part_id || line.id)));
+  return part ? (part.notes || '') : '';
+}
+
+function orderProductCell(line) {
+  const number = line.part_number || '';
+  const description = currentPartDescription(line);
+  const top = line.part_id ? partPageLink(line.part_id, number || 'Part') : esc(number);
+  return `<div class="order-product">${top}<span class="po-item-desc">${esc(description)}</span></div>`;
 }
 
 function partPageLink(id, label) {
@@ -2184,7 +2205,7 @@ function quoteLineHtml(line, index) {
   if (line.editing) {
     return `<tr data-testid="quote-line-${index}">
       <td><div class="typeahead-host" data-search="part" data-prefix="${prefix}" data-field="part" data-value="${esc(line.part_id || '')}"></div></td>
-      <td>${line.part_id ? esc(line.name || '') : `<input id="${prefix}-name" value="${esc(line.name || '')}" placeholder="Description">`}
+      <td>${line.part_id ? esc(currentPartDescription(line)) : `<input id="${prefix}-name" value="${esc(line.name || '')}" placeholder="Description">`}
         <input id="${prefix}-section" value="${esc(line.section || '')}" placeholder="Section heading, optional"></td>
       <td><input id="${prefix}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
       <td><input id="${prefix}-price" type="number" step="0.01" value="${esc(cost.unitPrice)}"></td>
@@ -2197,7 +2218,7 @@ function quoteLineHtml(line, index) {
   }
   return `<tr data-testid="quote-line-${index}">
     <td>${partPageLink(line.part_id, line.number || '')}</td>
-    <td>${partPageLink(line.part_id, line.name || '')}</td>
+      <td>${partPageLink(line.part_id, currentPartDescription(line))}</td>
     <td>${partPageLink(line.part_id, line.quantity)}</td>
     <td class="right">${partPageLink(line.part_id, aud(cost.unitPrice))}</td>
     <td class="right">${partPageLink(line.part_id, aud(cost.lineTotal))}</td>
@@ -3651,6 +3672,7 @@ async function openNewOrder() {
 async function openOrder(id) {
   revealSection('orders');
   setRecordMode('orders', true);
+  await loadRefs();
   await ensureDeliveryTerms();
   if (!state.order || String(state.order.id) !== String(id)) {
     state.order = await api('/orders/' + id);
@@ -3684,8 +3706,7 @@ function renderOrder() {
     const total = orderLineAmount(line);
     if (floor) {
       return `<tr>
-        <td>${partPageLink(line.part_id, line.part_number || '')}</td>
-        <td>${partPageLink(line.part_id, line.part_name || '')}</td>
+        <td>${orderProductCell(line)}</td>
         <td>${esc(line.quantity)}</td>
         <td>${esc(line.delivered || 0)}</td>
         <td>${esc(formatDateAU(order.due_date) || '—')}</td>
@@ -3693,11 +3714,11 @@ function renderOrder() {
     }
     if (line.editing) {
       return `<tr>
-        <td><div class="typeahead-host" data-search="part" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div></td>
-        <td id="ol-${index}-desc">${esc(line.part_name || '')}</td>
+        <td><div class="typeahead-host" data-search="part" data-split="name" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div><span class="po-item-desc" id="ol-${index}-desc">${esc(currentPartDescription(line))}</span></td>
         <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
         <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
         <td class="right">${aud(total)}</td>
+        <td>${esc(formatDateAU(order.due_date) || '—')}</td>
         <td class="row-actions">
           <button type="button" class="btn-small" data-action="done-order-line" data-row="${index}">Done</button>
           <button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">Remove</button>
@@ -3705,11 +3726,11 @@ function renderOrder() {
       </tr>`;
     }
     return `<tr>
-      <td>${partPageLink(line.part_id, line.part_number || '')}</td>
-      <td>${partPageLink(line.part_id, line.part_name || '')}</td>
+      <td>${orderProductCell(line)}</td>
       <td>${partPageLink(line.part_id, line.quantity)}</td>
       <td class="right">${partPageLink(line.part_id, aud(line.unit_price || 0))}</td>
       <td class="right">${partPageLink(line.part_id, aud(total))}</td>
+      <td>${esc(formatDateAU(order.due_date) || '—')}</td>
       <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
   }).join('');
@@ -3723,8 +3744,8 @@ function renderOrder() {
       ${invoiceLinks}
     </div>` : '';
   const lineHead = floor
-    ? '<th>Part number</th><th>Description</th><th>Qty</th><th>Delivered</th><th>Due date</th>'
-    : '<th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th>';
+    ? '<th>Product</th><th>Qty</th><th>Delivered</th><th>Due date</th>'
+    : '<th>Product</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th>Due date</th><th></th>';
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
       <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"></label>
@@ -3749,16 +3770,14 @@ function renderOrder() {
       ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
     </div>
     ${quoteLink}
-    <div class="inline-row">
+    <div class="order-details">
       ${customerFields}
-    </div>
-    ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
-    <div class="inline-row po-continued">
       <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
       <label class="field"><span>Shipping address</span>${floor ? `<textarea readonly>${esc(order.shipping_address || order.customer_address || '')}</textarea>` : `<textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea>`}</label>
       <label class="field"><span>Delivery terms</span>${floor ? `<input readonly value="${esc(order.delivery_terms || '')}">` : termsSelect('ord-terms', order.delivery_terms)}</label>
+      <label class="field"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
     </div>
-    <label class="field"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
+    ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
     <div class="table-scroll"><table class="dense"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
     ${floor ? '' : '<button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>'}
     <div id="order-totals"></div>
@@ -5421,7 +5440,7 @@ async function renderDocPrint(kind) {
       if (!line.part_id && !line.number && !line.name) return;
       const cost = lineCost(line);
       subtotal += cost.lineTotal || 0;
-      rows.push({ part: line.number || '', description: line.name || '', qty: line.quantity, price: cost.unitPrice, total: cost.lineTotal });
+      rows.push({ part: line.number || '', description: currentPartDescription(line), notes: currentPartNotes(line), qty: line.quantity, price: cost.unitPrice, total: cost.lineTotal });
     });
     const totals = Costing.documentTotals([subtotal]);
     model = {
@@ -5456,7 +5475,7 @@ async function renderDocPrint(kind) {
     const rows = (order.lines || []).filter(line => line.part_id || line.part_number).map(line => {
       const total = orderLineAmount(line);
       subtotal += total;
-      return { part: line.part_number || '', description: line.part_name || '', delivery: formatDateAU(order.due_date), qty: line.quantity, price: line.unit_price, total };
+      return { part: line.part_number || '', description: currentPartDescription(line), delivery: formatDateAU(order.due_date), qty: line.quantity, price: line.unit_price, total };
     });
     const totals = Costing.documentTotals([subtotal]);
     model = {

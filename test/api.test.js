@@ -273,6 +273,24 @@ test('changing a workstation rate reprices in-house operations that are not over
   assert.equal(restored.data.unitCost, 1912.93);
 });
 
+test('part notes are stored and a later save without notes keeps them', async () => {
+  const created = await api('POST', '/api/parts', { name: '[PR001817] DRAINAGE METEDGE', notes: '1.6MM SS. Folded trough body.' });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.name, '[PR001817] DRAINAGE METEDGE');
+  assert.equal(created.data.notes, '1.6MM SS. Folded trough body.');
+  const kept = await api('PUT', '/api/parts/' + created.data.id, { name: '[PR001817] DRAINAGE METEDGE' });
+  assert.equal(kept.status, 200, JSON.stringify(kept.data));
+  assert.equal(kept.data.notes, '1.6MM SS. Folded trough body.');
+  const cleared = await api('PUT', '/api/parts/' + created.data.id, { name: '[PR001817] DRAINAGE METEDGE', notes: '' });
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.data));
+  assert.equal(cleared.data.notes, '');
+  const listed = await api('GET', '/api/parts/' + created.data.id);
+  assert.equal(listed.data.notes, '');
+  const again = await api('PUT', '/api/parts/' + created.data.id, { name: 'PR000509 Metedge Raincatcher Roof', notes: '1.6MM GAL, rev E.' });
+  assert.equal(again.data.notes, '1.6MM GAL, rev E.');
+  assert.equal(again.data.name, 'PR000509 Metedge Raincatcher Roof');
+});
+
 test('inline part edits on a quote are stored on the part', async () => {
   const parts = await api('GET', '/api/parts');
   const part = parts.data.find(row => row.number === 'AP04656');

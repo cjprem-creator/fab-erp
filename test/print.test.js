@@ -88,6 +88,32 @@ test('the shared print uses the quotation layout for every document', () => {
   assert.match(page, /class="doc-foot"/);
 });
 
+test('quote print rows can show part notes under the short description', () => {
+  const quote = Print.documentHtml({
+    title: 'Quotation GRQ190010',
+    columns: [
+      { key: 'part', label: 'Part #' },
+      { key: 'description', label: 'Part description' },
+      { key: 'qty', label: 'Quantity', align: 'right' },
+    ],
+    rows: [{ part: 'AP04625', description: '[PR001817] DRAINAGE METEDGE', notes: '1.6MM SS. Folded trough body.', qty: 1 }],
+  });
+  assert.match(quote, /\[PR001817\] DRAINAGE METEDGE/);
+  assert.match(quote, /class="line-notes"/);
+  assert.match(quote, /1\.6MM SS\. Folded trough body\./);
+  const order = Print.documentHtml({
+    title: 'Order confirmation SO03930',
+    columns: [
+      { key: 'part', label: 'Part #' },
+      { key: 'description', label: 'Part description' },
+      { key: 'qty', label: 'Quantity', align: 'right' },
+    ],
+    rows: [{ part: 'AP04625', description: '[PR001817] DRAINAGE METEDGE', qty: 1 }],
+  });
+  assert.doesNotMatch(order, /line-notes/);
+  assert.doesNotMatch(order, /Folded trough/);
+});
+
 test('email uses the role address and a Gmail compose link', () => {
   const customer = {
     contact: 'Sam Buyer',
