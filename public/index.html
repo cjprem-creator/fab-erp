@@ -37,7 +37,7 @@
         <li data-menu="dockets"><a href="#dockets">Delivery dockets</a></li>
         <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
         <li data-menu="stock"><a href="#stock">Stock</a></li>
-        <li data-menu="procurement"><a href="#procurement">Procurement</a></li>
+        <li data-menu="procurement"><a href="#procurement">Purchase orders</a></li>
         <li data-menu="bills"><a href="#bills">Supplier bills</a></li>
         <li data-menu="production"><a href="#production">Production</a></li>
         <li data-menu="rates"><a href="#rates">Rates</a></li>
@@ -235,11 +235,15 @@
         </div>
       </section>
       <section id="procurement" class="section hidden">
-        <h1>Procurement</h1>
+        <h1>Purchase orders</h1>
         <button type="button" id="new-po" onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden po-editor">
+          <div class="row-actions" id="po-form-actions">
+            <h2 id="po-form-title" style="margin:0">New purchase order</h2>
+            <button type="button" id="po-save" onclick="addPO()">Save</button>
+            <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
+          </div>
           <div class="po-head">
-            <h2 id="po-form-title">New purchase order</h2>
             <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
             <button type="button" class="btn-link" onclick="openAddSupplierModal()">+ New supplier</button>
             <label class="field"><span>Due date</span><input id="po-due" type="date"></label>
@@ -248,10 +252,6 @@
           <div id="po-lines"></div>
           <div id="po-hints" class="hint"></div>
           <p id="po-totals" class="po-totals"></p>
-          <div class="row-actions">
-            <button type="button" id="po-save" onclick="addPO()">Save</button>
-            <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
-          </div>
         </div>
         <div id="po-detail" class="hidden"></div>
         <div class="table-scroll">
