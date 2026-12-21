@@ -442,6 +442,7 @@ function listHelpers() {
       if (currentRole() === 'workshop') return esc(label);
       return row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(label)}</a>` : esc(label);
     },
+    customerLink: (row, field) => customerPageLink(row && row.customer_id, row && row[field]),
     deleteQuote: row => canDeleteRecords() ? `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` : '',
     poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
   };
@@ -596,8 +597,8 @@ function paintFloor(data) {
       <td>${esc(row.part_name || '')}</td>
       <td>${esc(row.quantity)}</td>
       <td>${esc(row.finished_qty || 0)}</td>
-      <td>${esc(row.customer_number || '')}</td>
-      <td>${esc(row.customer_name || '')}</td>
+      <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
+      <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
       <td>${esc(row.order_number || '')}</td>
       <td>${esc(statusLabel(row.status))}</td>
       <td>${esc(formatDateAU(row.due_date) || '—')}</td>
@@ -698,17 +699,24 @@ function onSearchPick(host, item) {
     state.quote.customer_id = item ? item.id : '';
     const name = document.getElementById('q-customer-name');
     if (name) name.value = item && item.raw ? (item.raw.name || '') : '';
+    refreshCustomerOpen('q-customer-open', item ? item.id : '', item && item.raw ? item.raw : namedCustomer(item && item.id, state.quote));
     refreshQuoteCustomerDrive();
   }
   if (hiddenId === 'ord-customer' && state.order) {
     state.order.customer_id = item ? Number(item.id) : null;
     const name = document.getElementById('ord-customer-name');
     if (name) name.value = item && item.raw ? (item.raw.name || '') : '';
+    refreshCustomerOpen('ord-customer-open', item ? item.id : '', item && item.raw ? item.raw : namedCustomer(item && item.id, state.order));
   }
   if (hiddenId === 'part-customer' && state.partDraft) {
     state.partDraft.customer_id = item ? item.id : '';
+    state.partDraft.customer_number = item && item.raw ? (item.raw.number || '') : '';
+    state.partDraft.customer_name = item && item.raw ? (item.raw.name || '') : '';
     const banner = document.getElementById('part-customer-banner');
     if (banner) banner.innerHTML = partCustomerBanner(state.partDraft);
+  }
+  if (hiddenId === 'i-customer') {
+    refreshCustomerOpen('i-customer-open', item ? item.id : '', item && item.raw ? item.raw : null);
   }
   if (hiddenId === 'mo-part') {
     const product = document.getElementById('mo-product');
@@ -830,8 +838,8 @@ async function loadCustomers() {
   const rows = await api('/customers');
   state.customers = rows.slice();
   mountRows(document.getElementById('customers-table'), 'customers', [
-    { key: 'number', label: 'Number', value: row => row.number || '' },
-    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'number', label: 'Number', value: row => row.number || '', html: row => customerPageLink(row.id, row.number) },
+    { key: 'name', label: 'Name', value: row => row.name || '', html: row => customerPageLink(row.id, row.name) },
     { key: 'contact', label: 'Contact', value: row => row.contact || '' },
     { key: 'company', label: 'Company', value: row => row.company || '' },
     { key: 'phone', label: 'Phone', value: row => row.phone || '' },
@@ -910,6 +918,29 @@ function recordAnchor(kind, id, label) {
   return `<a class="record-link" href="#${kind}/${id}">${esc(label)}</a>`;
 }
 
+function canOpenCustomers() {
+  return sectionAllowed('customers');
+}
+
+function customerPageLink(id, label) {
+  const text = label == null ? '' : String(label);
+  if (!text) return '';
+  if (!id || !canOpenCustomers()) return esc(text);
+  return `<a class="customer-link" href="#customer/${id}">${esc(text)}</a>`;
+}
+
+function customerOpenHtml(id, customer) {
+  const number = customer && customer.number ? customer.number : '';
+  const name = customer && customer.name ? customer.name : '';
+  if (!id || (!number && !name)) return '';
+  return customerPageLink(id, number) + (number && name ? ' ' : '') + customerPageLink(id, name);
+}
+
+function refreshCustomerOpen(slotId, id, customer) {
+  const slot = document.getElementById(slotId);
+  if (slot) slot.innerHTML = customerOpenHtml(id, customer);
+}
+
 function partLinkHtml(draft) {
   const number = draft.number || 'This part';
   const link = draft.part_id ? recordAnchor('part', draft.part_id, number) : esc(number);
@@ -918,9 +949,9 @@ function partLinkHtml(draft) {
 }
 
 function partCustomerBanner(draft) {
-  const customer = (state.customers || []).find(row => row.id === Number(draft && draft.customer_id));
-  if (!customer) return '<strong>Customer</strong> <span class="hint">No customer yet</span>';
-  return '<strong>Customer</strong> ' + recordAnchor('customer', customer.id, customerOptionLabel(customer));
+  const customer = namedCustomer(draft && draft.customer_id, draft);
+  if (!draft || !draft.customer_id || (!customer.number && !customer.name)) return '<strong>Customer</strong> <span class="hint">No customer yet</span>';
+  return '<strong>Customer</strong> ' + customerOpenHtml(draft.customer_id, customer);
 }
 
 function driveFolderHtml(url, path) {
@@ -1351,6 +1382,8 @@ function draftFromPart(part) {
     file_location: part.file_location || '',
     drive_url: part.drive_url || '',
     customer_id: part.customer_id || '',
+    customer_number: part.customer_number || '',
+    customer_name: part.customer_name || '',
     created_by_name: part.created_by_name || '',
     updated_by_name: part.updated_by_name || '',
     selling_prices: (part.selling_prices && part.selling_prices.length)
@@ -1653,14 +1686,21 @@ function renderPartsTable() {
     { key: 'number', label: 'Part number', value: row => row.number || '' },
     { key: 'name', label: 'Description', value: row => row.name || '' },
     { key: 'revision', label: 'Revision', value: row => row.revision || '' },
-    { key: 'customer_number', label: 'Customer number', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.number || '') : ''; } },
-    { key: 'customer_name', label: 'Customer name', value: row => { const customer = (state.customers || []).find(item => item.id === Number(row.customer_id)); return customer ? (customer.name || '') : ''; } },
+    { key: 'customer_number', label: 'Customer number', value: row => partCustomerField(row, 'number'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'number')) },
+    { key: 'customer_name', label: 'Customer name', value: row => partCustomerField(row, 'name'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'name')) },
     { key: 'bom', label: 'BOM', value: row => row.bom ? row.bom.number : '', html: row => row.bom ? `<a href="#bom/${row.id}">${esc(row.bom.number)}</a>` : '' },
     { key: 'routing', label: 'Routing', value: row => row.routing ? row.routing.number : '', html: row => row.routing ? `<a href="#routing/${row.id}">${esc(row.routing.number)}</a> <span class="hint">${row.routing_minutes || 0} min</span>` : '' },
     { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.file_location || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.file_location) || '<span class="hint">No folder</span>' },
     { key: 'cost', label: 'Net cost', type: 'number', value: row => aud(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.parts, row => '#part/' + row.id);
+}
+
+function partCustomerField(row, field) {
+  const key = field === 'number' ? 'customer_number' : 'customer_name';
+  if (row && row[key]) return row[key];
+  const customer = (state.customers || []).find(item => item.id === Number(row && row.customer_id));
+  return customer ? (customer[field] || '') : '';
 }
 
 function customerLabelById(id) {
@@ -1957,6 +1997,7 @@ function renderQuote() {
     <div class="inline-row">
       <label class="field"><span>Customer number</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-split="name" data-value="${esc(quote.customer_id || '')}"></div></label>
       <label class="field"><span>Customer name</span><input id="q-customer-name" readonly value="${esc(customer.name)}"></label>
+      <p id="q-customer-open" class="customer-open">${customerOpenHtml(quote.customer_id, customer)}</p>
       <label class="field"><span>Date</span><input readonly value="${esc(formatDateAU(quote.created_at) || 'Today')}"></label>
       <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
       <div id="q-customer-drive" class="drive-row"></div>
@@ -2653,6 +2694,9 @@ async function saveCustomerFromModal() {
       host._typeahead.set(created.id, customerOptionLabel(created));
     }
     closeCustomerModal();
+    const name = document.getElementById('q-customer-name');
+    if (name) name.value = created.name || '';
+    refreshCustomerOpen('q-customer-open', created.id, created);
     refreshQuoteCustomerDrive();
     status('Added customer ' + created.name);
   } finally {
@@ -2790,6 +2834,7 @@ async function saveQuote() {
 }
 
 async function onClick(event) {
+  if (event.target.closest && event.target.closest('a')) return;
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const action = button.dataset.action;
@@ -3668,10 +3713,12 @@ function renderOrder() {
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
       <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"></label>
+      <p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p>
       <label class="field"><span>Due date</span><input readonly value="${esc(formatDateAU(order.due_date) || '')}"></label>
       <label class="field"><span>Customer PO</span><input readonly value="${esc(order.customer_po || '')}"></label>`
     : `<label class="field"><span>Customer number</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-split="name" data-value="${esc(order.customer_id || '')}"></div></label>
       <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
+      <p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, customer)}</p>
       <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>`;
   root.innerHTML = `<div class="editor">
@@ -3844,8 +3891,8 @@ async function loadInvoices() {
     { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
     { key: 'order', label: 'SO number', value: row => row.order_number || '' },
     { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers && row.docket_numbers.length) ? row.docket_numbers.join(', ') : 'Not delivered' },
-    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
-    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
     { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
@@ -3876,6 +3923,7 @@ function showAddInvoice() {
   document.getElementById('add-invoice-form').classList.remove('hidden');
   const host = document.getElementById('i-customer-search');
   if (host) host.dataset.value = '';
+  refreshCustomerOpen('i-customer-open', '', null);
   bindRecordSearches(document.getElementById('add-invoice-form'));
 }
 
@@ -4827,8 +4875,8 @@ async function loadWorks() {
   mountRows(document.getElementById('works-table'), 'works', [
     { key: 'number', label: 'WO number', value: row => row.number || '' },
     { key: 'order', label: 'SO number', value: row => row.order_number || '' },
-    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
-    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
     { key: 'part_number', label: 'Part number', value: row => row.part_number || '' },
     { key: 'description', label: 'Description', value: row => row.part_name || '' },
     { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
@@ -4873,8 +4921,8 @@ function renderWorksDetail() {
     </div>
     <div class="grid-2">
       <p>SO number ${wo.order_id ? recordAnchor('order', wo.order_id, wo.order_number || 'Order') : '—'}</p>
-      <p>Customer number ${wo.customer_id ? recordAnchor('customer', wo.customer_id, wo.customer_number || '—') : '—'}</p>
-      <p>Customer name ${wo.customer_id ? recordAnchor('customer', wo.customer_id, wo.customer_name || '—') : '—'}</p>
+      <p>Customer number ${wo.customer_id ? customerPageLink(wo.customer_id, wo.customer_number || '—') : '—'}</p>
+      <p>Customer name ${wo.customer_id ? customerPageLink(wo.customer_id, wo.customer_name || '—') : '—'}</p>
       <p>Part number ${wo.part_id ? recordAnchor('part', wo.part_id, wo.part_number || 'Part') : esc(wo.part_number || '—')}</p>
       <p>Description ${esc(wo.part_name || '')}</p>
       <p>Quantity ${esc(wo.quantity)}</p>
@@ -4933,8 +4981,8 @@ async function loadDockets() {
   mountRows(document.getElementById('dockets-table'), 'dockets', [
     { key: 'number', label: 'Docket', value: row => row.number || '' },
     { key: 'order', label: 'SO number', value: row => row.order_number || '' },
-    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '' },
-    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '' },
+    { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
+    { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
     { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
     { key: 'date', label: 'Date', type: 'date', value: row => formatDateAU(row.docket_date), sortValue: row => row.docket_date || '' },
@@ -4985,8 +5033,8 @@ function renderDocketDetail() {
       ${deleteButtonHtml('delete-docket', docket.id)}
     </div>
     <div class="grid-2">
-      <p>Customer number ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_number || '—') : '—'}</p>
-      <p>Customer name ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_name || '—') : '—'}</p>
+      <p>Customer number ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_number || '—') : '—'}</p>
+      <p>Customer name ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_name || '—') : '—'}</p>
       <p>SO number ${docket.order_id ? recordAnchor('order', docket.order_id, docket.order_number || 'Order') : '—'}</p>
     </div>
     <div class="inline-row">
@@ -5086,8 +5134,8 @@ function invoiceSheet(row) {
     </div>
     <p>${xeroBadge(row)}${row.last_error ? ' <span class="hint">' + esc(row.last_error) + '</span>' : ''}</p>
     <div class="grid-2">
-      <p>Customer number ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_number || '—') : '—'}</p>
-      <p>Customer name ${row.customer_id ? recordAnchor('customer', row.customer_id, row.customer_name || '—') : '—'}</p>
+      <p>Customer number ${row.customer_id ? customerPageLink(row.customer_id, row.customer_number || '—') : '—'}</p>
+      <p>Customer name ${row.customer_id ? customerPageLink(row.customer_id, row.customer_name || '—') : '—'}</p>
       <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
       <p>Dockets ${dockets}</p>
       <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>

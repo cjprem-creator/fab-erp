@@ -568,6 +568,8 @@ test('a part shows the customer from its quote, unless the quotes disagree', asy
   const heidelberg = (await api('GET', '/api/customers')).data.find(row => row.name === 'Heidelberg');
   assert.ok(gate && heidelberg);
   assert.equal(gate.customer_id, heidelberg.id);
+  assert.equal(gate.customer_number, heidelberg.number);
+  assert.equal(gate.customer_name, heidelberg.name);
   const other = await api('POST', '/api/customers', { number: 'CN00901', name: 'Other Yard' });
   const moved = await api('PUT', '/api/parts/' + gate.id, { name: gate.name, customer_id: other.data.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.data));

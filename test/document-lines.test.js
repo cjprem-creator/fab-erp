@@ -46,6 +46,9 @@ test('a quote with two lines becomes two rows that open the same quote', () => {
   assert.equal(rows[0].description, 'Plate');
   assert.equal(rows[1].description, 'Bracket');
   assert.equal(rows[0].customer_po, 'PO-1');
+  assert.equal(rows[0].customer_id, 2);
+  assert.equal(rows[0].customer_number, 'CN1');
+  assert.equal(rows[0].customer_name, 'Acme');
 });
 
 test('an order line carries progress quantities and a purchase line uses the material code', () => {
@@ -63,6 +66,9 @@ test('an order line carries progress quantities and a purchase line uses the mat
   assert.equal(orders[0].description, 'Plate');
   assert.equal(orders[0].released, 0);
   assert.equal(orders[0].invoiced, 0);
+  assert.equal(orders[0].customer_id, 2);
+  assert.equal(orders[0].customer_number, 'CN1');
+  assert.equal(orders[0].customer_name, 'Acme');
   const purchase = lines.purchaseLineRows({
     purchase_orders: [{
       id: 4, po_number: 'PO-1', supplier_id: 7, status: 'draft', expected_date: '2026-12-19', created_at: '2026-12-02',

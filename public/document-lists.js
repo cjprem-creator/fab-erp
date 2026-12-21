@@ -16,14 +16,20 @@
     return { key, label, value: row => read(row) || '' };
   }
 
+  function customerText(key, label, field, h) {
+    const column = text(key, label, row => row[field]);
+    if (h && h.customerLink) column.html = row => h.customerLink(row, field);
+    return column;
+  }
+
   function quoteSets(h) {
     return {
       collated: [
         text('number', 'Quote', row => row.quote_number),
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.valid_until), sortValue: row => row.valid_until || '' },
-        text('customer_number', 'Customer number', row => row.customer_number),
-        text('customer_name', 'Customer name', row => row.customer_name),
+        customerText('customer_number', 'Customer number', 'customer_number', h),
+        customerText('customer_name', 'Customer name', 'customer_name', h),
         { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
         { key: 'order', label: 'Order', value: row => row.order_number || '', html: row => h.orderLink(row) },
         { key: 'lines', label: 'Lines', type: 'number', value: row => row.line_count || 0, sortValue: row => Number(row.line_count) || 0 },
@@ -41,8 +47,8 @@
         money('line_total', 'Line total ex GST', { show: row => h.aud(row.line_total || 0), sort: row => row.line_total }),
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
-        text('customer_number', 'Customer number', row => row.customer_number),
-        text('customer_name', 'Customer name', row => row.customer_name),
+        customerText('customer_number', 'Customer number', 'customer_number', h),
+        customerText('customer_name', 'Customer name', 'customer_name', h),
         text('customer_po', 'Customer PO', row => row.customer_po),
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
       ],
@@ -57,8 +63,8 @@
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         text('customer_po', 'Customer PO', row => row.customer_po),
         { key: 'po_attached', label: 'PO attached', type: 'status', value: row => (row.po_files && row.po_files.length) ? 'Yes' : 'No', html: row => h.poAttached(row) },
-        text('customer_number', 'Customer number', row => row.customer_number),
-        text('customer_name', 'Customer name', row => row.customer_name),
+        customerText('customer_number', 'Customer number', 'customer_number', h),
+        customerText('customer_name', 'Customer name', 'customer_name', h),
         { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => h.quoteLink(row) },
         { key: 'status', label: 'Status', type: 'status', value: row => h.status(row.status) },
         { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
@@ -79,8 +85,8 @@
         { key: 'delivered', label: 'Delivered', type: 'number', value: row => row.delivered || 0, sortValue: row => Number(row.delivered) || 0 },
         { key: 'invoiced', label: 'Invoiced', type: 'number', value: row => row.invoiced || 0, sortValue: row => Number(row.invoiced) || 0 },
         { key: 'status', label: 'Status', type: 'status', value: row => h.status(row.status) },
-        text('customer_number', 'Customer number', row => row.customer_number),
-        text('customer_name', 'Customer name', row => row.customer_name),
+        customerText('customer_number', 'Customer number', 'customer_number', h),
+        customerText('customer_name', 'Customer name', 'customer_name', h),
         text('customer_po', 'Customer PO', row => row.customer_po),
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
       ],
