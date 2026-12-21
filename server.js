@@ -22,6 +22,7 @@ const backup = require('./lib/backup');
 const access = require('./lib/access');
 const receiving = require('./lib/receiving');
 const floor = require('./lib/floor');
+const deletes = require('./lib/deletes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -233,6 +234,18 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+function deleteBusinessRecord(type) {
+  return async (req, res) => {
+    if (!req.user || (req.user.role !== 'admin' && req.user.role !== 'office')) {
+      return res.status(403).json({ error: 'You do not have access to that.' });
+    }
+    await withDb(res, async data => {
+      deletes.remove(data, type, req.params.id);
+      res.json({ deleted: true });
+    });
+  };
+}
+
 function sendError(res, err) {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
@@ -240,6 +253,7 @@ function sendError(res, err) {
   if (err.order_id) body.order_id = err.order_id;
   if (err.order_number) body.order_number = err.order_number;
   if (err.confirm) body.confirm = true;
+  if (Array.isArray(err.linked)) body.linked = err.linked;
   res.status(status).json(body);
 }
 
@@ -730,6 +744,8 @@ app.post('/api/customers', authenticate, async (req, res) => {
   });
 });
 
+app.delete('/api/customers/:id', authenticate, deleteBusinessRecord('customer'));
+
 app.put('/api/customers/:id', authenticate, async (req, res) => {
   const customerData = normalizeCustomer(req.body);
   const fields = customerFieldErrors(customerData);
@@ -767,6 +783,8 @@ app.post('/api/suppliers', authenticate, async (req, res) => {
     res.json(supplier);
   });
 });
+
+app.delete('/api/suppliers/:id', authenticate, deleteBusinessRecord('supplier'));
 
 app.put('/api/suppliers/:id', authenticate, async (req, res) => {
   const supplierData = normalizeCustomer(req.body);
@@ -823,13 +841,7 @@ app.put('/api/parts/:id', authenticate, async (req, res) => {
   });
 });
 
-app.delete('/api/parts/:id', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const removed = records.deletePart(data, req.params.id);
-    if (!removed) throw records.httpError(404, 'Part not found');
-    res.json({ deleted: true });
-  });
-});
+app.delete('/api/parts/:id', authenticate, deleteBusinessRecord('part'));
 
 app.post('/api/parts/:id/files', authenticate, async (req, res) => {
   await withDb(res, async data => {
@@ -1001,13 +1013,7 @@ app.put('/api/quotes/:id', authenticate, async (req, res) => {
   });
 });
 
-app.delete('/api/quotes/:id', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const removed = records.deleteQuote(data, req.params.id);
-    if (!removed) throw records.httpError(404, 'Quote not found');
-    res.json({ deleted: true });
-  });
-});
+app.delete('/api/quotes/:id', authenticate, deleteBusinessRecord('quote'));
 
 app.post('/api/quotes/:id/convert', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
@@ -1051,9 +1057,7 @@ app.post('/api/orders', authenticate, async (req, res) => {
   });
 });
 
-app.delete('/api/orders/:id', authenticate, (req, res) => {
-  res.status(403).json({ error: 'Orders are not deleted.' });
-});
+app.delete('/api/orders/:id', authenticate, deleteBusinessRecord('order'));
 
 app.put('/api/orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
@@ -1197,6 +1201,8 @@ app.post('/api/works-orders/:id/finish', authenticate, async (req, res) => {
   });
 });
 
+app.delete('/api/works-orders/:id', authenticate, deleteBusinessRecord('works_order'));
+
 app.post('/api/orders/:id/delivery-dockets', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
     const order = orderById(data, req.params.id);
@@ -1239,6 +1245,8 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
     res.json(presentDocket(data, docket));
   });
 });
+
+app.delete('/api/delivery-dockets/:id', authenticate, deleteBusinessRecord('delivery_docket'));
 
 async function createFulfilmentInvoice(data, client, order, body) {
   const invoice = fulfilment.planInvoice(data, order, body || {});
@@ -1325,6 +1333,8 @@ app.put('/api/invoices/:id', authenticate, async (req, res) => {
   });
   if (syncId) queueXeroInvoice(syncId);
 });
+
+app.delete('/api/invoices/:id', authenticate, deleteBusinessRecord('invoice'));
 
 app.post('/api/invoices/:id/xero', authenticate, async (req, res) => {
   let syncId = null;
@@ -1458,6 +1468,8 @@ app.put('/api/stock/:id', authenticate, async (req, res) => {
     res.json(presentStock(data, item));
   });
 });
+
+app.delete('/api/stock/:id', authenticate, deleteBusinessRecord('stock'));
 
 function poCheaperHints(data, lines, supplierId) {
   const groups = new Map();
@@ -1612,6 +1624,8 @@ app.get('/api/purchase-orders/lines', authenticate, async (req, res) => {
   });
 });
 
+app.delete('/api/purchase-orders/:id', authenticate, deleteBusinessRecord('purchase_order'));
+
 app.get('/api/purchase-orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
@@ -1727,16 +1741,7 @@ app.put('/api/goods-receipts/:id', authenticate, async (req, res) => {
   });
 });
 
-app.delete('/api/goods-receipts/:id', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const index = (data.goods_receipts || []).findIndex(row => row.id === Number(req.params.id));
-    if (index < 0) throw records.httpError(404, 'Goods receipt not found');
-    const [receipt] = data.goods_receipts.splice(index, 1);
-    const order = (data.purchase_orders || []).find(row => row.id === receipt.purchase_order_id);
-    if (order) refreshPurchaseStatus(data, order);
-    res.json({ ok: true });
-  });
-});
+app.delete('/api/goods-receipts/:id', authenticate, deleteBusinessRecord('goods_receipt'));
 
 function billLinesFrom(order, body) {
   const requested = Array.isArray(body.lines) && body.lines.length ? body.lines : (order.lines || []).map(line => ({
@@ -1833,6 +1838,8 @@ app.put('/api/supplier-bills/:id', authenticate, async (req, res) => {
   });
 });
 
+app.delete('/api/supplier-bills/:id', authenticate, deleteBusinessRecord('supplier_bill'));
+
 app.post('/api/supplier-bills/:id/xero', authenticate, async (req, res) => {
   let job = null;
   await store.withData(async data => {
@@ -1912,6 +1919,8 @@ function materialsForPart(data, partId) {
     };
   });
 }
+
+app.delete('/api/manufacturing-orders/:id', authenticate, deleteBusinessRecord('manufacturing_order'));
 
 app.get('/api/manufacturing-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {

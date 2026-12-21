@@ -69,6 +69,47 @@ function status(message, isError) {
   el.className = isError ? 'status error' : 'status';
 }
 
+function canDeleteRecords() {
+  const role = currentRole();
+  return role === 'admin' || role === 'office';
+}
+
+function deleteButtonHtml(action, id) {
+  if (!canDeleteRecords() || !id) return '';
+  return `<button type="button" class="btn-danger" data-action="${action}" data-id="${id}">Delete</button>`;
+}
+
+function confirmDeleteRecord(kind, number, name) {
+  const head = [kind, number].filter(Boolean).join(' ');
+  const label = name ? head + ' (' + name + ')' : head;
+  return confirm('Delete ' + label + '?');
+}
+
+function showDeleteError(err) {
+  const el = document.getElementById('status');
+  if (!el) return;
+  el.className = 'status error';
+  const linked = (err && err.linked) || [];
+  let html = esc((err && err.message) || 'Could not delete');
+  linked.forEach(item => {
+    if (!item.hash || !item.label) return;
+    const label = esc(item.label);
+    const anchor = `<a class="record-link" href="${esc(item.hash)}">${label}</a>`;
+    html = html.split(label).join(anchor);
+  });
+  el.innerHTML = html;
+  el.scrollIntoView({ block: 'nearest' });
+}
+
+async function deleteRecord(path, after) {
+  try {
+    await api(path, { method: 'DELETE' });
+    if (after) await after();
+  } catch (err) {
+    showDeleteError(err);
+  }
+}
+
 async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers);
   const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -82,6 +123,7 @@ async function api(path, options = {}) {
     err.fields = data.fields || {};
     err.status = res.status;
     err.confirm = !!data.confirm;
+    err.linked = data.linked || [];
     throw err;
   }
   return data;
@@ -400,7 +442,7 @@ function listHelpers() {
       if (currentRole() === 'workshop') return esc(label);
       return row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(label)}</a>` : esc(label);
     },
-    deleteQuote: row => `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>`,
+    deleteQuote: row => canDeleteRecords() ? `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` : '',
     poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
   };
 }
@@ -1090,13 +1132,31 @@ function showAddCustomer() {
   document.getElementById('c-form-title').textContent = 'New customer';
   document.getElementById('c-number').textContent = 'A number is assigned when you save, starting at CN00486.';
   fillPartyForm('c', null);
+  syncPartyDeleteButton('c-delete', false);
   document.getElementById('c-name').focus();
+}
+
+function syncPartyDeleteButton(id, show) {
+  const button = document.getElementById(id);
+  if (button) button.classList.toggle('hidden', !show || !canDeleteRecords());
 }
 
 function cancelCustomerForm() {
   state.editingCustomerId = null;
   document.getElementById('add-customer-form').classList.add('hidden');
+  syncPartyDeleteButton('c-delete', false);
   if (!isEmbed() && /^#customer\//.test(location.hash)) navigate('#customers');
+}
+
+async function deleteCurrentCustomer() {
+  const row = (state.customers || []).find(item => item.id === Number(state.editingCustomerId));
+  if (!row || !canDeleteRecords()) return;
+  if (!confirmDeleteRecord('customer', row.number, row.name)) return;
+  await deleteRecord('/customers/' + row.id, async () => {
+    cancelCustomerForm();
+    await loadCustomers();
+    status('Deleted customer ' + (row.number || '') + (row.name ? ' (' + row.name + ')' : ''));
+  });
 }
 
 function editCustomer(id) {
@@ -1120,6 +1180,7 @@ function editCustomer(id) {
     const slot = document.getElementById('c-orders');
     if (slot) slot.innerHTML = '';
   });
+  syncPartyDeleteButton('c-delete', true);
   document.getElementById('c-name').focus();
   return true;
 }
@@ -1596,7 +1657,7 @@ function renderPartEditor() {
       <h2 style="margin:0">${draft.number ? esc(draft.number) : 'New part'}</h2>
       <button type="button" data-action="save-part">Save part</button>
       <button type="button" class="btn-secondary" data-action="close-part">Close</button>
-      ${draft.part_id ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
+      ${draft.part_id && canDeleteRecords() ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
     </div>
     <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
     ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Description' }))}
@@ -1634,11 +1695,13 @@ async function savePart() {
 async function deleteCurrentPart() {
   const draft = state.partDraft;
   if (!draft || !draft.part_id) return;
-  if (!confirm('Delete this part and its BOM and routing?')) return;
-  await api('/parts/' + draft.part_id, { method: 'DELETE' });
-  status('Part deleted. Quotes that used it are unchanged until you remove those lines.');
-  closePart();
-  loadParts();
+  if (!canDeleteRecords()) return;
+  if (!confirmDeleteRecord('part', draft.number, draft.name)) return;
+  await deleteRecord('/parts/' + draft.part_id, async () => {
+    status('Deleted part ' + (draft.number || '') + (draft.name ? ' (' + draft.name + ')' : '') + ' and its BOM and routing.');
+    closePart();
+    loadParts();
+  });
 }
 
 async function loadBoms() {
@@ -1814,6 +1877,7 @@ function renderQuote() {
       <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
       ${quote.id ? docActions('quote') : ''}
       <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
+      ${quote.id ? deleteButtonHtml('delete-quote', quote.id) : ''}
     </div>
     <div class="inline-row">
       <label class="field"><span>Customer number</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-split="name" data-value="${esc(quote.customer_id || '')}"></div></label>
@@ -2716,16 +2780,23 @@ async function onClick(event) {
     if (action === 'open-quote') return navigate('#quote/' + button.dataset.id);
     if (action === 'close-quote') return navigate('#quotes');
     if (action === 'delete-quote') {
-      if (!confirm('Delete this quote? The parts stay in the parts list.')) return;
-      await api('/quotes/' + button.dataset.id, { method: 'DELETE' });
-      if (state.quote && String(state.quote.id) === String(button.dataset.id)) {
-        state.quote = null;
-        const editor = document.getElementById('quote-editor');
-        editor.classList.add('hidden');
-        editor.innerHTML = '';
-      }
-      status('Quote deleted');
-      return loadQuotes();
+      const quote = (state.quote && String(state.quote.id) === String(button.dataset.id))
+        ? state.quote
+        : (state.quotes || []).find(row => String(row.id) === String(button.dataset.id));
+      const customer = quote ? namedCustomer(quote.customer_id, quote) : { name: '' };
+      if (!confirmDeleteRecord('quote', quote && quote.quote_number, customer.name || (quote && quote.customer_name))) return;
+      await deleteRecord('/quotes/' + button.dataset.id, async () => {
+        if (state.quote && String(state.quote.id) === String(button.dataset.id)) {
+          state.quote = null;
+          const editor = document.getElementById('quote-editor');
+          editor.classList.add('hidden');
+          editor.innerHTML = '';
+        }
+        status('Deleted quote ' + ((quote && quote.quote_number) || ''));
+        navigate('#quotes');
+        return loadQuotes();
+      });
+      return;
     }
     if (action === 'clear-part') return pickPart(prefix, '');
     if (action === 'save-quote') return saveQuote();
@@ -2787,9 +2858,12 @@ async function onClick(event) {
       return;
     }
     if (action === 'delete-receipt') {
-      if (!confirm('Delete this goods receipt?')) return;
-      await api('/goods-receipts/' + button.dataset.id, { method: 'DELETE' });
-      await reloadPo();
+      const receipt = ((state.poDocument && state.poDocument.receipts) || []).find(row => String(row.id) === String(button.dataset.id));
+      if (!confirmDeleteRecord('goods receipt', receipt && receipt.number, state.poDocument && state.poDocument.po_number)) return;
+      await deleteRecord('/goods-receipts/' + button.dataset.id, async () => {
+        status('Deleted goods receipt ' + ((receipt && receipt.number) || ''));
+        await reloadPo();
+      });
       return;
     }
     if (action === 'save-receipt') { await saveReceipt(); return; }
@@ -2816,6 +2890,87 @@ async function onClick(event) {
     }
     if (action === 'print-record') { window.print(); return; }
     if (action === 'close-order') return navigate('#orders');
+    if (action === 'delete-order') {
+      const order = state.order;
+      if (!order || String(order.id) !== String(button.dataset.id)) return;
+      const customer = namedCustomer(order.customer_id, order);
+      if (!confirmDeleteRecord('sales order', order.order_number, customer.name || order.customer_name)) return;
+      await deleteRecord('/orders/' + order.id, async () => {
+        status('Deleted sales order ' + (order.order_number || ''));
+        navigate('#orders');
+      });
+      return;
+    }
+    if (action === 'delete-works') {
+      const wo = state.worksOrder;
+      if (!wo || String(wo.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('works order', wo.number, wo.part_number || wo.part_name)) return;
+      await deleteRecord('/works-orders/' + wo.id, async () => {
+        status('Deleted works order ' + (wo.number || ''));
+        navigate('#works');
+      });
+      return;
+    }
+    if (action === 'delete-docket') {
+      const docket = state.docket;
+      if (!docket || String(docket.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('delivery docket', docket.number, docket.customer_name)) return;
+      await deleteRecord('/delivery-dockets/' + docket.id, async () => {
+        status('Deleted delivery docket ' + (docket.number || ''));
+        navigate('#dockets');
+      });
+      return;
+    }
+    if (action === 'delete-invoice') {
+      const invoice = state.invoice;
+      if (!invoice || String(invoice.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('invoice', invoice.invoice_number, invoice.customer_name)) return;
+      await deleteRecord('/invoices/' + invoice.id, async () => {
+        status('Deleted invoice ' + (invoice.invoice_number || ''));
+        navigate('#invoices');
+      });
+      return;
+    }
+    if (action === 'delete-po') {
+      const po = state.poDocument;
+      if (!po || String(po.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('purchase order', po.po_number, po.supplier)) return;
+      await deleteRecord('/purchase-orders/' + po.id, async () => {
+        status('Deleted purchase order ' + (po.po_number || ''));
+        navigate('#procurement');
+      });
+      return;
+    }
+    if (action === 'delete-bill') {
+      const bill = state.bill;
+      if (!bill || String(bill.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('supplier bill', bill.number, bill.supplier_invoice_number || bill.supplier)) return;
+      await deleteRecord('/supplier-bills/' + bill.id, async () => {
+        status('Deleted supplier bill ' + (bill.number || ''));
+        navigate('#bills');
+      });
+      return;
+    }
+    if (action === 'delete-stock') {
+      const item = state.materialDraft;
+      if (!item || String(item.id) !== String(button.dataset.id)) return;
+      if (!confirmDeleteRecord('material', item.sku, item.name)) return;
+      await deleteRecord('/stock/' + item.id, async () => {
+        status('Deleted material ' + (item.sku || item.name || ''));
+        navigate('#stock');
+      });
+      return;
+    }
+    if (action === 'delete-mo') {
+      const row = (state.manufacturingOrders || []).find(item => String(item.id) === String(button.dataset.id));
+      if (!row) return;
+      if (!confirmDeleteRecord('manufacturing order', row.mo_number, row.product)) return;
+      await deleteRecord('/manufacturing-orders/' + row.id, async () => {
+        status('Deleted manufacturing order ' + (row.mo_number || ''));
+        navigate('#production');
+      });
+      return;
+    }
     if (action === 'floor-filter') {
       state.worksBucket = button.dataset.bucket;
       return navigate('#works');
@@ -3166,7 +3321,8 @@ function paintStockRecord() {
       <button type="button" class="btn-small" data-action="add-material-supplier">+ Supplier</button>
     </div>
     <p id="mat-error" class="error"></p>
-    <button type="button" data-action="save-material">Save material</button>`;
+    <button type="button" data-action="save-material">Save material</button>
+    ${deleteButtonHtml('delete-stock', draft.id)}`;
   bindRecordSearches(host);
   const procured = document.getElementById('mat-procured');
   if (procured) procured.addEventListener('change', () => {
@@ -3438,6 +3594,7 @@ function renderOrder() {
       ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
       ${order.id && !floor ? docActions('order') : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Close</button>
+      ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
     </div>
     ${quoteLink}
     <div class="inline-row">
@@ -3659,13 +3816,26 @@ function showAddSupplier() {
   document.getElementById('sup-form-title').textContent = 'New supplier';
   document.getElementById('sup-number').textContent = 'A number is assigned when you save, starting at V00001.';
   fillPartyForm('sup', null);
+  syncPartyDeleteButton('sup-delete', false);
   document.getElementById('sup-name').focus();
 }
 
 function cancelSupplierForm() {
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.add('hidden');
+  syncPartyDeleteButton('sup-delete', false);
   if (!isEmbed() && /^#supplier\//.test(location.hash)) navigate('#suppliers');
+}
+
+async function deleteCurrentSupplier() {
+  const row = (state.suppliers || []).find(item => item.id === Number(state.editingSupplierId));
+  if (!row || !canDeleteRecords()) return;
+  if (!confirmDeleteRecord('supplier', row.number, row.name)) return;
+  await deleteRecord('/suppliers/' + row.id, async () => {
+    cancelSupplierForm();
+    await loadSuppliers();
+    status('Deleted supplier ' + (row.number || '') + (row.name ? ' (' + row.name + ')' : ''));
+  });
 }
 
 function editSupplier(id) {
@@ -3679,6 +3849,7 @@ function editSupplier(id) {
   fillPartyForm('sup', row);
   const terms = document.getElementById('sup-payment_terms_days');
   if (terms) terms.value = row && row.payment_terms_days != null ? row.payment_terms_days : '';
+  syncPartyDeleteButton('sup-delete', true);
   document.getElementById('sup-name').focus();
   return true;
 }
@@ -3938,7 +4109,7 @@ function renderPoDetail(row) {
         <td>${esc(bill.xero_label || bill.xero_status || 'Not sent')}${bill.last_error ? ' <span class="error">' + esc(bill.last_error) + '</span>' : ''}</td>
       </tr>`).join('') || '<tr><td colspan="8">No bills yet</td></tr>'}
     </tbody></table></div>`;
-  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${floor ? '' : docActions('po')}</div>
+  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions"><h2 style="margin:0">${esc(row.po_number)}</h2>${floor ? '' : docActions('po')}${floor ? '' : deleteButtonHtml('delete-po', row.id)}</div>
     ${floor ? '' : `<label class="field"><span>Delivery terms</span>${termsSelect('po-detail-terms', row.delivery_terms)}</label>
     <button type="button" class="btn-secondary" data-action="save-po-terms">Save delivery terms</button>`}
     <p>Supplier number ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
@@ -4114,6 +4285,7 @@ function renderBillDetail(bill) {
   root.innerHTML = `<div class="record-page">${auditNote(bill)}
     <div class="row-actions"><h2 style="margin:0">${esc(bill.number)}</h2>
       <button type="button" data-action="send-bill-xero" data-id="${bill.id}">Send to Xero as draft bill</button>
+      ${deleteButtonHtml('delete-bill', bill.id)}
     </div>
     ${bill.last_error ? `<p class="error">${esc(bill.last_error)}</p>` : ''}
     <p>Supplier invoice number ${esc(bill.supplier_invoice_number || '—')}</p>
@@ -4245,7 +4417,8 @@ function renderMoDetail(row) {
     <p>Status ${esc(row.status || '')}</p>
     <p>Due ${esc(formatDateAU(row.due_date) || '—')}</p>
     <p>Created ${esc(formatDateAU(row.created_at) || '—')}</p>
-    <div>${poMaterialsHtml(row.materials)}</div></div>`;
+    <div>${poMaterialsHtml(row.materials)}</div>
+    ${deleteButtonHtml('delete-mo', row.id)}</div>`;
   root.scrollIntoView({ block: 'start' });
 }
 
@@ -4572,6 +4745,7 @@ function renderWorksDetail() {
     <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
       ${wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
       ${currentRole() === 'workshop' && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
+      ${deleteButtonHtml('delete-works', wo.id)}
     </div>
     <div class="grid-2">
       <p>SO number ${wo.order_id ? recordAnchor('order', wo.order_id, wo.order_number || 'Order') : '—'}</p>
@@ -4684,6 +4858,7 @@ function renderDocketDetail() {
       ${currentRole() === 'workshop' ? '' : '<button type="button" data-action="save-docket">Save</button>'}
       ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>'}
       ${docActions('docket')}
+      ${deleteButtonHtml('delete-docket', docket.id)}
     </div>
     <div class="grid-2">
       <p>Customer number ${docket.customer_id ? recordAnchor('customer', docket.customer_id, docket.customer_number || '—') : '—'}</p>
@@ -4783,6 +4958,7 @@ function invoiceSheet(row) {
       <button type="button" data-action="save-invoice">Save</button>
       ${docActions('invoice')}
       ${xeroActions(row)}
+      ${deleteButtonHtml('delete-invoice', row.id)}
     </div>
     <p>${xeroBadge(row)}${row.last_error ? ' <span class="hint">' + esc(row.last_error) + '</span>' : ''}</p>
     <div class="grid-2">
