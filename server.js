@@ -805,6 +805,44 @@ app.get('/api/suppliers', authenticate, async (req, res) => {
   });
 });
 
+function peekSupplierNumber(suppliers) {
+  let max = 0;
+  (suppliers || []).forEach(row => {
+    const match = String(row.number || '').trim().match(/^V(\d+)$/i);
+    if (match) max = Math.max(max, parseInt(match[1], 10));
+  });
+  return 'V' + String(max + 1).padStart(5, '0');
+}
+
+function supplierNumberValue(raw) {
+  const value = String(raw == null ? '' : raw).trim();
+  if (!value) return '';
+  if (!/^V\d+$/i.test(value)) {
+    const err = records.httpError(400, 'Supplier number must be V followed by digits');
+    throw err;
+  }
+  return 'V' + value.slice(1);
+}
+
+function supplierNumberClash(suppliers, number, exceptId) {
+  const key = String(number || '').trim().toLowerCase();
+  return (suppliers || []).find(row => row.id !== exceptId && String(row.number || '').trim().toLowerCase() === key) || null;
+}
+
+function leadTimeDays(body) {
+  if (!body || !Object.prototype.hasOwnProperty.call(body, 'default_lead_time_days')) return undefined;
+  if (body.default_lead_time_days == null || String(body.default_lead_time_days).trim() === '') return null;
+  const raw = String(body.default_lead_time_days).trim();
+  if (!/^\d+$/.test(raw)) throw records.httpError(400, 'Default lead time must be a whole number of days, or blank');
+  return Number(raw);
+}
+
+app.get('/api/suppliers/next-number', authenticate, async (req, res) => {
+  await withDb(res, async data => {
+    res.json({ number: peekSupplierNumber(data.suppliers) });
+  });
+});
+
 app.post('/api/suppliers', authenticate, async (req, res) => {
   const supplierData = normalizeCustomer(req.body);
   delete supplierData.drive_url;
@@ -814,9 +852,26 @@ app.post('/api/suppliers', authenticate, async (req, res) => {
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
   }
+  let requested = '';
+  let leadTime;
+  try {
+    requested = supplierNumberValue(req.body && req.body.number);
+    leadTime = leadTimeDays(req.body);
+  } catch (err) {
+    return sendError(res, err);
+  }
   await withDb(res, async (data, client) => {
-    const number = await store.allocateSupplierNumber(client);
-    const supplier = Object.assign({ id: records.nextId(data.suppliers), number, created_at: new Date().toISOString() }, supplierData, { payment_terms_days: paymentTermsDays(req.body) });
+    let number = requested;
+    if (number) {
+      const clash = supplierNumberClash(data.suppliers, number, null);
+      if (clash) throw records.httpError(400, 'Supplier number ' + number + ' is already used by ' + (clash.name || clash.number) + '.');
+    } else {
+      number = await store.allocateSupplierNumber(client);
+    }
+    const supplier = Object.assign({ id: records.nextId(data.suppliers), number, created_at: new Date().toISOString() }, supplierData, {
+      payment_terms_days: paymentTermsDays(req.body),
+      default_lead_time_days: leadTime === undefined ? null : leadTime,
+    });
     data.suppliers.push(supplier);
     res.json(supplier);
   });
@@ -833,12 +888,28 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
   if (Object.keys(fields).length) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
   }
+  let requested;
+  let leadTime;
+  try {
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'number') && String(req.body.number || '').trim()) {
+      requested = supplierNumberValue(req.body.number);
+    }
+    leadTime = leadTimeDays(req.body);
+  } catch (err) {
+    return sendError(res, err);
+  }
   await withDb(res, async data => {
     const supplier = data.suppliers.find(row => row.id === parseInt(req.params.id, 10));
     if (!supplier) throw records.httpError(404, 'Supplier not found');
     records.assertFresh(supplier, req.body, 'supplier');
+    if (requested) {
+      const clash = supplierNumberClash(data.suppliers, requested, supplier.id);
+      if (clash) throw records.httpError(400, 'Supplier number ' + requested + ' is already used by ' + (clash.name || clash.number) + '.');
+      supplier.number = requested;
+    }
     Object.assign(supplier, supplierData);
     if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'payment_terms_days')) supplier.payment_terms_days = paymentTermsDays(req.body);
+    if (leadTime !== undefined) supplier.default_lead_time_days = leadTime;
     records.bumpVersion(supplier);
     res.json(supplier);
   });

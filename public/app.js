@@ -1116,7 +1116,7 @@ function readCustomerFields(prefix) {
 }
 
 function applyCustomerErrors(prefix, fields, formMessage) {
-  CUSTOMER_FIELDS.forEach(key => {
+  CUSTOMER_FIELDS.concat(['number', 'default_lead_time_days']).forEach(key => {
     const message = fields[key] || '';
     const err = document.getElementById(prefix + '-' + key + '-error');
     if (err) err.textContent = message;
@@ -2453,7 +2453,7 @@ function renderCreateForm(kind, text) {
   if (kind === 'customer') {
     body = '<label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="cr-number" placeholder="CN00000"><span class="field-error" id="cr-number-error"></span></label>' + partyFieldsHtml('cr', true);
   } else if (kind === 'supplier') {
-    body = partyFieldsHtml('cr', false) + '<p class="hint">A V number is assigned when you save.</p>';
+    body = '<label class="field"><span class="field-label">Supplier number</span><input id="cr-number" placeholder="V00000"><span class="field-error" id="cr-number-error"></span></label>' + partyFieldsHtml('cr', false) + '<label class="field"><span class="field-label">Default lead time (days)</span><input id="cr-default_lead_time_days" type="number" min="0" step="1" placeholder="Days"></label>';
   } else if (kind === 'part') {
     body = `<label class="field"><span class="field-label">Part number</span><input id="cr-number" placeholder="AP00000"><span class="field-error" id="cr-number-error"></span></label><label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Part name"></label><p class="hint">Leave the suggested number, or type the MRPeasy part number.</p>`;
   } else if (kind === 'stock') {
@@ -2483,6 +2483,7 @@ function renderCreateForm(kind, text) {
     }).catch(() => {});
   }
   if (kind === 'customer') fillNextCustomerNumber('cr-number');
+  if (kind === 'supplier') fillNextSupplierNumber('cr-number');
   if (name) name.focus();
 }
 
@@ -2546,6 +2547,7 @@ async function saveTypeaheadCreate() {
         applyCustomerErrors('cr', fields, 'Please fix the highlighted fields.');
         return;
       }
+      if (kind === 'supplier') readSupplierExtras('cr', data);
       const created = await api(kind === 'customer' ? '/customers' : '/suppliers', { method: 'POST', body: JSON.stringify(data) });
       rememberRecord(kind === 'customer' ? 'customers' : 'suppliers', created);
       item = { id: created.id, label: customerOptionLabel(created), raw: created };
@@ -3893,18 +3895,48 @@ async function loadSuppliers() {
     { key: 'contact', label: 'Contact', value: row => row.contact || '' },
     { key: 'company', label: 'Company', value: row => row.company || '' },
     { key: 'phone', label: 'Phone', value: row => row.phone || '' },
+    { key: 'default_lead_time_days', label: 'Default lead time (days)', type: 'number', value: row => row.default_lead_time_days == null ? '' : row.default_lead_time_days, sortValue: row => row.default_lead_time_days == null ? -1 : Number(row.default_lead_time_days) },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.suppliers, row => '#supplier/' + row.id);
 }
 
-function showAddSupplier() {
+async function fillNextSupplierNumber(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  try {
+    const next = await api('/suppliers/next-number');
+    if (!input.value) input.value = next.number || '';
+  } catch (err) { /* the number can still be typed */ }
+}
+
+function readSupplierExtras(prefix, data) {
+  const number = document.getElementById(prefix + '-number');
+  const lead = document.getElementById(prefix + '-default_lead_time_days');
+  const terms = document.getElementById(prefix + '-payment_terms_days');
+  if (number) data.number = number.value;
+  if (lead) data.default_lead_time_days = lead.value;
+  if (terms) data.payment_terms_days = terms.value;
+  return data;
+}
+
+function fillSupplierExtras(prefix, row) {
+  const number = document.getElementById(prefix + '-number');
+  const lead = document.getElementById(prefix + '-default_lead_time_days');
+  if (number) number.value = row && row.number ? row.number : '';
+  if (lead) lead.value = row && row.default_lead_time_days != null ? row.default_lead_time_days : '';
+}
+
+async function showAddSupplier() {
   setRecordMode('suppliers', true);
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.remove('hidden');
   document.getElementById('sup-form-title').textContent = 'New supplier';
-  document.getElementById('sup-number').textContent = 'A number is assigned when you save, starting at V00001.';
   fillPartyForm('sup', null);
+  fillSupplierExtras('sup', null);
+  const terms = document.getElementById('sup-payment_terms_days');
+  if (terms) terms.value = '';
   syncPartyDeleteButton('sup-delete', false);
+  await fillNextSupplierNumber('sup-number');
   document.getElementById('sup-name').focus();
 }
 
@@ -3933,8 +3965,8 @@ function editSupplier(id) {
   state.editingSupplierId = row.id;
   document.getElementById('add-supplier-form').classList.remove('hidden');
   document.getElementById('sup-form-title').textContent = 'Edit supplier';
-  document.getElementById('sup-number').textContent = row.number || '';
   fillPartyForm('sup', row);
+  fillSupplierExtras('sup', row);
   const terms = document.getElementById('sup-payment_terms_days');
   if (terms) terms.value = row && row.payment_terms_days != null ? row.payment_terms_days : '';
   syncPartyDeleteButton('sup-delete', true);
@@ -3946,16 +3978,17 @@ async function addSupplier() {
   const button = document.getElementById('sup-save');
   if (button) button.disabled = true;
   try {
-    const data = readPartyFields('sup', SUPPLIER_FIELDS);
-    const terms = document.getElementById('sup-payment_terms_days');
-    if (terms) data.payment_terms_days = terms.value;
+    const data = readSupplierExtras('sup', readPartyFields('sup', SUPPLIER_FIELDS));
     const fields = customerFieldErrors(data);
     if (Object.keys(fields).length) {
       applyCustomerErrors('sup', fields, 'Please fix the highlighted fields.');
       return;
     }
-    if (state.editingSupplierId) await api('/suppliers/' + state.editingSupplierId, { method: 'PUT', body: JSON.stringify(data) });
-    else await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
+    if (state.editingSupplierId) {
+      const current = state.suppliers.find(row => row.id === state.editingSupplierId);
+      data.row_version = current && current.row_version;
+      await api('/suppliers/' + state.editingSupplierId, { method: 'PUT', body: JSON.stringify(data) });
+    } else await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
     cancelSupplierForm();
     await loadSuppliers();
     status('Supplier saved');
@@ -3968,9 +4001,11 @@ async function addSupplier() {
 
 let supplierModalSaving = false;
 
-function openAddSupplierModal() {
+async function openAddSupplierModal() {
   fillPartyForm('ns', null);
+  fillSupplierExtras('ns', null);
   document.getElementById('supplier-modal').classList.remove('hidden');
+  await fillNextSupplierNumber('ns-number');
   document.getElementById('ns-name').focus();
 }
 
@@ -3984,7 +4019,7 @@ async function saveSupplierFromModal() {
   const button = document.getElementById('ns-save');
   if (button) button.disabled = true;
   try {
-    const data = readPartyFields('ns', SUPPLIER_FIELDS);
+    const data = readSupplierExtras('ns', readPartyFields('ns', SUPPLIER_FIELDS));
     const fields = customerFieldErrors(data);
     if (Object.keys(fields).length) {
       applyCustomerErrors('ns', fields, 'Please fix the highlighted fields.');

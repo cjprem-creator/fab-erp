@@ -108,11 +108,11 @@
         <h1>Suppliers</h1>
         <button type="button" onclick="showAddSupplier()">+ Add</button>
         <div class="table-scroll">
-          <table id="suppliers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th></th></tr></thead><tbody></tbody></table>
+          <table id="suppliers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Default lead time (days)</th><th></th></tr></thead><tbody></tbody></table>
         </div>
         <div id="add-supplier-form" class="hidden form-box">
           <h2 id="sup-form-title">New supplier</h2>
-          <p id="sup-number" class="hint"></p>
+          <label class="field"><span class="field-label">Supplier number</span><input id="sup-number" placeholder="V00000" autocomplete="off"><span class="field-error" id="sup-number-error"></span></label>
           <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="sup-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="sup-name-error"></span></label>
           <label class="field"><span class="field-label">Contact</span><input id="sup-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="sup-contact-error"></span></label>
           <label class="field"><span class="field-label">Company</span><input id="sup-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="sup-company-error"></span></label>
@@ -120,6 +120,7 @@
           <label class="field"><span class="field-label">Sales person</span><input id="sup-sales_name" placeholder="Sales person"><span class="field-error" id="sup-sales_name-error"></span></label>
           <label class="field"><span class="field-label">Sales email</span><input id="sup-sales_email" type="email" placeholder="Sales email"><span class="field-error" id="sup-sales_email-error"></span></label>
           <label class="field"><span class="field-label">Payment terms (days)</span><input id="sup-payment_terms_days" type="number" min="0" step="1" placeholder="Days until a bill is due"></label>
+          <label class="field"><span class="field-label">Default lead time (days)</span><input id="sup-default_lead_time_days" type="number" min="0" step="1" placeholder="Days"><span class="field-error" id="sup-default_lead_time_days-error"></span></label>
           <label class="field"><span class="field-label">Phone</span><input id="sup-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="sup-phone-error"></span></label>
           <label class="field"><span class="field-label">Address</span><input id="sup-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="sup-address-error"></span></label>
           <label class="field"><span class="field-label">Notes</span><input id="sup-notes" placeholder="Notes"><span class="field-error" id="sup-notes-error"></span></label>
@@ -475,12 +476,14 @@
       <div class="modal-backdrop" onclick="closeSupplierModal()"></div>
       <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
         <h2 id="supplier-modal-title">New supplier</h2>
+        <label class="field"><span class="field-label">Supplier number</span><input id="ns-number" placeholder="V00000" autocomplete="off"><span class="field-error" id="ns-number-error"></span></label>
         <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="ns-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="ns-name-error"></span></label>
         <label class="field"><span class="field-label">Contact</span><input id="ns-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="ns-contact-error"></span></label>
         <label class="field"><span class="field-label">Company</span><input id="ns-company" placeholder="Company" autocomplete="organization"><span class="field-error" id="ns-company-error"></span></label>
         <label class="field"><span class="field-label">Email</span><input id="ns-email" type="email" placeholder="Email" autocomplete="email"><span class="field-error" id="ns-email-error"></span></label>
         <label class="field"><span class="field-label">Sales person</span><input id="ns-sales_name" placeholder="Sales person"><span class="field-error" id="ns-sales_name-error"></span></label>
         <label class="field"><span class="field-label">Sales email</span><input id="ns-sales_email" type="email" placeholder="Sales email"><span class="field-error" id="ns-sales_email-error"></span></label>
+        <label class="field"><span class="field-label">Default lead time (days)</span><input id="ns-default_lead_time_days" type="number" min="0" step="1" placeholder="Days"></label>
         <label class="field"><span class="field-label">Phone</span><input id="ns-phone" type="tel" placeholder="Phone" autocomplete="tel"><span class="field-error" id="ns-phone-error"></span></label>
         <label class="field"><span class="field-label">Address</span><input id="ns-address" placeholder="Address" autocomplete="street-address"><span class="field-error" id="ns-address-error"></span></label>
         <label class="field"><span class="field-label">Notes</span><input id="ns-notes" placeholder="Notes"><span class="field-error" id="ns-notes-error"></span></label>
