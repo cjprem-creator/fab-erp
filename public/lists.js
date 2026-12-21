@@ -211,9 +211,8 @@
       return;
     }
     body.innerHTML = rows.map(row => {
-      const open = spec.openHash ? spec.openHash(row) : '';
       const cells = columns.map(column => `<td>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`).join('');
-      return `<tr${open ? ` data-open="${esc(open)}"` : ''}>${cells}</tr>`;
+      return `<tr>${cells}</tr>`;
     }).join('');
   }
 
@@ -411,15 +410,6 @@
     useMode(table, mode, settings, true);
   }
 
-  function onOpen(event) {
-    if (event.target.closest('a, button, input, select, textarea, label')) return;
-    const row = event.target.closest && event.target.closest('tr[data-open]');
-    if (!row) return;
-    const table = row.closest('table');
-    if (!table || !table._list || !table._list.onOpen) return;
-    table._list.onOpen(row.dataset.open);
-  }
-
   function onPick(event) {
     const select = event.target.closest && event.target.closest('.view-pick');
     if (!select) return;
@@ -457,7 +447,6 @@
     document.addEventListener('click', event => {
       onSort(event);
       onViewClick(event);
-      onOpen(event);
     });
   }
 
@@ -655,7 +644,7 @@ if (!table._list.touched) {
     listening = true;
     document.addEventListener('input', onAnyFilter);
     document.addEventListener('change', event => { onColumnToggle(event); onPick(event); });
-    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onModeClick(event); onOpen(event); });
+    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onModeClick(event); });
   }
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }

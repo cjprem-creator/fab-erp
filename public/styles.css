@@ -36,8 +36,6 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .page-head h1 { margin: 0; }
 .section h1 { margin-bottom: 1.5rem; color: #1e3a5f; }
 .sidebar a.active { background: #2c5282; color: white; }
-tr[data-open] { cursor: pointer; }
-tr[data-open]:hover td { background: #f7fafc; }
 th.sortable { cursor: pointer; white-space: nowrap; }
 tr.filters th { background: #fff; font-weight: 400; }
 tr.filters input, tr.filters select, .list-toolbar input, .list-toolbar select { width: 100%; padding: 0.3rem 0.4rem; border: 1px solid #e2e8f0; border-radius: 4px; font: inherit; }

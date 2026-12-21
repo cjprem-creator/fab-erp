@@ -445,6 +445,10 @@ function listHelpers() {
       return row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(label)}</a>` : esc(label);
     },
     customerLink: (row, field) => customerPageLink(row && row.customer_id, row && row[field]),
+    recordLink: (kind, id, label) => id && label ? recordAnchor(kind, id, label) : esc(label || ''),
+    partLink: (row, field) => row && row.part_id && row[field] ? recordAnchor('part', row.part_id, row[field]) : esc((row && row[field]) || ''),
+    stockLink: (row, field) => row && row.stock_id && row[field] ? recordAnchor('stock', row.stock_id, row[field]) : esc((row && row[field]) || ''),
+    supplierLink: (row, field) => supplierPageLink(row && row.supplier_id, row && row[field]),
     deleteQuote: row => canDeleteRecords() ? `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` : '',
     poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
   };
@@ -622,15 +626,15 @@ function paintFloor(data) {
   const table = document.getElementById('floor-works');
   if (!table) return;
   const body = table.querySelector('tbody');
-  body.innerHTML = (data.works || []).map(row => `<tr class="${row.overdue ? 'overdue' : ''}" data-action="open-floor-wo" data-id="${row.id}">
-      <td>${esc(row.number || '')}</td>
-      <td>${esc(row.part_number || '')}</td>
-      <td>${esc(row.part_name || '')}</td>
+  body.innerHTML = (data.works || []).map(row => `<tr class="${row.overdue ? 'overdue' : ''}">
+      <td>${recordAnchor('wo', row.id, row.number || '')}</td>
+      <td>${row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '')}</td>
+      <td>${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
       <td>${esc(row.quantity)}</td>
       <td>${esc(row.finished_qty || 0)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
-      <td>${esc(row.order_number || '')}</td>
+      <td>${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
       <td>${esc(statusLabel(row.status))}</td>
       <td>${esc(formatDateAU(row.due_date) || '—')}</td>
     </tr>`).join('') || '<tr><td colspan="10">No open works orders</td></tr>';
@@ -948,11 +952,42 @@ function isEmbed() {
 
 function recordAnchor(kind, id, label) {
   if (!id || !label) return esc(label || '');
+  const section = RECORD_SECTION[kind];
+  if (section && !sectionAllowed(section)) return esc(label);
   return `<a class="record-link" href="#${kind}/${id}">${esc(label)}</a>`;
+}
+
+function lineFieldLinks(lines, field) {
+  return (lines || []).map(line => {
+    const label = line[field] || '';
+    if (!label) return '';
+    return line.part_id ? recordAnchor('part', line.part_id, label) : esc(label);
+  }).filter(Boolean).join(', ');
+}
+
+function materialFieldLinks(materials, field) {
+  return (materials || []).map(item => {
+    const label = item[field] || '';
+    if (!label) return '';
+    return item.stock_id ? recordAnchor('stock', item.stock_id, label) : esc(label);
+  }).filter(Boolean).join(', ');
+}
+
+function invoiceDocketLinks(row) {
+  const numbers = row.docket_numbers || [];
+  if (!numbers.length) return 'Not delivered';
+  return (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, numbers[index] || 'Docket')).join(', ');
 }
 
 function canOpenCustomers() {
   return sectionAllowed('customers');
+}
+
+function supplierPageLink(id, label) {
+  const text = label == null ? '' : String(label);
+  if (!text) return '';
+  if (!id || !sectionAllowed('suppliers')) return esc(text);
+  return `<a class="record-link" href="#supplier/${id}">${esc(text)}</a>`;
 }
 
 function customerPageLink(id, label) {
@@ -1720,8 +1755,8 @@ function bomRoutingHtml(draft, prefix) {
 
 function renderPartsTable(views) {
   mountRows(document.getElementById('parts-table'), 'parts', [
-    { key: 'number', label: 'Part number', value: row => row.number || '' },
-    { key: 'name', label: 'Description', value: row => row.name || '' },
+    { key: 'number', label: 'Part number', value: row => row.number || '', html: row => recordAnchor('part', row.id, row.number || '') },
+    { key: 'name', label: 'Description', value: row => row.name || '', html: row => recordAnchor('part', row.id, row.name || '') },
     { key: 'revision', label: 'Revision', value: row => row.revision || '' },
     { key: 'customer_number', label: 'Customer number', value: row => partCustomerField(row, 'number'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'number')) },
     { key: 'customer_name', label: 'Customer name', value: row => partCustomerField(row, 'name'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'name')) },
@@ -1862,10 +1897,10 @@ async function loadBoms() {
     const [, rows, views] = await Promise.all([loadRefs(), api('/boms'), listViews('boms')]);
     document.getElementById('boms-list').innerHTML = '<table id="boms-table"></table>';
     mountRows(document.getElementById('boms-table'), 'boms', [
-      { key: 'number', label: 'BOM number', value: row => row.number || '' },
-      { key: 'name', label: 'Name', value: row => row.name || '' },
-      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? `<a href="#part/${row.part_id}">${esc(row.part_number || '')}</a>` : '' },
-      { key: 'description', label: 'Description', value: row => row.part_name || '' },
+      { key: 'number', label: 'BOM number', value: row => row.number || '', html: row => recordAnchor('bom', row.part_id, row.number || '') },
+      { key: 'name', label: 'Name', value: row => row.name || '', html: row => recordAnchor('bom', row.part_id, row.name || '') },
+      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '') },
+      { key: 'description', label: 'Description', value: row => row.part_name || '', html: row => row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '') },
       { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'version', label: 'Version', value: row => { const version = (row.versions || []).slice(-1)[0]; return version ? (version.version_no + ' ' + formatWhen(version.created_at) + ' ' + (version.user || '')) : ''; } },
@@ -1879,10 +1914,10 @@ async function loadRoutings() {
     const [, rows, views] = await Promise.all([loadRefs(), api('/routings'), listViews('routings')]);
     document.getElementById('routings-list').innerHTML = '<table id="routings-table"></table>';
     mountRows(document.getElementById('routings-table'), 'routings', [
-      { key: 'number', label: 'Routing number', value: row => row.number || '' },
-      { key: 'name', label: 'Name', value: row => row.name || '' },
-      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? `<a href="#part/${row.part_id}">${esc(row.part_number || '')}</a>` : '' },
-      { key: 'description', label: 'Description', value: row => row.part_name || '' },
+      { key: 'number', label: 'Routing number', value: row => row.number || '', html: row => recordAnchor('routing', row.part_id, row.number || '') },
+      { key: 'name', label: 'Name', value: row => row.name || '', html: row => recordAnchor('routing', row.part_id, row.name || '') },
+      { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '') },
+      { key: 'description', label: 'Description', value: row => row.part_name || '', html: row => row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '') },
       { key: 'ops', label: 'Operations', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
       { key: 'minutes', label: 'Minutes', type: 'number', value: row => row.minutes || 0, sortValue: row => Number(row.minutes) || 0 },
       { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
@@ -2013,7 +2048,8 @@ function orderProductCell(line) {
   const number = line.part_number || '';
   const description = currentPartDescription(line);
   const top = line.part_id ? partPageLink(line.part_id, number || 'Part') : esc(number);
-  return `<div class="order-product">${top}<span class="po-item-desc">${esc(description)}</span></div>`;
+  const desc = line.part_id && description ? partPageLink(line.part_id, description) : esc(description);
+  return `<div class="order-product">${top}<span class="po-item-desc">${desc}</span></div>`;
 }
 
 function partPageLink(id, label) {
@@ -2248,9 +2284,9 @@ function quoteLineHtml(line, index) {
   return `<tr data-testid="quote-line-${index}">
     <td>${partPageLink(line.part_id, line.number || '')}</td>
       <td>${partPageLink(line.part_id, currentPartDescription(line))}</td>
-    <td>${partPageLink(line.part_id, line.quantity)}</td>
-    <td class="right">${partPageLink(line.part_id, aud(cost.unitPrice))}</td>
-    <td class="right">${partPageLink(line.part_id, aud(cost.lineTotal))}</td>
+    <td>${esc(line.quantity)}</td>
+    <td class="right">${aud(cost.unitPrice)}</td>
+    <td class="right">${aud(cost.lineTotal)}</td>
     <td><button type="button" class="btn-small btn-secondary" data-action="edit-quote-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
   </tr>`;
 }
@@ -3175,7 +3211,6 @@ async function onClick(event) {
       state.worksBucket = button.dataset.bucket;
       return navigate('#works');
     }
-    if (action === 'open-floor-wo') return navigate('#wo/' + button.dataset.id);
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
       const line = emptyOrderLine();
@@ -3606,8 +3641,8 @@ async function loadStock() {
   try {
     const [, views, groupViews] = await Promise.all([loadRefs(), listViews('stock'), listViews('product-groups')]);
     mountRows(document.getElementById('stock-table'), 'stock', [
-      { key: 'name', label: 'Item', value: row => row.name || '', html: row => esc(row.name || '') + (row.procured ? ' <span class="tag">Procured</span>' : '') },
-      { key: 'sku', label: 'SKU', value: row => row.sku || '' },
+      { key: 'name', label: 'Item', value: row => row.name || '', html: row => recordAnchor('stock', row.id, row.name || '') + (row.procured ? ' <span class="tag">Procured</span>' : '') },
+      { key: 'sku', label: 'SKU', value: row => row.sku || '', html: row => recordAnchor('stock', row.id, row.sku || '') },
       { key: 'group', label: 'Group', value: row => row.product_group_code ? row.product_group_code + ' ' + (row.product_group_name || '') : '' },
       { key: 'cost', label: 'Unit cost', type: 'number', value: row => { const priced = Costing.materialUnitCost(row); return aud(priced.unitCost) + (priced.source === 'supplier' ? ' lowest supplier' : ''); }, sortValue: row => Costing.materialUnitCost(row).unitCost },
       { key: 'on_hand', label: 'On hand', type: 'number', value: row => row.on_hand, sortValue: row => Number(row.on_hand) || 0 },
@@ -3756,9 +3791,9 @@ function renderOrder() {
     }
     return `<tr>
       <td>${orderProductCell(line)}</td>
-      <td>${partPageLink(line.part_id, line.quantity)}</td>
-      <td class="right">${partPageLink(line.part_id, aud(line.unit_price || 0))}</td>
-      <td class="right">${partPageLink(line.part_id, aud(total))}</td>
+      <td>${esc(line.quantity)}</td>
+      <td class="right">${aud(line.unit_price || 0)}</td>
+      <td class="right">${aud(total)}</td>
       <td>${esc(formatDateAU(order.due_date) || '—')}</td>
       <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
@@ -3951,13 +3986,13 @@ async function loadInvoices() {
   const [rows, views] = await Promise.all([api('/invoices'), listViews('invoices')]);
   state.invoices = rows;
   mountRows(document.getElementById('invoices-table'), 'invoices', [
-    { key: 'number', label: 'Invoice', value: row => row.invoice_number || '' },
-    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
-    { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers && row.docket_numbers.length) ? row.docket_numbers.join(', ') : 'Not delivered' },
+    { key: 'number', label: 'Invoice', value: row => row.invoice_number || '', html: row => recordAnchor('invoice', row.id, row.invoice_number || '') },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '', html: row => row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '') },
+    { key: 'dockets', label: 'Docket', value: row => (row.docket_numbers && row.docket_numbers.length) ? row.docket_numbers.join(', ') : 'Not delivered', html: row => invoiceDocketLinks(row) },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
-    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
-    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
+    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_number') },
+    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_name') },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'xero', label: 'Xero', value: row => xeroStatusText(row) },
     { key: 'subtotal', label: 'Subtotal', type: 'number', value: row => aud(row.subtotal || 0), sortValue: row => Number(row.subtotal) || 0 },
@@ -4001,8 +4036,8 @@ async function loadSuppliers() {
   const [rows, views] = await Promise.all([api('/suppliers'), listViews('suppliers')]);
   state.suppliers = rows.slice();
   mountRows(document.getElementById('suppliers-table'), 'suppliers', [
-    { key: 'number', label: 'Number', value: row => row.number || '' },
-    { key: 'name', label: 'Name', value: row => row.name || '' },
+    { key: 'number', label: 'Number', value: row => row.number || '', html: row => supplierPageLink(row.id, row.number) },
+    { key: 'name', label: 'Name', value: row => row.name || '', html: row => supplierPageLink(row.id, row.name) },
     { key: 'contact', label: 'Contact', value: row => row.contact || '' },
     { key: 'company', label: 'Company', value: row => row.company || '' },
     { key: 'phone', label: 'Phone', value: row => row.phone || '' },
@@ -4384,7 +4419,7 @@ function renderPoDetail(row) {
   const bills = floor ? '' : `<h2>Supplier bills</h2>
     <button type="button" data-action="create-bill">+ Supplier bill</button>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Supplier invoice</th><th>Invoice date</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th>Xero</th></tr></thead><tbody>
-      ${(row.bills || []).map(bill => `<tr data-open="#bill/${bill.id}">
+      ${(row.bills || []).map(bill => `<tr>
         <td><a href="#bill/${bill.id}">${esc(bill.number)}</a></td>
         <td>${esc(bill.supplier_invoice_number || '')}</td>
         <td>${esc(formatDateAU(bill.invoice_date) || '')}</td>
@@ -4585,11 +4620,11 @@ async function loadBills() {
   const [rows, views] = await Promise.all([api('/supplier-bills'), listViews('supplier-bills')]);
   state.supplierBills = rows;
   mountRows(document.getElementById('bills-table'), 'supplier-bills', [
-    { key: 'number', label: 'Number', value: row => row.number || '' },
+    { key: 'number', label: 'Number', value: row => row.number || '', html: row => recordAnchor('bill', row.id, row.number || '') },
     { key: 'supplier_invoice_number', label: 'Supplier invoice', value: row => row.supplier_invoice_number || '' },
-    { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '' },
-    { key: 'supplier', label: 'Supplier name', value: row => row.supplier || '' },
-    { key: 'po_number', label: 'PO', value: row => row.po_number || '' },
+    { key: 'supplier_number', label: 'Supplier number', value: row => row.supplier_number || '', html: row => supplierPageLink(row.supplier_id, row.supplier_number) },
+    { key: 'supplier', label: 'Supplier name', value: row => row.supplier || '', html: row => supplierPageLink(row.supplier_id, row.supplier) },
+    { key: 'po_number', label: 'PO', value: row => row.po_number || '', html: row => row.purchase_order_id ? recordAnchor('po', row.purchase_order_id, row.po_number || '') : esc(row.po_number || '') },
     { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
     { key: 'due_date', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
@@ -4712,12 +4747,12 @@ async function loadMOs() {
   const [rows, views] = await Promise.all([api('/manufacturing-orders'), listViews('manufacturing-orders')]);
   state.manufacturingOrders = rows;
   mountRows(document.getElementById('mo-table'), 'manufacturing-orders', [
-    { key: 'number', label: 'MO', value: row => row.mo_number || '' },
-    { key: 'part_number', label: 'Part number', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.number || '') : ''; } },
-    { key: 'description', label: 'Description', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.name || '') : (row.product || ''); } },
+    { key: 'number', label: 'MO', value: row => row.mo_number || '', html: row => recordAnchor('mo', row.id, row.mo_number || '') },
+    { key: 'part_number', label: 'Part number', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.number || '') : ''; }, html: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part && part.number ? recordAnchor('part', part.id, part.number) : ''; } },
+    { key: 'description', label: 'Description', value: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); return part ? (part.name || '') : (row.product || ''); }, html: row => { const part = (state.parts || []).find(item => item.id === Number(row.part_id)); const label = part ? (part.name || '') : (row.product || ''); return part && label ? recordAnchor('part', part.id, label) : esc(label); } },
     { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
-    { key: 'material_code', label: 'Material code', value: row => (row.materials || []).map(item => item.sku || '').filter(Boolean).join(', ') },
-    { key: 'material_description', label: 'Material description', value: row => (row.materials || []).map(item => item.name || '').filter(Boolean).join(', ') },
+    { key: 'material_code', label: 'Material code', value: row => (row.materials || []).map(item => item.sku || '').filter(Boolean).join(', '), html: row => materialFieldLinks(row.materials, 'sku') },
+    { key: 'material_description', label: 'Material description', value: row => (row.materials || []).map(item => item.name || '').filter(Boolean).join(', '), html: row => materialFieldLinks(row.materials, 'name') },
     { key: 'status', label: 'Status', type: 'status', value: row => row.status || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -5021,12 +5056,12 @@ async function loadWorks() {
   }
   state.worksOrders = rows;
   mountRows(document.getElementById('works-table'), 'works', [
-    { key: 'number', label: 'WO number', value: row => row.number || '' },
-    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
+    { key: 'number', label: 'WO number', value: row => row.number || '', html: row => recordAnchor('wo', row.id, row.number || '') },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '', html: row => row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '') },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
-    { key: 'part_number', label: 'Part number', value: row => row.part_number || '' },
-    { key: 'description', label: 'Description', value: row => row.part_name || '' },
+    { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '') },
+    { key: 'description', label: 'Description', value: row => row.part_name || '', html: row => row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '') },
     { key: 'qty', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
     { key: 'due', label: 'Due date', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
@@ -5127,12 +5162,12 @@ async function loadDockets() {
   const [rows, views] = await Promise.all([api('/delivery-dockets'), listViews('delivery-dockets')]);
   state.dockets = rows;
   mountRows(document.getElementById('dockets-table'), 'dockets', [
-    { key: 'number', label: 'Docket', value: row => row.number || '' },
-    { key: 'order', label: 'SO number', value: row => row.order_number || '' },
+    { key: 'number', label: 'Docket', value: row => row.number || '', html: row => recordAnchor('docket', row.id, row.number || '') },
+    { key: 'order', label: 'SO number', value: row => row.order_number || '', html: row => row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '') },
     { key: 'customer_number', label: 'Customer number', value: row => row.customer_number || '', html: row => customerPageLink(row.customer_id, row.customer_number) },
     { key: 'customer_name', label: 'Customer name', value: row => row.customer_name || '', html: row => customerPageLink(row.customer_id, row.customer_name) },
-    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', ') },
-    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', ') },
+    { key: 'part_number', label: 'Part number', value: row => (row.lines || []).map(line => line.part_number || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_number') },
+    { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_name') },
     { key: 'date', label: 'Date', type: 'date', value: row => formatDateAU(row.docket_date), sortValue: row => row.docket_date || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'packages', label: 'Packages', type: 'number', value: row => row.packages, sortValue: row => Number(row.packages) || 0 },
@@ -6070,8 +6105,8 @@ async function loadUsers() {
   const [rows, views] = await Promise.all([api('/users'), listViews('users')]);
   state.users = rows;
   mountRows(document.getElementById('users-table'), 'users', [
-    { key: 'username', label: 'Username', value: row => row.username || '' },
-    { key: 'full_name', label: 'Name', value: row => row.full_name || '' },
+    { key: 'username', label: 'Username', value: row => row.username || '', html: row => recordAnchor('user', row.id, row.username || '') },
+    { key: 'full_name', label: 'Name', value: row => row.full_name || '', html: row => row.full_name ? recordAnchor('user', row.id, row.full_name) : '' },
     { key: 'email', label: 'Email', value: row => row.email || '' },
     { key: 'role', label: 'Role', value: row => row.role_label || roleLabel(row.role) },
     { key: 'active', label: 'Active', value: row => row.active ? 'Yes' : 'No' },

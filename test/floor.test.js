@@ -25,7 +25,7 @@ test('the quote of the day is stable in Melbourne and changes at midnight', () =
 test('works snapshot counts overdue, today, this week, in progress and not started', () => {
   const today = '2026-12-17';
   const rows = [
-    { id: 1, number: 'WO00002', status: 'not_started', due_date: '2026-12-16', quantity: 2, finished_qty: 0, part_number: 'AP1', part_name: 'Late', customer_id: 11, customer_number: 'CN1', customer_name: 'Acme', order_number: 'SO1' },
+    { id: 1, number: 'WO00002', status: 'not_started', due_date: '2026-12-16', quantity: 2, finished_qty: 0, part_id: 21, order_id: 31, part_number: 'AP1', part_name: 'Late', customer_id: 11, customer_number: 'CN1', customer_name: 'Acme', order_number: 'SO1' },
     { id: 2, number: 'WO00001', status: 'in_progress', due_date: '2026-12-17', quantity: 4, finished_qty: 1, part_number: 'AP2', part_name: 'Today', customer_number: 'CN2', customer_name: 'Bay', order_number: 'SO2' },
     { id: 3, number: 'WO00003', status: 'not_started', due_date: '2026-12-19', quantity: 1, finished_qty: 0, part_number: 'AP3', part_name: 'Week', customer_number: 'CN3', customer_name: 'Yard', order_number: 'SO3' },
     { id: 4, number: 'WO00004', status: 'finished', due_date: '2026-12-10', quantity: 9, finished_qty: 9, part_number: 'AP4', part_name: 'Done', customer_number: 'CN4', customer_name: 'Old', order_number: 'SO4' },
@@ -42,6 +42,8 @@ test('works snapshot counts overdue, today, this week, in progress and not start
   assert.equal(snap.works[1].finished_qty, 1);
   assert.equal(snap.works[0].customer_id, 11);
   assert.equal(snap.works[0].customer_number, 'CN1');
+  assert.equal(snap.works[0].part_id, 21);
+  assert.equal(snap.works[0].order_id, 31);
   assert.equal(snap.works[0].customer_name, 'Acme');
   assert.equal(floor.inBucket(rows[0], 'overdue', today), true);
   assert.equal(floor.inBucket(rows[3], 'overdue', today), false);
