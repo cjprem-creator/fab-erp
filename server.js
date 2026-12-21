@@ -354,6 +354,7 @@ app.get('/api/dashboard', authenticate, async (req, res) => {
         part_name: row.part_name || '',
         quantity: row.quantity,
         finished_qty: row.finished_qty || 0,
+        customer_id: row.customer_id || null,
         customer_number: customer ? (customer.number || '') : '',
         customer_name: customer ? (customer.name || '') : '',
         order_number: order ? (order.order_number || '') : '',

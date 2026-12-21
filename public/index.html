@@ -192,6 +192,7 @@
         <button onclick="showAddInvoice()">+ New</button>
         <div id="add-invoice-form" class="hidden form-box">
           <label class="field"><span>Customer</span><div id="i-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="i-customer"></div></label>
+          <p id="i-customer-open" class="customer-open"></p>
           <input id="i-total" type="number" placeholder="Total">
           <label class="field"><span>Due date</span><input id="i-due" type="date"></label>
           <button onclick="addInvoice()">Save</button>
