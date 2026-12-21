@@ -34,7 +34,8 @@
       const raw = row[column.key];
       const text = column.money ? money(raw) : (raw == null ? '' : raw);
       const align = column.align === 'right' ? ' class="num"' : '';
-      return `<td${align}>${esc(text)}</td>`;
+      const notes = column.key === 'description' && row.notes ? `<div class="line-notes">${esc(row.notes)}</div>` : '';
+      return `<td${align}>${esc(text)}${notes}</td>`;
     }).join('');
   }
 
@@ -155,6 +156,7 @@
     .doc-lines { width: 100%; border-collapse: collapse; font-size: 7pt; line-height: 1.25; }
     .doc-lines.after-head { margin-top: 8mm; }
     .doc-lines col.col-desc { width: auto; }
+    .line-notes { display: block; margin-top: 2pt; white-space: pre-wrap; }
     .doc-lines col.col-num { width: 28mm; }
     .doc-lines col.col-text { width: 32mm; }
     .doc-lines th { background: #ececec; text-align: left; font-weight: 700; font-size: 7pt; padding: 3pt; border-bottom: 1px solid #222; }
