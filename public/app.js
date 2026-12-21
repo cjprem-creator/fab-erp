@@ -4367,7 +4367,7 @@ function renderPoDetail(row) {
         <td>${esc(bill.xero_label || bill.xero_status || 'Not sent')}${bill.last_error ? ' <span class="error">' + esc(bill.last_error) + '</span>' : ''}</td>
       </tr>`).join('') || '<tr><td colspan="8">No bills yet</td></tr>'}
     </tbody></table></div>`;
-  root.innerHTML = `<div class="record-page">${auditNote(row)}<div class="row-actions">${floor ? '' : docActions('po')}${floor ? '' : deleteButtonHtml('delete-po', row.id)}</div>
+  root.innerHTML = `<div class="record-page">${auditNote(row)}
     <p>Supplier number ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier_number || '—') : esc(row.supplier_number || '—')}</p>
     <p>Supplier name ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(statusLabel(row.status || ''))}</p>
@@ -4376,7 +4376,8 @@ function renderPoDetail(row) {
     <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Date</th><th>Received by</th><th>Qty</th><th>Notes</th><th>Documents</th><th></th></tr></thead><tbody>${receipts || '<tr><td colspan="7">Nothing received yet</td></tr>'}</tbody></table></div>
     ${bills}
   </div>`;
-  root.scrollIntoView({ block: 'start' });
+  const form = document.getElementById('add-po-form');
+  if (form) form.scrollIntoView({ block: 'start' });
 }
 
 function docLinkFields(files) {
@@ -4626,8 +4627,17 @@ function fillPoEditor(row) {
   if (termsNow) termsNow.disabled = floor;
   const host = document.getElementById('po-supplier-search');
   if (host) host.dataset.value = state.poDraft.supplier_id || '';
-  const save = document.getElementById('po-save');
-  if (save) save.classList.toggle('hidden', floor);
+  const actions = document.getElementById('po-form-actions');
+  if (actions) {
+    const saved = !!(row && row.id);
+    actions.innerHTML = `<h2 id="po-form-title" style="margin:0">${row && row.po_number ? esc(row.po_number) : 'New purchase order'}</h2>
+      ${floor ? '' : '<button type="button" id="po-save" onclick="addPO()">Save</button>'}
+      ${saved && !floor ? docActions('po') : ''}
+      <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
+      ${saved && !floor ? deleteButtonHtml('delete-po', row.id) : ''}`;
+  }
+  if (row && row.id) state.poDocument = row;
+  else state.poDocument = null;
   document.getElementById('add-po-form').classList.remove('hidden');
   bindRecordSearches(document.getElementById('add-po-form'));
   renderPoLines();
