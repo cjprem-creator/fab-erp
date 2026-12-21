@@ -1389,6 +1389,7 @@ function lineCost(draft) {
 
 function partPayload(draft, options) {
   const body = {
+    number: String(draft.number || '').trim(),
     name: String(draft.name || '').trim(),
     uom: draft.uom || '',
     weight: draft.weight === '' || draft.weight == null ? null : Number(draft.weight),
@@ -1674,10 +1675,15 @@ function showPartEditor() {
   navigate('#part/new');
 }
 
-function openNewPart() {
+async function openNewPart() {
   revealSection('parts');
   setRecordMode('parts', true);
   if (!state.partDraft || state.partDraft.part_id) state.partDraft = emptyLine();
+  if (!state.partDraft.number) {
+    const next = await api('/parts/next-number');
+    state.partDraft.number = next.number || '';
+    state.partDraft.suggested_number = state.partDraft.number;
+  }
   document.getElementById('part-editor').classList.remove('hidden');
   renderPartEditor();
 }
@@ -1711,12 +1717,13 @@ function renderPartEditor() {
     ${auditNote(draft)}
     <label class="field"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
     <div class="row-actions">
-      <h2 style="margin:0">${draft.number ? esc(draft.number) : 'New part'}</h2>
+      <h2 style="margin:0">${draft.part_id && draft.number ? esc(draft.number) : 'New part'}</h2>
       <button type="button" data-action="save-part">Save part</button>
       <button type="button" class="btn-secondary" data-action="close-part">Close</button>
       ${draft.part_id && canDeleteRecords() ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
     </div>
     <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
+    ${fieldWrap('Part number', inputHtml('part', 'number', draft.number, { id: 'part-number', placeholder: 'AP00000' }))}
     ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Description' }))}
     ${partFieldsHtml(draft, 'part')}
     ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
@@ -1729,6 +1736,7 @@ function renderPartEditor() {
 async function savePart() {
   const draft = state.partDraft;
   if (!draft || !String(draft.name).trim()) { status('Part name is required.', true); return; }
+  if (draft.part_id && !String(draft.number || '').trim()) { status('Part number is required.', true); return; }
   const payload = partPayload(draft);
   const saved = draft.part_id
     ? await api('/parts/' + draft.part_id, { method: 'PUT', body: JSON.stringify(payload) })
@@ -2437,7 +2445,7 @@ function renderCreateForm(kind, text) {
   } else if (kind === 'supplier') {
     body = partyFieldsHtml('cr', false) + '<p class="hint">A V number is assigned when you save.</p>';
   } else if (kind === 'part') {
-    body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Part name"></label><p class="hint">An AP number is assigned when you save.</p>`;
+    body = `<label class="field"><span class="field-label">Part number</span><input id="cr-number" placeholder="AP00000"><span class="field-error" id="cr-number-error"></span></label><label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Part name"></label><p class="hint">Leave the suggested number, or type the MRPeasy part number.</p>`;
   } else if (kind === 'stock') {
     body = `<label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="cr-name" placeholder="Name"></label>
       <label class="field"><span class="field-label">SKU</span><input id="cr-sku" placeholder="SKU"></label>
@@ -2458,6 +2466,12 @@ function renderCreateForm(kind, text) {
   const name = document.getElementById('cr-name');
   if (name) name.value = typed;
   bindRecordSearches(document.getElementById('create-body'));
+  if (kind === 'part') {
+    api('/parts/next-number').then(next => {
+      const input = document.getElementById('cr-number');
+      if (input && !input.value) input.value = next.number || '';
+    }).catch(() => {});
+  }
   if (name) name.focus();
 }
 
@@ -2527,7 +2541,8 @@ async function saveTypeaheadCreate() {
     } else if (kind === 'part') {
       const name = document.getElementById('cr-name').value.trim();
       if (!name) { status('Part name is required.', true); return; }
-      const created = await api('/parts', { method: 'POST', body: JSON.stringify({ name }) });
+      const numberInput = document.getElementById('cr-number');
+      const created = await api('/parts', { method: 'POST', body: JSON.stringify({ name, number: numberInput ? numberInput.value : '' }) });
       rememberRecord('parts', created);
       item = { id: created.id, label: created.number || created.name || '', number: created.number || '', description: created.name || '', raw: created };
     } else if (kind === 'stock') {
