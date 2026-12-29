@@ -8,7 +8,7 @@ function sample(nowStart) {
     working_hours: [1, 2, 3, 4, 5, 6, 7].map(weekday => ({
       weekday, is_work_day: weekday <= 5, start_time: '07:00', end_time: '16:00',
     })),
-    attendance_settings: { job_cutoff: '00:00' },
+    attendance_settings: { job_cutoff: '18:00' },
     attendance_entries: [],
     job_timers: [],
     attendance_audit: [],
@@ -111,14 +111,38 @@ test('starting a new job finishes the previous running job', () => {
   assert.equal(data.job_timers[1].operation_id, 22);
 });
 
-test('a job still running at the midnight cut-off is stopped and flagged', () => {
+test('a job still running at the 18:00 cut-off is stopped and flagged', () => {
   const data = sample();
   attendance.clockIn(data, 1, morning);
   attendance.startJob(data, 1, 9, 21, afternoon);
   attendance.applyRules(data, afterEnd);
-  const midnight = attendance.melbourneInstant('2026-12-31', '00:00');
-  attendance.applyRules(data, midnight);
-  assert.equal(data.job_timers[0].ended_at, midnight.toISOString());
+  const cutoff = attendance.melbourneInstant('2026-12-30', '18:00');
+  attendance.applyRules(data, cutoff);
+  assert.equal(data.job_timers[0].ended_at, cutoff.toISOString());
+  assert.equal(data.job_timers[0].cutoff_stopped, true);
+  assert.equal(data.job_timers[0].needs_fix, true);
+});
+
+test('a job started after 18:00 stops at the next day cut-off', () => {
+  const data = sample();
+  const started = attendance.melbourneInstant('2026-12-30', '19:00');
+  data.job_timers.push({
+    id: 1,
+    employee_id: 1,
+    works_order_id: 9,
+    operation_id: 21,
+    started_at: started.toISOString(),
+    ended_at: null,
+    finished_qty: null,
+    cutoff_stopped: false,
+    needs_fix: false,
+  });
+  const sameEvening = attendance.melbourneInstant('2026-12-30', '20:00');
+  attendance.applyRules(data, sameEvening);
+  assert.equal(data.job_timers[0].ended_at, null);
+  const nextCutoff = attendance.melbourneInstant('2026-12-31', '18:00');
+  attendance.applyRules(data, nextCutoff);
+  assert.equal(data.job_timers[0].ended_at, nextCutoff.toISOString());
   assert.equal(data.job_timers[0].cutoff_stopped, true);
   assert.equal(data.job_timers[0].needs_fix, true);
 });

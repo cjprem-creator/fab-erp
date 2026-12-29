@@ -6257,7 +6257,7 @@ async function loadAttendance() {
   document.getElementById('attendance-hours').innerHTML = '<table class="dense"><thead><tr><th>Day</th><th>Work day</th><th>Start</th><th>End</th></tr></thead><tbody>' +
     (hours.days || []).map(day => '<tr><td>' + names[day.weekday - 1] + '</td><td><input type="checkbox" data-day="' + day.weekday + '" data-field="work" ' + (day.is_work_day ? 'checked' : '') + '></td><td><input type="time" data-day="' + day.weekday + '" data-field="start" value="' + esc(day.start_time) + '"></td><td><input type="time" data-day="' + day.weekday + '" data-field="end" value="' + esc(day.end_time) + '"></td></tr>').join('') +
     '</tbody></table>';
-  document.getElementById('att-cutoff').value = hours.job_cutoff || '00:00';
+  document.getElementById('att-cutoff').value = hours.job_cutoff || '18:00';
   const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(row.kind) + '</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
   const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>Job</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
   document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
@@ -6297,7 +6297,7 @@ async function saveAttendanceHours() {
     start_time: document.querySelector('[data-day="' + weekday + '"][data-field="start"]').value,
     end_time: document.querySelector('[data-day="' + weekday + '"][data-field="end"]').value,
   }));
-  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '00:00' }) });
+  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '18:00' }) });
   status('Working hours saved');
 }
 
@@ -6447,7 +6447,7 @@ async function loadAttendance() {
   document.getElementById('attendance-hours').innerHTML = '<table class="dense"><thead><tr><th>Day</th><th>Work day</th><th>Start</th><th>End</th></tr></thead><tbody>' +
     (hours.days || []).map(day => '<tr><td>' + names[day.weekday - 1] + '</td><td><input type="checkbox" data-day="' + day.weekday + '" data-field="work" ' + (day.is_work_day ? 'checked' : '') + '></td><td><input type="time" data-day="' + day.weekday + '" data-field="start" value="' + esc(day.start_time) + '"></td><td><input type="time" data-day="' + day.weekday + '" data-field="end" value="' + esc(day.end_time) + '"></td></tr>').join('') +
     '</tbody></table>';
-  document.getElementById('att-cutoff').value = hours.job_cutoff || '00:00';
+  document.getElementById('att-cutoff').value = hours.job_cutoff || '18:00';
   const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(row.kind) + '</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
   const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>Job</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
   document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
@@ -6487,7 +6487,7 @@ async function saveAttendanceHours() {
     start_time: document.querySelector('[data-day="' + weekday + '"][data-field="start"]').value,
     end_time: document.querySelector('[data-day="' + weekday + '"][data-field="end"]').value,
   }));
-  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '00:00' }) });
+  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '18:00' }) });
   status('Working hours saved');
 }
 

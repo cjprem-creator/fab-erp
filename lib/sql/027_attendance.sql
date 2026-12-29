@@ -33,7 +33,7 @@ INSERT INTO working_hours (id, weekday, is_work_day, start_time, end_time) VALUE
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO attendance_settings (key, value) VALUES
-  ('job_cutoff', '00:00')
+  ('job_cutoff', '18:00')
 ON CONFLICT (key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS attendance_entries (
