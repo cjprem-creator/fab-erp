@@ -2408,7 +2408,7 @@ app.put('/api/employees/:id', authenticate, requireAdmin, async (req, res) => {
 
 app.get('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
   await withDb(res, async data => {
-    res.json({ days: data.working_hours, job_cutoff: data.attendance_settings.job_cutoff || '00:00' });
+    res.json({ days: data.working_hours, job_cutoff: data.attendance_settings.job_cutoff || '18:00' });
   });
 });
 
