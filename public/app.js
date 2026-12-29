@@ -182,6 +182,7 @@ const MENU_ROLES = {
   procurement: ['admin', 'office', 'workshop'],
   bills: ['admin', 'office'],
   production: ['admin'],
+  attendance: ['admin'],
   rates: ['admin'],
   company: ['admin'],
   xero: ['admin'],
@@ -264,7 +265,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'bills', 'production', 'rates', 'company', 'xero', 'users', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'bills', 'production', 'attendance', 'rates', 'company', 'xero', 'users', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -304,6 +305,7 @@ function showSection(id, options) {
   if (id === 'rates') loadRates();
   if (id === 'company') loadCompany();
   if (id === 'users') loadUsers();
+  if (id === 'attendance') loadAttendance();
   if (id === 'xero') {
     if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
     loadXero();
@@ -539,6 +541,10 @@ const RECORD_SECTION = {
 };
 
 async function applyRoute() {
+  if (location.hash === '#clock' || location.pathname === '/clock') {
+    location.replace('/clock');
+    return;
+  }
   if (!token || isEmbed()) return;
   captureScroll();
   const hash = location.hash || '#dashboard';
@@ -5116,6 +5122,7 @@ function renderWorksDetail() {
     <div class="table-scroll"><table class="dense"><thead><tr><th>Code</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${materials || '<tr><td colspan="4">No BOM on this part</td></tr>'}</tbody></table></div>
     <h3>Operations</h3>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Done</th><th>Operation</th><th>Setup min</th><th>Run min / unit</th></tr></thead><tbody>${operations || '<tr><td colspan="4">No routing on this part</td></tr>'}</tbody></table></div>
+    ${worksHoursHtml(wo)}
     ${finished ? '' : `<div class="inline-row no-print">
       <label class="field"><span>Finished quantity</span><input id="wo-finish-qty" type="number" step="any" min="0" value="${esc(wo.quantity)}"></label>
       <label class="field"><span>Finished date</span><input id="wo-finish-date" type="date" value="${esc(todayInput())}"></label>
@@ -6182,8 +6189,389 @@ async function saveUser() {
   }
 }
 
+function worksHoursHtml(wo) {
+  const rows = (wo.actual_hours || []).map(row => `<tr class="${row.needs_fix ? 'needs-fix' : ''}">
+    <td>${esc(row.description || '')}</td>
+    <td>${esc(row.quoted_hours)}</td>
+    <td>${esc(row.actual_hours)}</td>
+  </tr>`).join('');
+  if (!rows) return '';
+  return `<h3>Actual hours</h3><div class="table-scroll"><table class="dense"><thead><tr><th>Operation</th><th>Quoted hours</th><th>Actual hours</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function melbourneInput(iso) {
+  if (!iso) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const map = {};
+  parts.forEach(part => { map[part.type] = part.value; });
+  return map.year + '-' + map.month + '-' + map.day + 'T' + map.hour + ':' + map.minute;
+}
+
+function melbourneIso(local) {
+  if (!local) return '';
+  const [date, time] = local.split('T');
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  let utc = Date.UTC(year, month - 1, day, hour, minute, 0);
+  for (let i = 0; i < 4; i += 1) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(utc));
+    const map = {};
+    parts.forEach(part => { map[part.type] = part.value; });
+    const seen = Date.UTC(Number(map.year), Number(map.month) - 1, Number(map.day), Number(map.hour), Number(map.minute), Number(map.second));
+    const wanted = Date.UTC(year, month - 1, day, hour, minute, 0);
+    utc += wanted - seen;
+  }
+  return new Date(utc).toISOString();
+}
+
+async function loadAttendance() {
+  const [people, hours, entries] = await Promise.all([
+    api('/employees'),
+    api('/attendance/hours'),
+    api('/attendance/entries'),
+    api('/attendance/board').then(board => {
+      const root = document.getElementById('attendance-board');
+      root.innerHTML = '<h2>Live board</h2><div class="attendance-board">' + (board.people || []).map(person => {
+        const state = person.state === 'in' ? 'Clocked in' : person.state === 'break' ? 'On break' : 'Clocked out';
+        const job = person.job ? (' · ' + person.job.works_number + ' ' + person.job.operation + (person.job.paused ? ' paused' : '')) : '';
+        return '<div>' + esc(person.name) + ': ' + esc(state + job) + '</div>';
+      }).join('') + '</div>';
+    }),
+  ]);
+  state.attendanceEmployees = people;
+  const options = people.map(row => '<option value="' + row.id + '">' + esc(row.name) + '</option>').join('');
+  ['att-sheet-employee', 'att-entry-employee', 'att-job-employee'].forEach(id => {
+    const select = document.getElementById(id);
+    if (select) select.innerHTML = options;
+  });
+  document.getElementById('attendance-employees').innerHTML = '<table class="dense"><thead><tr><th>Name</th><th>Active</th><th></th></tr></thead><tbody>' +
+    people.map(row => '<tr><td>' + esc(row.name) + '</td><td>' + (row.active ? 'Yes' : 'No') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEmployee(' + row.id + ')">Edit</button></td></tr>').join('') +
+    '</tbody></table>';
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  document.getElementById('attendance-hours').innerHTML = '<table class="dense"><thead><tr><th>Day</th><th>Work day</th><th>Start</th><th>End</th></tr></thead><tbody>' +
+    (hours.days || []).map(day => '<tr><td>' + names[day.weekday - 1] + '</td><td><input type="checkbox" data-day="' + day.weekday + '" data-field="work" ' + (day.is_work_day ? 'checked' : '') + '></td><td><input type="time" data-day="' + day.weekday + '" data-field="start" value="' + esc(day.start_time) + '"></td><td><input type="time" data-day="' + day.weekday + '" data-field="end" value="' + esc(day.end_time) + '"></td></tr>').join('') +
+    '</tbody></table>';
+  document.getElementById('att-cutoff').value = hours.job_cutoff || '00:00';
+  const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(row.kind) + '</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
+  const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>Job</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
+  document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
+  document.getElementById('attendance-audit').innerHTML = '<ul>' + (entries.audit || []).map(row => '<li>' + esc((row.created_at || '') + ' ' + (row.actor || '') + ' ' + (row.detail || '')) + '</li>').join('') + '</ul>';
+  state.attendanceEntries = entries;
+}
+
+function editAttendanceEmployee(id) {
+  const row = (state.attendanceEmployees || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-emp-id').value = row.id;
+  document.getElementById('att-emp-name').value = row.name || '';
+  document.getElementById('att-emp-pin').value = '';
+  document.getElementById('att-emp-active').checked = row.active !== false;
+}
+
+async function saveAttendanceEmployee() {
+  const id = document.getElementById('att-emp-id').value;
+  const body = {
+    name: document.getElementById('att-emp-name').value,
+    pin: document.getElementById('att-emp-pin').value,
+    active: document.getElementById('att-emp-active').checked,
+  };
+  if (id) await api('/employees/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/employees', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-emp-id').value = '';
+  document.getElementById('att-emp-name').value = '';
+  document.getElementById('att-emp-pin').value = '';
+  status('Employee saved');
+  loadAttendance();
+}
+
+async function saveAttendanceHours() {
+  const days = [1, 2, 3, 4, 5, 6, 7].map(weekday => ({
+    weekday,
+    is_work_day: document.querySelector('[data-day="' + weekday + '"][data-field="work"]').checked,
+    start_time: document.querySelector('[data-day="' + weekday + '"][data-field="start"]').value,
+    end_time: document.querySelector('[data-day="' + weekday + '"][data-field="end"]').value,
+  }));
+  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '00:00' }) });
+  status('Working hours saved');
+}
+
+async function loadAttendanceTimesheet() {
+  const employee = document.getElementById('att-sheet-employee').value;
+  const from = document.getElementById('att-sheet-from').value;
+  const to = document.getElementById('att-sheet-to').value || from;
+  const sheet = await api('/attendance/timesheet?employee_id=' + encodeURIComponent(employee) + '&from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  document.getElementById('attendance-timesheet').innerHTML = '<p>Attendance ' + esc(sheet.attendance_hours) + ' h · Break ' + esc(sheet.break_hours) + ' h · Job ' + esc(sheet.job_hours) + ' h · Unallocated ' + esc(sheet.unallocated_hours) + ' h</p>' +
+    '<table class="dense"><thead><tr><th>Works order</th><th>Operation</th><th>Hours</th></tr></thead><tbody>' +
+    (sheet.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>' + esc(row.works_number) + '</td><td>' + esc(row.operation) + '</td><td>' + esc(row.hours) + '</td></tr>').join('') +
+    '</tbody></table>';
+}
+
+function editAttendanceEntry(id) {
+  const row = ((state.attendanceEntries && state.attendanceEntries.entries) || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-entry-id').value = row.id;
+  document.getElementById('att-entry-employee').value = row.employee_id;
+  document.getElementById('att-entry-kind').value = row.kind;
+  document.getElementById('att-entry-start').value = melbourneInput(row.started_at);
+  document.getElementById('att-entry-end').value = melbourneInput(row.ended_at);
+}
+
+async function saveAttendanceEntry() {
+  const id = document.getElementById('att-entry-id').value;
+  const body = {
+    employee_id: Number(document.getElementById('att-entry-employee').value),
+    kind: document.getElementById('att-entry-kind').value,
+    started_at: melbourneIso(document.getElementById('att-entry-start').value),
+    ended_at: melbourneIso(document.getElementById('att-entry-end').value),
+  };
+  if (id) await api('/attendance/entries/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/attendance/entries', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-entry-id').value = '';
+  status('Entry saved');
+  loadAttendance();
+}
+
+async function deleteAttendanceEntry(id) {
+  if (!confirm('Delete this entry?')) return;
+  await api('/attendance/entries/' + id, { method: 'DELETE' });
+  loadAttendance();
+}
+
+function editAttendanceJob(id) {
+  const row = ((state.attendanceEntries && state.attendanceEntries.jobs) || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-job-id').value = row.id;
+  document.getElementById('att-job-employee').value = row.employee_id;
+  document.getElementById('att-job-wo').value = row.works_order_id;
+  document.getElementById('att-job-op').value = row.operation_id;
+  document.getElementById('att-job-start').value = melbourneInput(row.started_at);
+  document.getElementById('att-job-end').value = melbourneInput(row.ended_at);
+  document.getElementById('att-job-qty').value = row.finished_qty == null ? '' : row.finished_qty;
+}
+
+async function saveAttendanceJob() {
+  const id = document.getElementById('att-job-id').value;
+  const body = {
+    employee_id: Number(document.getElementById('att-job-employee').value),
+    works_order_id: Number(document.getElementById('att-job-wo').value),
+    operation_id: Number(document.getElementById('att-job-op').value),
+    started_at: melbourneIso(document.getElementById('att-job-start').value),
+    ended_at: melbourneIso(document.getElementById('att-job-end').value),
+    finished_qty: document.getElementById('att-job-qty').value,
+    needs_fix: false,
+  };
+  if (id) await api('/attendance/jobs/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/attendance/jobs', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-job-id').value = '';
+  status('Job saved');
+  loadAttendance();
+}
+
+async function deleteAttendanceJob(id) {
+  if (!confirm('Delete this job entry?')) return;
+  await api('/attendance/jobs/' + id, { method: 'DELETE' });
+  loadAttendance();
+}
+
+function worksHoursHtml(wo) {
+  const rows = (wo.actual_hours || []).map(row => `<tr class="${row.needs_fix ? 'needs-fix' : ''}">
+    <td>${esc(row.description || '')}</td>
+    <td>${esc(row.quoted_hours)}</td>
+    <td>${esc(row.actual_hours)}</td>
+  </tr>`).join('');
+  if (!rows) return '';
+  return `<h3>Actual hours</h3><div class="table-scroll"><table class="dense"><thead><tr><th>Operation</th><th>Quoted hours</th><th>Actual hours</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function melbourneInput(iso) {
+  if (!iso) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const map = {};
+  parts.forEach(part => { map[part.type] = part.value; });
+  return map.year + '-' + map.month + '-' + map.day + 'T' + map.hour + ':' + map.minute;
+}
+
+function melbourneIso(local) {
+  if (!local) return '';
+  const [date, time] = local.split('T');
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  let utc = Date.UTC(year, month - 1, day, hour, minute, 0);
+  for (let i = 0; i < 4; i += 1) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(utc));
+    const map = {};
+    parts.forEach(part => { map[part.type] = part.value; });
+    const seen = Date.UTC(Number(map.year), Number(map.month) - 1, Number(map.day), Number(map.hour), Number(map.minute), Number(map.second));
+    const wanted = Date.UTC(year, month - 1, day, hour, minute, 0);
+    utc += wanted - seen;
+  }
+  return new Date(utc).toISOString();
+}
+
+async function loadAttendance() {
+  const [people, hours, entries] = await Promise.all([
+    api('/employees'),
+    api('/attendance/hours'),
+    api('/attendance/entries'),
+    api('/attendance/board').then(board => {
+      const root = document.getElementById('attendance-board');
+      root.innerHTML = '<h2>Live board</h2><div class="attendance-board">' + (board.people || []).map(person => {
+        const state = person.state === 'in' ? 'Clocked in' : person.state === 'break' ? 'On break' : 'Clocked out';
+        const job = person.job ? (' · ' + person.job.works_number + ' ' + person.job.operation + (person.job.paused ? ' paused' : '')) : '';
+        return '<div>' + esc(person.name) + ': ' + esc(state + job) + '</div>';
+      }).join('') + '</div>';
+    }),
+  ]);
+  state.attendanceEmployees = people;
+  const options = people.map(row => '<option value="' + row.id + '">' + esc(row.name) + '</option>').join('');
+  ['att-sheet-employee', 'att-entry-employee', 'att-job-employee'].forEach(id => {
+    const select = document.getElementById(id);
+    if (select) select.innerHTML = options;
+  });
+  document.getElementById('attendance-employees').innerHTML = '<table class="dense"><thead><tr><th>Name</th><th>Active</th><th></th></tr></thead><tbody>' +
+    people.map(row => '<tr><td>' + esc(row.name) + '</td><td>' + (row.active ? 'Yes' : 'No') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEmployee(' + row.id + ')">Edit</button></td></tr>').join('') +
+    '</tbody></table>';
+  const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  document.getElementById('attendance-hours').innerHTML = '<table class="dense"><thead><tr><th>Day</th><th>Work day</th><th>Start</th><th>End</th></tr></thead><tbody>' +
+    (hours.days || []).map(day => '<tr><td>' + names[day.weekday - 1] + '</td><td><input type="checkbox" data-day="' + day.weekday + '" data-field="work" ' + (day.is_work_day ? 'checked' : '') + '></td><td><input type="time" data-day="' + day.weekday + '" data-field="start" value="' + esc(day.start_time) + '"></td><td><input type="time" data-day="' + day.weekday + '" data-field="end" value="' + esc(day.end_time) + '"></td></tr>').join('') +
+    '</tbody></table>';
+  document.getElementById('att-cutoff').value = hours.job_cutoff || '00:00';
+  const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(row.kind) + '</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
+  const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>Job</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
+  document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
+  document.getElementById('attendance-audit').innerHTML = '<ul>' + (entries.audit || []).map(row => '<li>' + esc((row.created_at || '') + ' ' + (row.actor || '') + ' ' + (row.detail || '')) + '</li>').join('') + '</ul>';
+  state.attendanceEntries = entries;
+}
+
+function editAttendanceEmployee(id) {
+  const row = (state.attendanceEmployees || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-emp-id').value = row.id;
+  document.getElementById('att-emp-name').value = row.name || '';
+  document.getElementById('att-emp-pin').value = '';
+  document.getElementById('att-emp-active').checked = row.active !== false;
+}
+
+async function saveAttendanceEmployee() {
+  const id = document.getElementById('att-emp-id').value;
+  const body = {
+    name: document.getElementById('att-emp-name').value,
+    pin: document.getElementById('att-emp-pin').value,
+    active: document.getElementById('att-emp-active').checked,
+  };
+  if (id) await api('/employees/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/employees', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-emp-id').value = '';
+  document.getElementById('att-emp-name').value = '';
+  document.getElementById('att-emp-pin').value = '';
+  status('Employee saved');
+  loadAttendance();
+}
+
+async function saveAttendanceHours() {
+  const days = [1, 2, 3, 4, 5, 6, 7].map(weekday => ({
+    weekday,
+    is_work_day: document.querySelector('[data-day="' + weekday + '"][data-field="work"]').checked,
+    start_time: document.querySelector('[data-day="' + weekday + '"][data-field="start"]').value,
+    end_time: document.querySelector('[data-day="' + weekday + '"][data-field="end"]').value,
+  }));
+  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '00:00' }) });
+  status('Working hours saved');
+}
+
+async function loadAttendanceTimesheet() {
+  const employee = document.getElementById('att-sheet-employee').value;
+  const from = document.getElementById('att-sheet-from').value;
+  const to = document.getElementById('att-sheet-to').value || from;
+  const sheet = await api('/attendance/timesheet?employee_id=' + encodeURIComponent(employee) + '&from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  document.getElementById('attendance-timesheet').innerHTML = '<p>Attendance ' + esc(sheet.attendance_hours) + ' h · Break ' + esc(sheet.break_hours) + ' h · Job ' + esc(sheet.job_hours) + ' h · Unallocated ' + esc(sheet.unallocated_hours) + ' h</p>' +
+    '<table class="dense"><thead><tr><th>Works order</th><th>Operation</th><th>Hours</th></tr></thead><tbody>' +
+    (sheet.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>' + esc(row.works_number) + '</td><td>' + esc(row.operation) + '</td><td>' + esc(row.hours) + '</td></tr>').join('') +
+    '</tbody></table>';
+}
+
+function editAttendanceEntry(id) {
+  const row = ((state.attendanceEntries && state.attendanceEntries.entries) || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-entry-id').value = row.id;
+  document.getElementById('att-entry-employee').value = row.employee_id;
+  document.getElementById('att-entry-kind').value = row.kind;
+  document.getElementById('att-entry-start').value = melbourneInput(row.started_at);
+  document.getElementById('att-entry-end').value = melbourneInput(row.ended_at);
+}
+
+async function saveAttendanceEntry() {
+  const id = document.getElementById('att-entry-id').value;
+  const body = {
+    employee_id: Number(document.getElementById('att-entry-employee').value),
+    kind: document.getElementById('att-entry-kind').value,
+    started_at: melbourneIso(document.getElementById('att-entry-start').value),
+    ended_at: melbourneIso(document.getElementById('att-entry-end').value),
+  };
+  if (id) await api('/attendance/entries/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/attendance/entries', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-entry-id').value = '';
+  status('Entry saved');
+  loadAttendance();
+}
+
+async function deleteAttendanceEntry(id) {
+  if (!confirm('Delete this entry?')) return;
+  await api('/attendance/entries/' + id, { method: 'DELETE' });
+  loadAttendance();
+}
+
+function editAttendanceJob(id) {
+  const row = ((state.attendanceEntries && state.attendanceEntries.jobs) || []).find(item => item.id === id);
+  if (!row) return;
+  document.getElementById('att-job-id').value = row.id;
+  document.getElementById('att-job-employee').value = row.employee_id;
+  document.getElementById('att-job-wo').value = row.works_order_id;
+  document.getElementById('att-job-op').value = row.operation_id;
+  document.getElementById('att-job-start').value = melbourneInput(row.started_at);
+  document.getElementById('att-job-end').value = melbourneInput(row.ended_at);
+  document.getElementById('att-job-qty').value = row.finished_qty == null ? '' : row.finished_qty;
+}
+
+async function saveAttendanceJob() {
+  const id = document.getElementById('att-job-id').value;
+  const body = {
+    employee_id: Number(document.getElementById('att-job-employee').value),
+    works_order_id: Number(document.getElementById('att-job-wo').value),
+    operation_id: Number(document.getElementById('att-job-op').value),
+    started_at: melbourneIso(document.getElementById('att-job-start').value),
+    ended_at: melbourneIso(document.getElementById('att-job-end').value),
+    finished_qty: document.getElementById('att-job-qty').value,
+    needs_fix: false,
+  };
+  if (id) await api('/attendance/jobs/' + id, { method: 'PUT', body: JSON.stringify(body) });
+  else await api('/attendance/jobs', { method: 'POST', body: JSON.stringify(body) });
+  document.getElementById('att-job-id').value = '';
+  status('Job saved');
+  loadAttendance();
+}
+
+async function deleteAttendanceJob(id) {
+  if (!confirm('Delete this job entry?')) return;
+  await api('/attendance/jobs/' + id, { method: 'DELETE' });
+  loadAttendance();
+}
+
 installBackButtons();
 applyRoleNav();
+if (location.hash === '#clock') location.replace('/clock');
 if (token) {
   document.getElementById('login-screen').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');

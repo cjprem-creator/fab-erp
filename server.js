@@ -23,6 +23,8 @@ const access = require('./lib/access');
 const receiving = require('./lib/receiving');
 const floor = require('./lib/floor');
 const deletes = require('./lib/deletes');
+const attendance = require('./lib/attendance');
+const clockSessions = new Map();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -39,6 +41,7 @@ async function initDB() {
     const empty = !data.parts.length && !data.customers.length && !data.stock.length && !data.quotes.length && !data.orders.length;
     if (empty) records.ensureExample(data);
     else records.ensureRates(data);
+    attendance.ensureAttendance(data);
   });
 }
 
@@ -284,10 +287,12 @@ async function withDb(res, fn) {
       await store.withRead(async data => {
         names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
         await fn(data, null);
-      }, data => { records.ensureShape(data); });
+      }, data => { records.ensureShape(data); attendance.ensureAttendance(data); });
     } else {
       await store.withData(async (data, client) => {
         records.ensureShape(data);
+        attendance.ensureAttendance(data);
+        attendance.applyRules(data, attendanceNow());
         data._actor = res.req && res.req.user ? res.req.user.id : null;
         names = new Map((data.users || []).map(user => [user.id, user.full_name || user.username || '']));
         await fn(data, client);
@@ -1225,7 +1230,56 @@ function presentWorks(data, wo) {
   const order = (data.orders || []).find(row => row.id === wo.order_id);
   return records.attachAudit(data, Object.assign({}, wo, customerBits(data, wo.customer_id), {
     order_number: order ? (order.order_number || '') : '',
+    actual_hours: attendance.worksActuals(data, wo.id, attendanceNow()),
   }));
+}
+
+function attendanceNow() {
+  if (process.env.NODE_ENV === 'test' && process.env.ATTENDANCE_NOW) return new Date(process.env.ATTENDANCE_NOW);
+  return new Date();
+}
+
+function actorName(req) {
+  return (req.user && (req.user.full_name || req.user.username)) || 'Admin';
+}
+
+async function withAttendance(res, fn) {
+  await store.withData(async data => {
+    records.ensureShape(data);
+    attendance.ensureAttendance(data);
+    attendance.applyRules(data, attendanceNow());
+    await fn(data);
+  });
+}
+
+function clockEmployee(req) {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) throw records.httpError(401, 'Enter your PIN again');
+  let payload;
+  try { payload = jwt.verify(token, JWT_SECRET); } catch { throw records.httpError(401, 'Enter your PIN again'); }
+  if (!payload || !payload.clock || !payload.jti) throw records.httpError(401, 'Enter your PIN again');
+  const session = clockSessions.get(payload.jti);
+  if (!session || session.employee_id !== payload.employee_id || session.expires < Date.now()) {
+    clockSessions.delete(payload.jti);
+    throw records.httpError(401, 'Enter your PIN again');
+  }
+  return payload;
+}
+
+function issueClockSession(employeeId) {
+  const jti = require('crypto').randomBytes(16).toString('hex');
+  const expires = Date.now() + 90 * 1000;
+  clockSessions.set(jti, { employee_id: employeeId, expires });
+  return jwt.sign({ clock: true, employee_id: employeeId, jti }, JWT_SECRET, { expiresIn: 90 });
+}
+
+function closeClockSession(req) {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return;
+  try {
+    const payload = jwt.verify(token, JWT_SECRET);
+    if (payload && payload.jti) clockSessions.delete(payload.jti);
+  } catch { /* the session is already gone */ }
 }
 
 function presentDocket(data, docket) {
@@ -2290,6 +2344,149 @@ app.get('/api/admin/backup', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
+app.get('/api/clock/employees', async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      res.json((data.employees || []).filter(row => row.active !== false).map(attendance.publicEmployee));
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.post('/api/clock/login', async (req, res) => {
+  try {
+    const employeeId = Number(req.body && req.body.employee_id);
+    const ip = req.ip || '';
+    if (attendance.pinBlocked(employeeId, ip)) return res.status(429).json({ error: 'Too many PIN attempts. Try again later.' });
+    await withAttendance(res, async data => {
+      const employee = (data.employees || []).find(row => row.id === employeeId && row.active !== false);
+      if (!employee || !attendance.checkPin(employee, req.body && req.body.pin)) {
+        attendance.notePinFailure(employeeId, ip);
+        throw records.httpError(401, 'PIN is not correct');
+      }
+      attendance.clearPinFailures(employeeId, ip);
+      res.json({ token: issueClockSession(employee.id), status: attendance.clockStatus(data, employee.id, attendanceNow()) });
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.post('/api/clock/action', async (req, res) => {
+  try {
+    const session = clockEmployee(req);
+    await withAttendance(res, async data => {
+      const body = req.body || {};
+      const now = attendanceNow();
+      if (body.action === 'in') attendance.clockIn(data, session.employee_id, now);
+      else if (body.action === 'out') attendance.clockOut(data, session.employee_id, now, false);
+      else if (body.action === 'break') attendance.startBreak(data, session.employee_id, now);
+      else if (body.action === 'back') attendance.endBreak(data, session.employee_id, now);
+      else if (body.action === 'start') attendance.startJob(data, session.employee_id, body.works_order_id, body.operation_id, now);
+      else if (body.action === 'finish') attendance.finishJob(data, session.employee_id, body.finished_qty, now);
+      else throw records.httpError(400, 'Unknown clock action');
+      closeClockSession(req);
+      res.json({ ok: true });
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.get('/api/employees', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.employees || []).map(attendance.publicEmployee));
+  });
+});
+
+app.post('/api/employees', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveEmployee(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.put('/api/employees/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveEmployee(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
+  });
+});
+
+app.get('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json({ days: data.working_hours, job_cutoff: data.attendance_settings.job_cutoff || '00:00' });
+  });
+});
+
+app.put('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveHours(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.get('/api/attendance/board', authenticate, requireAdmin, async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      res.json({ now: attendanceNow().toISOString(), people: attendance.liveBoard(data, attendanceNow()) });
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.get('/api/attendance/timesheet', authenticate, requireAdmin, async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      const from = String(req.query.from || attendance.melbourneDate(attendanceNow()));
+      const to = String(req.query.to || from);
+      res.json(attendance.timesheet(data, req.query.employee_id, from, to, attendanceNow()));
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.get('/api/attendance/entries', authenticate, requireAdmin, async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      res.json({
+        entries: data.attendance_entries || [],
+        jobs: data.job_timers || [],
+        audit: (data.attendance_audit || []).slice().reverse().slice(0, 100),
+      });
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.post('/api/attendance/entries', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveEntry(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.put('/api/attendance/entries/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveEntry(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
+  });
+});
+
+app.delete('/api/attendance/entries/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    attendance.deleteEntry(data, req.params.id, actorName(req));
+    res.json({ deleted: true });
+  });
+});
+
+app.post('/api/attendance/jobs', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveJob(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.put('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveJob(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
+  });
+});
+
+app.delete('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    attendance.deleteJob(data, req.params.id, actorName(req));
+    res.json({ deleted: true });
+  });
+});
+
+app.get('/clock', (req, res) => res.sendFile(path.join(__dirname, 'public', 'clock.html')));
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
@@ -2297,6 +2494,13 @@ if (require.main === module) {
   ready.then(() => {
     app.listen(PORT, '0.0.0.0', () => console.log('APRP running on port ' + PORT));
     setInterval(() => { pollXeroPayments(); }, 15 * 60 * 1000);
+    setInterval(() => {
+      store.withData(async data => {
+        records.ensureShape(data);
+        attendance.ensureAttendance(data);
+        attendance.applyRules(data, new Date());
+      }).catch(err => console.error('Attendance check failed', err && err.message));
+    }, 60 * 1000);
   }).catch(err => {
     console.error(err);
     process.exit(1);

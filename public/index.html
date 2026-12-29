@@ -40,6 +40,7 @@
         <li data-menu="procurement"><a href="#procurement">Purchase orders</a></li>
         <li data-menu="bills"><a href="#bills">Supplier bills</a></li>
         <li data-menu="production"><a href="#production">Production</a></li>
+        <li data-menu="attendance"><a href="#attendance">Time &amp; attendance</a></li>
         <li data-menu="rates"><a href="#rates">Rates</a></li>
         <li data-menu="company"><a href="#company">Company</a></li>
         <li id="nav-xero" data-menu="xero" class="hidden"><a href="#xero">Xero</a></li>
@@ -356,6 +357,56 @@
             <button type="button" class="btn-secondary" onclick="syncXeroPayments()">Sync payments now</button>
           </div>
         </div>
+      </section>
+      <section id="attendance" class="section hidden">
+        <h1>Time &amp; attendance</h1>
+        <p class="hint">Times are Australia/Melbourne. The shop floor clock is at <a href="/clock">/clock</a>.</p>
+        <div id="attendance-board"></div>
+        <h2>Employees</h2>
+        <div id="attendance-employees"></div>
+        <div class="form-box">
+          <label class="field"><span>Name</span><input id="att-emp-name" autocomplete="off"></label>
+          <label class="field"><span>4-digit PIN</span><input id="att-emp-pin" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+          <label class="field"><span>Active</span><input id="att-emp-active" type="checkbox" checked></label>
+          <input type="hidden" id="att-emp-id">
+          <button type="button" onclick="saveAttendanceEmployee()">Save employee</button>
+        </div>
+        <h2>Working hours</h2>
+        <div id="attendance-hours"></div>
+        <label class="field"><span>Forgotten job cut-off</span><input id="att-cutoff" type="time" value="00:00"></label>
+        <button type="button" onclick="saveAttendanceHours()">Save working hours</button>
+        <h2>Timesheet</h2>
+        <div class="inline-row">
+          <label class="field"><span>Employee</span><select id="att-sheet-employee"></select></label>
+          <label class="field"><span>From</span><input id="att-sheet-from" type="date"></label>
+          <label class="field"><span>To</span><input id="att-sheet-to" type="date"></label>
+          <button type="button" onclick="loadAttendanceTimesheet()">Show timesheet</button>
+        </div>
+        <div id="attendance-timesheet"></div>
+        <h2>Entries</h2>
+        <div id="attendance-entries"></div>
+        <div class="form-box">
+          <h3>Add or edit attendance</h3>
+          <input type="hidden" id="att-entry-id">
+          <label class="field"><span>Employee</span><select id="att-entry-employee"></select></label>
+          <label class="field"><span>Kind</span><select id="att-entry-kind"><option value="work">Attendance</option><option value="break">Break</option></select></label>
+          <label class="field"><span>Start</span><input id="att-entry-start" type="datetime-local"></label>
+          <label class="field"><span>End</span><input id="att-entry-end" type="datetime-local"></label>
+          <button type="button" onclick="saveAttendanceEntry()">Save entry</button>
+        </div>
+        <div class="form-box">
+          <h3>Add or edit job</h3>
+          <input type="hidden" id="att-job-id">
+          <label class="field"><span>Employee</span><select id="att-job-employee"></select></label>
+          <label class="field"><span>Works order id</span><input id="att-job-wo" type="number"></label>
+          <label class="field"><span>Operation id</span><input id="att-job-op" type="number"></label>
+          <label class="field"><span>Start</span><input id="att-job-start" type="datetime-local"></label>
+          <label class="field"><span>End</span><input id="att-job-end" type="datetime-local"></label>
+          <label class="field"><span>Finished quantity</span><input id="att-job-qty" type="number" step="any"></label>
+          <button type="button" onclick="saveAttendanceJob()">Save job</button>
+        </div>
+        <h2>Audit</h2>
+        <div id="attendance-audit"></div>
       </section>
       <section id="users" class="section hidden">
         <h1>Users</h1>
