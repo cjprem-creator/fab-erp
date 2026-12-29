@@ -1,0 +1,147 @@
+(function () {
+  const names = document.getElementById('clock-names');
+  const pinBox = document.getElementById('clock-pin');
+  const actions = document.getElementById('clock-actions');
+  const error = document.getElementById('clock-error');
+  const nowLabel = document.getElementById('clock-now');
+  let employee = null;
+  let pin = '';
+  let token = '';
+  let status = null;
+
+  function show(which) {
+    names.classList.toggle('hidden', which !== 'names');
+    pinBox.classList.toggle('hidden', which !== 'pin');
+    actions.classList.toggle('hidden', which !== 'actions');
+  }
+
+  function setError(message) {
+    error.textContent = message || '';
+  }
+
+  function tick() {
+    nowLabel.textContent = new Intl.DateTimeFormat('en-AU', {
+      timeZone: 'Australia/Melbourne',
+      weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date());
+  }
+
+  async function loadNames() {
+    const res = await fetch('/api/clock/employees');
+    const rows = await res.json();
+    names.innerHTML = '<div class="name-grid">' + (rows || []).map(row =>
+      '<button type="button" data-id="' + row.id + '">' + escapeHtml(row.name) + '</button>'
+    ).join('') + '</div>' || '<p>No employees yet.</p>';
+    if (!(rows || []).length) names.innerHTML = '<p>No employees yet.</p>';
+    show('names');
+  }
+
+  function escapeHtml(value) {
+    return String(value || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  function renderPin() {
+    document.getElementById('clock-pin-dots').textContent = '•'.repeat(pin.length);
+  }
+
+  function fillJobs() {
+    const wo = document.getElementById('clock-wo');
+    const op = document.getElementById('clock-op');
+    const works = (status && status.works) || [];
+    wo.innerHTML = works.map(row => '<option value="' + row.id + '">' + escapeHtml(row.number + ' ' + (row.part_number || '')) + '</option>').join('');
+    const chosen = works.find(row => String(row.id) === wo.value) || works[0];
+    op.innerHTML = chosen ? (chosen.operations || []).map(row => '<option value="' + row.id + '">' + escapeHtml(row.description || 'Operation') + '</option>').join('') : '';
+  }
+
+  function renderActions() {
+    document.getElementById('clock-action-who').textContent = employee.name;
+    const state = status.state === 'in' ? 'Clocked in' : status.state === 'break' ? 'On break' : 'Clocked out';
+    const job = status.job ? (' Job: ' + status.job.works_number + ' · ' + status.job.operation + (status.job.paused ? ' (paused)' : '')) : '';
+    document.getElementById('clock-state').textContent = state + job;
+    fillJobs();
+    show('actions');
+  }
+
+  async function login() {
+    setError('');
+    const res = await fetch('/api/clock/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employee_id: employee.id, pin }),
+    });
+    const data = await res.json();
+    pin = '';
+    renderPin();
+    if (!res.ok) {
+      setError(data.error || 'PIN is not correct');
+      return;
+    }
+    token = data.token;
+    status = data.status;
+    renderActions();
+  }
+
+  async function act(action) {
+    setError('');
+    const body = { action };
+    if (action === 'start') {
+      body.works_order_id = Number(document.getElementById('clock-wo').value);
+      body.operation_id = Number(document.getElementById('clock-op').value);
+    }
+    if (action === 'finish') body.finished_qty = document.getElementById('clock-qty').value;
+    const res = await fetch('/api/clock/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    token = '';
+    status = null;
+    if (!res.ok) setError(data.error || 'Could not save that');
+    employee = null;
+    await loadNames();
+  }
+
+  names.addEventListener('click', event => {
+    const button = event.target.closest('button[data-id]');
+    if (!button) return;
+    employee = { id: Number(button.dataset.id), name: button.textContent };
+    pin = '';
+    document.getElementById('clock-who').textContent = employee.name;
+    renderPin();
+    setError('');
+    show('pin');
+  });
+
+  const pad = document.getElementById('clock-pad');
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'OK'].forEach(label => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      if (label === 'Clear') pin = '';
+      else if (label === 'OK') { if (pin.length === 4) login(); }
+      else if (pin.length < 4) pin += label;
+      renderPin();
+      if (pin.length === 4 && label !== 'OK') login();
+    });
+    pad.appendChild(button);
+  });
+
+  document.getElementById('clock-cancel').addEventListener('click', () => {
+    employee = null;
+    pin = '';
+    loadNames();
+  });
+
+  document.getElementById('clock-wo').addEventListener('change', fillJobs);
+  actions.addEventListener('click', event => {
+    const button = event.target.closest('button[data-clock]');
+    if (button) act(button.dataset.clock);
+  });
+
+  tick();
+  setInterval(tick, 30000);
+  loadNames().catch(() => setError('Could not load names'));
+})();

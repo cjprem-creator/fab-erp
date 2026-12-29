@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Time clock</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="clock.css">
+</head>
+<body>
+  <main id="clock-app">
+    <h1>Time clock</h1>
+    <p id="clock-now" class="clock-now"></p>
+    <p id="clock-error" class="clock-error" role="alert"></p>
+    <section id="clock-names"></section>
+    <section id="clock-pin" class="hidden">
+      <h2 id="clock-who"></h2>
+      <p>Enter your 4-digit PIN</p>
+      <div id="clock-pin-dots" class="pin-dots" aria-live="polite"></div>
+      <div class="pin-pad" id="clock-pad"></div>
+      <button type="button" class="clock-back" id="clock-cancel">Back</button>
+    </section>
+    <section id="clock-actions" class="hidden">
+      <h2 id="clock-action-who"></h2>
+      <p id="clock-state"></p>
+      <div class="clock-buttons">
+        <button type="button" data-clock="in">Clock in</button>
+        <button type="button" data-clock="out">Clock out</button>
+        <button type="button" data-clock="break">Clock out for break</button>
+        <button type="button" data-clock="back">Clock back on</button>
+      </div>
+      <div id="clock-job" class="clock-job">
+        <label>Works order
+          <select id="clock-wo"></select>
+        </label>
+        <label>Operation
+          <select id="clock-op"></select>
+        </label>
+        <label>Finished quantity
+          <input id="clock-qty" type="number" step="any" min="0" inputmode="decimal">
+        </label>
+        <button type="button" data-clock="start">Start job</button>
+        <button type="button" data-clock="finish">Finish job</button>
+      </div>
+    </section>
+  </main>
+  <script src="clock.js"></script>
+</body>
+</html>

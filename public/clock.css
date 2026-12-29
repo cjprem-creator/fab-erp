@@ -1,0 +1,20 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; }
+#clock-app { max-width: 720px; margin: 0 auto; padding: 1.25rem; }
+h1, h2 { margin: 0 0 0.75rem; }
+.clock-now { font-size: 1.4rem; margin: 0 0 1rem; }
+.clock-error { color: #fecaca; min-height: 1.4rem; }
+.hidden { display: none; }
+.name-grid, .clock-buttons, .pin-pad { display: grid; gap: 0.75rem; }
+.name-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+button, select, input { font: inherit; }
+.name-grid button, .clock-buttons button, .clock-job button, .pin-pad button, .clock-back {
+  min-height: 72px; border: 0; border-radius: 12px; background: #1d4ed8; color: white; font-size: 1.25rem; padding: 0.75rem;
+}
+.clock-buttons { grid-template-columns: 1fr 1fr; margin: 1rem 0; }
+.pin-pad { grid-template-columns: repeat(3, 1fr); margin-top: 1rem; }
+.pin-dots { font-size: 2rem; letter-spacing: 0.4rem; min-height: 2.4rem; }
+.clock-job { display: grid; gap: 0.75rem; background: #1e293b; padding: 1rem; border-radius: 12px; }
+.clock-job label { display: grid; gap: 0.35rem; }
+.clock-job select, .clock-job input { min-height: 52px; font-size: 1.15rem; padding: 0.4rem; }
+.clock-back { width: 100%; margin-top: 1rem; background: #334155; }
