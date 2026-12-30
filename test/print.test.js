@@ -172,3 +172,77 @@ test('email uses the role address and a Gmail compose link', () => {
   assert.equal(Print.fileName('SO03930'), 'SO03930.pdf');
   assert.equal(Print.fileName('PO-123'), 'PO-123.pdf');
 });
+
+test('a purchase order email appends the delivery note after the current body', () => {
+  const note = [
+    'Note the due date, and if you cannot deliver on the specified date, please contact us asap.',
+    '',
+    'All deliveries to-',
+    'Tubes and Sections - Factory 5.',
+    'Plates and Sheets - Factory 2.',
+    'Load on passenger side and reverse into the driveway.',
+    'Please note we take deliveries, between 6:30AM and 2:30 PM Monday to Thursday and until 12:00 PM on Fridays.',
+    '',
+    'We genuinely thank you for your continued support!',
+  ].join('\n');
+  const po = Print.emailDraft({
+    kind: 'po',
+    number: 'PO03800',
+    contactName: 'Lee Sales',
+    total: 'AUD 2,200.00',
+    to: 'lee@steel.example',
+  });
+  assert.equal(po.subject, 'Purchase order PO03800 - Aston Precision');
+  assert.equal(po.body, [
+    'Hello Lee,',
+    '',
+    'Please find purchase order PO03800 attached.',
+    'The total including GST is AUD 2,200.00.',
+    'The PDF is attached.',
+    '',
+    note,
+  ].join('\n'));
+  assert.match(po.url, /body=/);
+  assert.equal(new URL(po.url).searchParams.get('body'), po.body);
+
+  const unnamed = Print.emailDraft({ kind: 'po', number: 'PO03801', to: 'office@steel.example' });
+  assert.equal(unnamed.body, [
+    'Hello,',
+    '',
+    'Please find purchase order PO03801 attached.',
+    'The PDF is attached.',
+    '',
+    note,
+  ].join('\n'));
+
+  const quote = Print.emailDraft({ kind: 'quote', number: 'GRQ190009', contactName: 'Sam Buyer', total: 'AUD 1,100.00', to: 'sam@example.com' });
+  const order = Print.emailDraft({ kind: 'order', number: 'SO03930', contactName: 'Sam Buyer', total: 'AUD 1,100.00', to: 'sam@example.com' });
+  const invoice = Print.emailDraft({ kind: 'invoice', number: 'INV03600', customerPo: 'PO-77', to: 'ada@example.com' });
+  const docket = Print.emailDraft({ kind: 'docket', number: 'DEL03500', contactName: 'Pat Purchasing', to: 'pat@example.com' });
+  [quote, order, invoice, docket].forEach(draft => {
+    assert.doesNotMatch(draft.body, /All deliveries to-/);
+    assert.doesNotMatch(draft.body, /Factory 5/);
+    assert.doesNotMatch(draft.body, /continued support/);
+  });
+  assert.equal(quote.body, [
+    'Hello Sam,',
+    '',
+    'Please find quotation GRQ190009 attached.',
+    'The total including GST is AUD 1,100.00.',
+    'The PDF is attached.',
+  ].join('\n'));
+  assert.equal(order.body, [
+    'Hello Sam,',
+    '',
+    'Please find order confirmation SO03930 attached.',
+    'The total including GST is AUD 1,100.00.',
+    'The PDF is attached.',
+  ].join('\n'));
+  assert.equal(invoice.body, 'Aston Precision PTY LTD has sent you Invoice INV03600 (PO-77).\nWe genuinely thank you for your support!');
+  assert.equal(docket.body, [
+    'Hello Pat,',
+    '',
+    'Please find delivery docket DEL03500 attached.',
+    'The PDF is attached.',
+  ].join('\n'));
+});
