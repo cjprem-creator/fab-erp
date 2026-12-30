@@ -91,7 +91,7 @@ test('backup requires an admin and returns gzipped table counts', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'application/gzip');
   const disposition = res.headers.get('content-disposition') || '';
-  assert.match(disposition, /attachment; filename="aprp-backup-\d{4}-\d{2}-\d{2}-\d{4}\.json\.gz"/);
+  assert.match(disposition, /attachment; filename="faberx-backup-\d{4}-\d{2}-\d{2}-\d{4}\.json\.gz"/);
   const snapshot = JSON.parse(zlib.gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf8'));
   assert.equal(snapshot.format, 'aprp-backup');
   assert.equal(snapshot.format_version, 1);

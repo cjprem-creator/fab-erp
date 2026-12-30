@@ -8,6 +8,15 @@
     return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
 
+  function statusPill(value) {
+    const text = String(value || '');
+    let tone = 'neutral';
+    if (/overdue|cancel|unpaid|not started/i.test(text)) tone = 'bad';
+    else if (/progress|production|partial|ready|sent|dispatch/i.test(text)) tone = 'info';
+    else if (/finish|deliver|paid|received|accept|invoice|confirm/i.test(text)) tone = 'good';
+    return '<span class="pill ' + tone + '">' + esc(text) + '</span>';
+  }
+
   function cellValue(column, row) {
     if (column.value) return column.value(row);
     const raw = row ? row[column.key] : '';
@@ -211,7 +220,10 @@
       return;
     }
     body.innerHTML = rows.map(row => {
-      const cells = columns.map(column => `<td>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`).join('');
+      const cells = columns.map(column => {
+        if (!column.html && column.type === 'status') return `<td>${statusPill(cellValue(column, row))}</td>`;
+        return `<td>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`;
+      }).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
   }

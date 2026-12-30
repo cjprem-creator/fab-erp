@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>APRP</title>
+  <title>Faber-X</title>
   <script>if (new URLSearchParams(location.search).get('embed') === '1') document.documentElement.classList.add('embed');</script>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -11,7 +11,8 @@
 <body>
   <div id="login-screen" class="login-container">
     <form class="login-box" onsubmit="login(); return false;">
-      <h1>APRP</h1>
+      <img src="/img/aston-logo.png" alt="Aston Precision">
+      <h1 class="wordmark">FABER-<span class="x">X</span></h1>
       <p>Metal Fabrication System</p>
       <input type="text" id="username" placeholder="Username" autocomplete="username">
       <input type="password" id="password" placeholder="Password" autocomplete="current-password">
@@ -19,27 +20,35 @@
       <p id="login-message" class="hint"></p>
       <p id="login-error" class="error"></p>
     </form>
+    <p class="app-footer">Developed by ADPOLI Melbourne</p>
   </div>
   <div id="app" class="hidden">
     <nav class="sidebar">
-      <h2>APRP</h2>
+      <div class="sidebar-brand">
+        <img src="/img/aston-logo-light.png" alt="Aston Precision">
+        <h2 class="wordmark">FABER-<span class="x">X</span></h2>
+      </div>
       <p id="signed-in" class="signed-in"></p>
       <ul>
         <li data-menu="dashboard"><a href="#dashboard">Dashboard</a></li>
+        <li class="nav-group" data-group="sales">Sales</li>
         <li data-menu="customers"><a href="#customers">CRM</a></li>
-        <li data-menu="suppliers"><a href="#suppliers">Suppliers</a></li>
+        <li data-menu="quotes"><a href="#quotes">Quotes</a></li>
+        <li data-menu="orders"><a href="#orders">Orders</a></li>
+        <li data-menu="dockets"><a href="#dockets">Delivery dockets</a></li>
+        <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
+        <li class="nav-group" data-group="production">Production</li>
         <li data-menu="parts"><a href="#parts">Parts</a></li>
         <li data-menu="boms"><a href="#boms">BOMs</a></li>
         <li data-menu="routings"><a href="#routings">Routings</a></li>
-        <li data-menu="quotes"><a href="#quotes">Quotes</a></li>
-        <li data-menu="orders"><a href="#orders">Orders</a></li>
         <li data-menu="works"><a href="#works">Works orders</a></li>
-        <li data-menu="dockets"><a href="#dockets">Delivery dockets</a></li>
-        <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
+        <li data-menu="production"><a href="#production">Production</a></li>
+        <li class="nav-group" data-group="purchasing">Purchasing</li>
+        <li data-menu="suppliers"><a href="#suppliers">Suppliers</a></li>
         <li data-menu="stock"><a href="#stock">Stock</a></li>
         <li data-menu="procurement"><a href="#procurement">Purchase orders</a></li>
         <li data-menu="bills"><a href="#bills">Supplier bills</a></li>
-        <li data-menu="production"><a href="#production">Production</a></li>
+        <li class="nav-group" data-group="admin">Admin</li>
         <li data-menu="attendance"><a href="#attendance">Time &amp; attendance</a></li>
         <li data-menu="rates"><a href="#rates">Rates</a></li>
         <li data-menu="company"><a href="#company">Company</a></li>
@@ -100,7 +109,7 @@
           <p id="c-form-error" class="error" role="alert"></p>
           <div class="row-actions">
             <button type="button" id="c-save" onclick="addCustomer()">Save</button>
-            <button type="button" class="btn-secondary" onclick="cancelCustomerForm()">Cancel</button>
+            <button type="button" class="btn-secondary" onclick="cancelCustomerForm()">Back</button>
             <button type="button" id="c-delete" class="btn-danger hidden" onclick="deleteCurrentCustomer()">Delete</button>
           </div>
         </div>
@@ -129,7 +138,7 @@
           <p id="sup-form-error" class="error" role="alert"></p>
           <div class="row-actions">
             <button type="button" id="sup-save" onclick="addSupplier()">Save</button>
-            <button type="button" class="btn-secondary" onclick="cancelSupplierForm()">Cancel</button>
+            <button type="button" class="btn-secondary" onclick="cancelSupplierForm()">Back</button>
             <button type="button" id="sup-delete" class="btn-danger hidden" onclick="deleteCurrentSupplier()">Delete</button>
           </div>
         </div>
@@ -242,7 +251,7 @@
           <div class="row-actions" id="po-form-actions">
             <h2 id="po-form-title" style="margin:0">New purchase order</h2>
             <button type="button" id="po-save" onclick="addPO()">Save</button>
-            <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
+            <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
           </div>
           <div class="po-head">
             <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
@@ -460,7 +469,7 @@
           <p id="user-error" class="error" role="alert"></p>
           <div class="row-actions">
             <button type="button" id="user-save" onclick="saveUser()">Save</button>
-            <button type="button" class="btn-secondary" onclick="cancelUserForm()">Cancel</button>
+            <button type="button" class="btn-secondary" onclick="cancelUserForm()">Back</button>
           </div>
         </div>
       </section>
@@ -475,10 +484,6 @@
           <button type="submit" id="pw-save">Change password</button>
         </form>
       </section>
-    </main>
-  </div>
-  <div id="print-root" class="print-sheet" aria-hidden="true"></div>
-  <div id="pdf-stage" aria-hidden="true"></div>
   <div id="customer-modal" class="modal hidden">
       <div class="modal-backdrop" onclick="closeCustomerModal()"></div>
       <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="customer-modal-title">
@@ -500,7 +505,7 @@
         <div id="qc-drive-preview" class="drive-row"></div>
         <p id="qc-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Cancel</button>
+          <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Back</button>
           <button type="button" id="qc-save" onclick="saveCustomerFromModal()">Save customer</button>
         </div>
       </div>
@@ -510,7 +515,7 @@
       <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
         <div class="row-actions">
           <h2 id="create-modal-title">New record</h2>
-          <button type="button" class="btn-secondary" onclick="closeCreateModal()">Close</button>
+          <button type="button" class="btn-secondary" onclick="closeCreateModal()">Back</button>
         </div>
         <div id="create-body"></div>
       </div>
@@ -520,7 +525,7 @@
       <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="flow-title">
         <div class="row-actions">
           <h2 id="flow-title">Release</h2>
-          <button type="button" class="btn-secondary" onclick="closeFlowModal()">Close</button>
+          <button type="button" class="btn-secondary" onclick="closeFlowModal()">Back</button>
         </div>
         <div id="flow-body"></div>
       </div>
@@ -530,7 +535,7 @@
       <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="convert-modal-title">
         <div class="row-actions">
           <h2 id="convert-modal-title">Convert to order</h2>
-          <button type="button" class="btn-secondary" onclick="closeConvertModal()">Close</button>
+          <button type="button" class="btn-secondary" onclick="closeConvertModal()">Back</button>
         </div>
         <div id="convert-body"></div>
       </div>
@@ -540,7 +545,7 @@
       <div class="modal-panel modal-wide view-panel" role="dialog" aria-modal="true" aria-labelledby="view-modal-title">
         <div class="row-actions">
           <h2 id="view-modal-title">Record</h2>
-          <button type="button" class="btn-secondary" onclick="closeViewModal()">Close</button>
+          <button type="button" class="btn-secondary" onclick="closeViewModal()">Back</button>
         </div>
         <iframe id="view-frame" title="Record" src="about:blank"></iframe>
       </div>
@@ -550,7 +555,7 @@
       <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-labelledby="record-modal-title">
         <div class="row-actions">
           <h2 id="record-modal-title">Edit part</h2>
-          <button type="button" class="btn-secondary" onclick="closeRecordModal()">Close</button>
+          <button type="button" class="btn-secondary" onclick="closeRecordModal()">Back</button>
         </div>
         <p class="hint">Saving changes this part, its BOM and its routing for every quote and order that uses it.</p>
         <div id="record-editor"></div>
@@ -573,11 +578,16 @@
         <label class="field"><span class="field-label">Notes</span><input id="ns-notes" placeholder="Notes"><span class="field-error" id="ns-notes-error"></span></label>
         <p id="ns-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" onclick="closeSupplierModal()">Cancel</button>
+          <button type="button" class="btn-secondary" onclick="closeSupplierModal()">Back</button>
           <button type="button" id="ns-save" onclick="saveSupplierFromModal()">Save supplier</button>
         </div>
       </div>
     </div>
+    </main>
+    <p class="app-footer">Developed by ADPOLI Melbourne</p>
+  </div>
+  <div id="print-root" class="print-sheet" aria-hidden="true"></div>
+  <div id="pdf-stage" aria-hidden="true"></div>
   <script src="customer-validation.js"></script>
   <script src="costing.js"></script>
   <script src="typeahead.js"></script>

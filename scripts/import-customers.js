@@ -195,7 +195,7 @@ async function main() {
   const csvPath = arg('--csv', path.join(__dirname, 'customers-cj-list.csv'));
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
-    console.error('Set DATABASE_URL to the APRP database. Dry-run is the default. Pass --apply to write.');
+    console.error('Set DATABASE_URL to the Faber-X database. Dry-run is the default. Pass --apply to write.');
     process.exit(1);
   }
   const csvRows = parseCsv(fs.readFileSync(csvPath, 'utf8'));
