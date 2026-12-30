@@ -247,6 +247,18 @@
     po: 'Purchase order',
   };
 
+  const PO_DELIVERY_NOTE = [
+    'Note the due date, and if you cannot deliver on the specified date, please contact us asap.',
+    '',
+    'All deliveries to-',
+    'Tubes and Sections - Factory 5.',
+    'Plates and Sheets - Factory 2.',
+    'Load on passenger side and reverse into the driveway.',
+    'Please note we take deliveries, between 6:30AM and 2:30 PM Monday to Thursday and until 12:00 PM on Fridays.',
+    '',
+    'We genuinely thank you for your continued support!',
+  ].join('\n');
+
   function emailDraft(options) {
     const opts = options || {};
     const label = MAIL_LABELS[opts.kind] || 'Document';
@@ -265,6 +277,7 @@
       if (opts.total) lines.push('The total including GST is ' + opts.total + '.');
       lines.push('The PDF is attached.');
       body = lines.join('\n');
+      if (opts.kind === 'po') body += '\n\n' + PO_DELIVERY_NOTE;
     }
     const params = new URLSearchParams();
     params.set('view', 'cm');
