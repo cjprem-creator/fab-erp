@@ -7,7 +7,8 @@ process.env.JWT_SECRET = 'pickup-test-secret';
 process.env.NODE_ENV = 'test';
 process.env.RESET_DB = '1';
 
-const { app, ready } = require('../server');
+const { app, ready, store, setDriveIo } = require('../server');
+const xero = require('../lib/xero');
 
 let base;
 let server;
@@ -179,6 +180,68 @@ test('the Google Drive callback rejects a missing or wrong state', async () => {
   assert.equal(missing.status, 400);
   const wrong = await fetch(base + '/api/google-drive/callback?code=abc&state=not-the-state');
   assert.equal(wrong.status, 400);
+});
+
+test('pickup photos upload once per name and stay off the docket record', async () => {
+  const docket = await makeDocket();
+  const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Photo iPad' });
+  const token = unlocked.data.token;
+  const files = [];
+  let uploads = 0;
+  setDriveIo({
+    fetch: async (url, options) => {
+      const href = String(url);
+      if (href.includes('oauth2.googleapis.com/token')) {
+        return { ok: true, json: async () => ({ access_token: 'drive-token' }) };
+      }
+      if (options && options.method === 'POST' && href.includes('/upload/')) {
+        uploads += 1;
+        const body = Buffer.isBuffer(options.body) ? options.body.toString('latin1') : String(options.body || '');
+        const name = (body.match(/"name":"([^"]+)"/) || [])[1];
+        const created = { id: 'file-' + uploads, name };
+        files.push(created);
+        return { ok: true, json: async () => created };
+      }
+      if (href.includes('/drive/v3/files?')) {
+        const query = decodeURIComponent(href);
+        const name = (query.match(/name = '([^']+)'/) || [])[1];
+        return { ok: true, json: async () => ({ files: files.filter(file => file.name === name) }) };
+      }
+      return { ok: false, json: async () => ({ error: { message: 'unexpected ' + href } }) };
+    },
+  });
+  await store.withData(async data => {
+    data.google_drive = Object.assign({}, data.google_drive, {
+      refresh_token_enc: xero.encrypt('refresh-token'),
+      folder_id: 'folder-proof',
+      folder_url: 'https://drive.google.com/drive/folders/folder-proof',
+    });
+  });
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const first = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 1, photo: jpeg }, token);
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.equal(first.data.name, docket.number + '-1.jpg');
+  const retry = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 1, photo: jpeg }, token);
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(retry.data.existed, true);
+  assert.equal(uploads, 1);
+  const second = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 2, photo: jpeg }, token);
+  assert.equal(second.status, 200, JSON.stringify(second.data));
+  assert.equal(second.data.name, docket.number + '-2.jpg');
+  assert.equal(uploads, 2);
+  const denied = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 1, photo: jpeg });
+  assert.equal(denied.status, 401);
+  const signed = await api('POST', '/api/pickup/dockets/' + docket.id + '/sign', {
+    collector_name: 'Alex Collector',
+    signature: inkPng(),
+  }, token);
+  assert.equal(signed.status, 200, JSON.stringify(signed.data));
+  const detail = await api('GET', '/api/delivery-dockets/' + docket.id, null, adminToken);
+  assert.equal(Object.hasOwn(detail.data, 'photo_drive_url'), false);
+  assert.equal(Object.hasOwn(detail.data, 'photo_drive_id'), false);
+  const late = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 3, photo: jpeg }, token);
+  assert.equal(late.status, 404);
+  setDriveIo();
 });
 
 test('a revoked pickup device cannot list dockets', async () => {

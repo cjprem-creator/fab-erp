@@ -5535,7 +5535,7 @@ function renderDocketDetail() {
       <p>Customer name ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_name || '—') : '—'}</p>
       <p>SO number ${docket.order_id ? recordAnchor('order', docket.order_id, docket.order_number || 'Order') : '—'}</p>
     </div>
-    ${docket.signed ? `<div class="record-card pickup-proof"><h2>Pickup proof</h2><div class="pickup-proof-grid"><div>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}</div><div><p>Collector ${esc(docket.collector_name || '—')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p>${docket.photo_drive_url ? `<p><a class="drive-link" href="${esc(docket.photo_drive_url)}" target="_blank" rel="noopener">Proof of delivery photo</a></p>` : ''}</div></div></div>` : ''}
+    ${docket.signed ? `<div class="record-card pickup-proof"><h2>Pickup proof</h2><div class="pickup-proof-grid"><div>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}</div><div><p>Collector ${esc(docket.collector_name || '—')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p></div></div></div>` : ''}
     <div class="inline-row">
       <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>

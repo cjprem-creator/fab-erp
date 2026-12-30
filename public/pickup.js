@@ -1,6 +1,6 @@
 (function () {
   const TOKEN_KEY = 'faberx-pickup-token';
-  const state = { token: localStorage.getItem(TOKEN_KEY) || '', dockets: [], current: null, photo: '', drive: false, drawing: false, ink: false };
+  const state = { token: localStorage.getItem(TOKEN_KEY) || '', dockets: [], current: null, photos: [], drive: false, drawing: false, ink: false };
 
   const $ = id => document.getElementById(id);
   const errorEl = $('pickup-error');
@@ -125,7 +125,8 @@
 
   async function openDocket(id) {
     state.current = await api('/api/pickup/dockets/' + id);
-    state.photo = '';
+    state.photos = [];
+    renderThumbs();
     $('pickup-docket-title').textContent = state.current.number;
     $('pickup-docket-meta').textContent = [state.current.customer_name, state.current.order_number].filter(Boolean).join(' · ');
     $('pickup-lines').innerHTML = (state.current.lines || []).map(line => `<li><span><strong>${escapeHtml(line.part_number)}</strong> ${escapeHtml(line.part_name)}</span><span class="line-qty">${escapeHtml(line.quantity)} ${escapeHtml(line.unit)}</span></li>`).join('');
@@ -156,19 +157,36 @@
     });
   }
 
+  function renderThumbs() {
+    $('pickup-thumbs').innerHTML = state.photos.map((photo, index) => `<div class="thumb"><img src="${photo.data}" alt="Photo ${index + 1}"><button type="button" data-remove="${index}" aria-label="Remove photo ${index + 1}">×</button></div>`).join('');
+    $('pickup-photo-btn').classList.toggle('hidden', !state.drive || state.photos.length >= 10);
+    $('pickup-photo-status').textContent = state.photos.length ? (state.photos.length + ' photo' + (state.photos.length === 1 ? '' : 's')) : '';
+  }
+
+  async function uploadPhotos() {
+    for (let i = 0; i < state.photos.length; i++) {
+      const photo = state.photos[i];
+      if (photo.uploaded) continue;
+      await api('/api/pickup/dockets/' + state.current.id + '/photos', {
+        method: 'POST',
+        body: JSON.stringify({ index: i + 1, photo: photo.data }),
+      });
+      photo.uploaded = true;
+    }
+  }
+
   async function confirmSign(skipPhoto) {
     setError('');
     const name = $('pickup-collector').value.trim();
     if (!name) { setError('Enter the collector name'); return; }
     if (!state.ink) { setError('Draw a signature before confirming'); return; }
-    const payload = {
-      collector_name: name,
-      signature: canvas().toDataURL('image/png'),
-    };
-    if (state.photo && !skipPhoto) payload.photo = state.photo;
     try {
       $('pickup-confirm').disabled = true;
-      await api('/api/pickup/dockets/' + state.current.id + '/sign', { method: 'POST', body: JSON.stringify(payload) });
+      if (!skipPhoto && state.photos.length) await uploadPhotos();
+      await api('/api/pickup/dockets/' + state.current.id + '/sign', {
+        method: 'POST',
+        body: JSON.stringify({ collector_name: name, signature: canvas().toDataURL('image/png') }),
+      });
       setOk(state.current.number + ' signed and marked delivered');
       await loadList();
     } catch (err) {
@@ -210,12 +228,20 @@
   $('pickup-photo-retry').addEventListener('click', () => confirmSign(false));
   $('pickup-photo-skip').addEventListener('click', () => confirmSign(true));
   $('pickup-photo-btn').addEventListener('click', () => $('pickup-photo').click());
+  $('pickup-thumbs').addEventListener('click', event => {
+    const button = event.target.closest('[data-remove]');
+    if (!button) return;
+    state.photos.splice(Number(button.dataset.remove), 1);
+    renderThumbs();
+  });
   $('pickup-photo').addEventListener('change', async () => {
     const file = $('pickup-photo').files && $('pickup-photo').files[0];
+    $('pickup-photo').value = '';
     if (!file) return;
+    if (state.photos.length >= 10) { setError('You can add up to 10 photos'); return; }
     try {
-      state.photo = await compressPhoto(file);
-      $('pickup-photo-status').textContent = 'Photo ready';
+      state.photos.push({ data: await compressPhoto(file), uploaded: false });
+      renderThumbs();
       $('pickup-photo-fail').classList.add('hidden');
     } catch (err) { setError(err.message); }
   });

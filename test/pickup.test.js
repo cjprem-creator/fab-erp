@@ -100,6 +100,10 @@ test('pickup page is a standalone touch layout', () => {
   const js = require('fs').readFileSync(require('path').join(__dirname, '../public/pickup.js'), 'utf8');
   assert.match(html, /apple-mobile-web-app-capable/);
   assert.match(html, /pickup-canvas/);
+  assert.match(html, /pickup-thumbs/);
+  assert.match(js, /\/photos/);
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.equal(app.includes('Proof of delivery photo'), false);
   assert.match(js, /faberx-pickup-token/);
   assert.equal(js.includes('admin123'), false);
 });
