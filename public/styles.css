@@ -340,13 +340,50 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   button.btn-danger:hover { background: #FBDCDC; }
   button.linkish { background: none; border: 0; padding: 0; }
   .card, .record-page, .editor, .form-box, .po-editor, .floor-quote, .columns-menu, .modal-panel, .table-scroll { background: #F4FAF8; border: 1px solid #B5D1CB; box-shadow: 0 1px 3px rgba(14,52,56,.08); border-radius: 14px; }
-  .table-scroll { padding: 4px 6px 2px; margin-top: 12px; overflow-x: auto; overflow-y: hidden; }
-  thead th { background: #F4FAF8; }
-  thead.is-stuck { position: relative; z-index: 4; }
-  thead.is-stuck th { background: #F4FAF8; box-shadow: 0 1px 0 #B5D1CB; }
+  .table-scroll { padding: 4px 6px 2px; margin-top: 12px; overflow: visible; }
+  .table-scroll.is-wide { overflow: auto; max-height: calc(100vh - var(--table-stick-top, 0px) - 16px); }
+  .table-scroll thead,
+  .table-scroll thead tr,
+  .table-scroll thead th { background: #FFCD00; }
+  .table-scroll thead th {
+    position: sticky;
+    top: var(--table-stick-top, var(--app-header-h, 96px));
+    z-index: 5;
+    color: #0E3438;
+    border-bottom: 1px solid #C9A000;
+    background: #FFCD00;
+    background-clip: padding-box;
+  }
+  .table-scroll thead tr.filters,
+  .table-scroll thead tr.filters th { background: #FFF1B8; }
+  .table-scroll thead tr.filters th {
+    top: calc(var(--table-stick-top, var(--app-header-h, 96px)) + var(--table-head-h, 34px));
+    z-index: 3;
+    color: #0E3438;
+    border-bottom: 1px solid #C9A000;
+  }
+  .table-scroll.is-wide thead th { top: 0; }
+  .table-scroll.is-wide thead tr.filters th { top: var(--table-head-h, 34px); }
+  @media screen {
+    table.list-table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+    table.list-table th, table.list-table td { padding: 8px 7px; font-size: 13px; line-height: 1.35; min-width: 0; }
+    table.list-table thead tr:first-child th { white-space: normal; overflow: visible; text-overflow: clip; font-size: 12px; }
+    table.list-table tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    table.list-table tbody td a, table.list-table tbody td .pill, table.list-table tbody td .tag { max-width: 100%; }
+    table.list-table th.col-flex, table.list-table td.col-flex { width: auto; }
+    table.list-table tr.filters th { overflow: hidden; padding: 6px 6px 8px; }
+    table.list-table tr.filters input, table.list-table tr.filters select { width: 100%; min-width: 0; max-width: 100%; padding: 4px 5px; font-size: 12px; }
+    table.list-table .date-filter { min-width: 0; gap: 3px; }
+    table.list-table .date-filter input[type="date"] { width: 100%; min-width: 0; max-width: 100%; font-size: 11px; padding: 2px 1px; }
+    table.list-table .date-filter input[type="date"]::-webkit-calendar-picker-indicator { margin: 0; padding: 0; width: 0.9rem; height: 0.9rem; }
+    #floor-works.list-table { font-size: 13px; }
+    #floor-works.list-table td.desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  thead th { background: #FFCD00; color: #0E3438; }
+  thead tr.filters th { background: #FFF1B8; color: #0E3438; }
   .table-scroll table, .record-page table, .editor table, .card table { box-shadow: none; border: 0; background: transparent; margin-top: 0; border-radius: 0; }
   table { box-shadow: none; overflow: visible; }
-  th { background: transparent; color: #4F6B6A; font-weight: 550; font-size: 12px; padding: 10px 12px; border-bottom: 1px solid #B5D1CB; border-left: 0; border-right: 0; white-space: nowrap; }
+  th { background: #FFCD00; color: #0E3438; font-weight: 650; font-size: 12px; padding: 10px 12px; border-bottom: 1px solid #C9A000; border-left: 0; border-right: 0; white-space: nowrap; }
   .form-box > button, .form-box .row-actions { justify-self: start; }
   .form-box > button { width: auto; }
   td { padding: 11px 12px; border-bottom: 1px solid #DCEBE7; border-left: 0; border-right: 0; vertical-align: middle; }

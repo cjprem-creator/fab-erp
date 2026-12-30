@@ -206,6 +206,57 @@
     }
   }
 
+  function columnKind(column) {
+    const key = String((column && column.key) || '');
+    if (!column) return 'flex';
+    if (column.type === 'status' || key === 'status' || key === 'xero' || key === 'po_attached') return 'status';
+    if (column.type === 'date' || key === 'due' || key === 'created' || key === 'date' || /(?:^|_)(?:date|due|created)$/.test(key)) return 'date';
+    if (column.type === 'number' || /(?:^|_)(?:qty|quantity|lines|line_no|packages|revision|cost|price|total|gst|subtotal)$/.test(key) || key === 'lines') return 'num';
+    if (key === 'actions') return 'fit';
+    if (key === 'phone') return 'phone';
+    if (key === 'sku' || key === 'bom' || key === 'routing' || key === 'code') return 'code';
+    if (key === 'part_number' || key === 'description' || key === 'part_name') return 'flex';
+    if (key === 'number' || key === 'order' || key === 'quote' || key === 'abn' || /(?:^|_)number$/.test(key)) return 'id';
+    return 'flex';
+  }
+
+  const FIT_WIDTH = { id: 120, code: 176, phone: 112, date: 106, num: 114, status: 124, fit: 92, due: 168 };
+  const FIT_MIN = { id: 84, code: 148, phone: 100, date: 86, num: 104, status: 100, fit: 80, due: 168 };
+
+  function fitList(table) {
+    if (!table || typeof window === 'undefined') return;
+    table.classList.add('list-table');
+    const wrap = table.closest('.table-scroll') || table.parentElement;
+    const heads = [...table.querySelectorAll('thead tr:first-child th')];
+    const wrapStyle = wrap ? getComputedStyle(wrap) : null;
+    const avail = wrap ? wrap.clientWidth - parseFloat(wrapStyle.paddingLeft || 0) - parseFloat(wrapStyle.paddingRight || 0) : 0;
+    const kinds = heads.map(th => {
+      const found = [...th.classList].find(name => name.indexOf('col-') === 0);
+      return found ? found.slice(4) : 'flex';
+    });
+    const flexCount = kinds.filter(kind => kind === 'flex').length;
+    function budget(widths) {
+      const fixed = kinds.reduce((sum, kind) => sum + (kind === 'flex' ? 0 : (widths[kind] || 100)), 0);
+      const flexEach = flexCount ? Math.floor((avail - fixed) / flexCount) : 0;
+      return { fixed, flexEach };
+    }
+    let widths = FIT_WIDTH;
+    let plan = budget(widths);
+    if (avail > 0 && avail >= 1100 && ((flexCount && plan.flexEach < 72) || plan.fixed > avail)) {
+      widths = FIT_MIN;
+      plan = budget(widths);
+    }
+    const tight = avail > 0 && (avail < 1100 || plan.fixed + flexCount * 44 > avail);
+    table.style.minWidth = tight ? Math.ceil(plan.fixed + flexCount * 84) + 'px' : '';
+    heads.forEach((th, index) => {
+      const kind = kinds[index];
+      const width = kind === 'flex' ? (tight ? 96 : Math.max(plan.flexEach, 44)) : (widths[kind] || 100);
+      th.style.width = width + 'px';
+      const filter = table.querySelectorAll('tr.filters th')[index];
+      if (filter) filter.style.width = width + 'px';
+    });
+  }
+
   function renderBody(table) {
     const spec = table._list;
     const columns = visibleColumns(spec.columns, spec.settings);
@@ -217,16 +268,20 @@
     }
     if (!rows.length) {
       body.innerHTML = `<tr><td colspan="${Math.max(columns.length, 1)}">None</td></tr>`;
+      fitList(table);
       return;
     }
     body.innerHTML = rows.map(row => {
       const cells = columns.map(column => {
-        if (!column.html && column.type === 'status') return `<td>${statusPill(cellValue(column, row))}</td>`;
-        const align = column.type === 'number' ? ' class="right"' : '';
-        return `<td${align}>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`;
+        const kind = columnKind(column);
+        const align = column.type === 'number' ? ' right' : '';
+        const title = String(cellValue(column, row) == null ? '' : cellValue(column, row));
+        const bodyHtml = !column.html && column.type === 'status' ? statusPill(cellValue(column, row)) : (column.html ? column.html(row) : esc(cellValue(column, row)));
+        return `<td class="col-${kind}${align}" title="${esc(title)}">${bodyHtml}</td>`;
       }).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
+    fitList(table);
   }
 
   function renderHead(table) {
@@ -240,12 +295,12 @@
     }
     head.innerHTML = `<tr>${columns.map(column => {
       const mark = spec.settings.sortKey === column.key ? (spec.settings.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
-      return `<th class="sortable${column.type === 'number' ? ' right' : ''}" data-sort="${esc(column.key)}">${esc(column.label)}${mark}</th>`;
+      return `<th class="sortable col-${columnKind(column)}${column.type === 'number' ? ' right' : ''}" data-sort="${esc(column.key)}">${esc(column.label)}${mark}</th>`;
     }).join('')}</tr><tr class="filters">${columns.map(column => {
       if (column.type === 'date') {
         const from = filters[column.key + ':from'] || '';
         const to = filters[column.key + ':to'] || '';
-        return `<th><div class="date-filter"><input type="date" data-filter="${esc(column.key)}:from" value="${esc(from)}" aria-label="${esc(column.label)} from"><input type="date" data-filter="${esc(column.key)}:to" value="${esc(to)}" aria-label="${esc(column.label)} to"></div></th>`;
+        return `<th class="col-${columnKind(column)}"><div class="date-filter"><input type="date" data-filter="${esc(column.key)}:from" value="${esc(from)}" aria-label="${esc(column.label)} from"><input type="date" data-filter="${esc(column.key)}:to" value="${esc(to)}" aria-label="${esc(column.label)} to"></div></th>`;
       }
       if (column.type === 'status') {
         const current = filters[column.key] || '';
@@ -256,9 +311,9 @@
         });
         if (current) seen.add(current);
         const options = Array.from(seen).sort().map(status => `<option value="${esc(status)}"${status === current ? ' selected' : ''}>${esc(status)}</option>`).join('');
-        return `<th><select data-filter="${esc(column.key)}" aria-label="${esc(column.label)}"><option value="">All</option>${options}</select></th>`;
+        return `<th class="col-${columnKind(column)}"><select data-filter="${esc(column.key)}" aria-label="${esc(column.label)}"><option value="">All</option>${options}</select></th>`;
       }
-      return `<th><input data-filter="${esc(column.key)}" value="${esc(filters[column.key] || '')}" placeholder="Contains" aria-label="${esc(column.label)}"></th>`;
+      return `<th class="col-${columnKind(column)}"><input data-filter="${esc(column.key)}" value="${esc(filters[column.key] || '')}" placeholder="Contains" aria-label="${esc(column.label)}"></th>`;
     }).join('')}</tr>`;
   }
 
@@ -491,8 +546,15 @@
       touched,
     };
     renderToolbar(table);
+    table.classList.add('list-table');
     renderHead(table);
     renderBody(table);
+    if (!fitList.listening && typeof window !== 'undefined') {
+      fitList.listening = true;
+      window.addEventListener('resize', () => {
+        document.querySelectorAll('table.list-table').forEach(fitList);
+      });
+    }
     const viewsReady = Array.isArray(spec.views) ? Promise.resolve(spec.views) : spec.api.list(spec.module);
     viewsReady.then(views => {
       if (!table._list || table._list.module !== spec.module) return;
@@ -662,5 +724,5 @@ if (!table._list.touched) {
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
 
-  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic, statusPill };
+  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic, statusPill, columnKind, fitList };
 });

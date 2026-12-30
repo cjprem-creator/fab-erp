@@ -306,7 +306,7 @@ function syncMenu(sectionId) {
   if (row) row.hidden = !cat || cat === 'dashboard';
   const header = document.querySelector('.app-header');
   if (header) document.documentElement.style.setProperty('--app-header-h', header.offsetHeight + 'px');
-  stickTableHeads();
+  layoutTableScrolls();
 }
 
 function stickyTopFor(table, headerBottom) {
@@ -319,35 +319,31 @@ function stickyTopFor(table, headerBottom) {
     if (!(bar.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
     const rect = bar.getBoundingClientRect();
     if (rect.height < 1) return;
-    if (rect.bottom > top) top = rect.bottom;
+    const stuckBottom = headerBottom + rect.height;
+    if (stuckBottom > top) top = stuckBottom;
   });
   return top;
 }
 
-function stickTableHeads() {
+function layoutTableScrolls() {
   const app = document.getElementById('app');
   const header = document.querySelector('.app-header');
   if (!app || app.classList.contains('hidden') || !header) return;
   const headerBottom = header.getBoundingClientRect().bottom;
-  document.querySelectorAll('#app table').forEach(table => {
+  document.querySelectorAll('#app .table-scroll').forEach(wrap => {
+    const table = wrap.querySelector('table');
+    if (!table || table.offsetParent === null) return;
     const thead = table.tHead;
-    if (!thead) return;
-    const section = table.closest('.section, .modal, .record-page, .editor');
-    if ((section && section.classList.contains('hidden')) || table.offsetParent === null) {
+    if (thead) {
       thead.style.transform = '';
       thead.classList.remove('is-stuck');
-      return;
     }
-    thead.style.transform = '';
-    const stickTop = stickyTopFor(table, headerBottom);
-    const tableRect = table.getBoundingClientRect();
-    const headH = thead.getBoundingClientRect().height;
-    let offset = 0;
-    if (tableRect.bottom > stickTop && tableRect.top < stickTop && tableRect.bottom - headH > stickTop) {
-      offset = stickTop - tableRect.top;
-    }
-    thead.style.transform = offset ? 'translateY(' + offset + 'px)' : '';
-    thead.classList.toggle('is-stuck', offset > 0);
+    const wide = table.scrollWidth > wrap.clientWidth + 1;
+    wrap.classList.toggle('is-wide', wide);
+    const stickTop = wide ? 0 : stickyTopFor(table, headerBottom);
+    wrap.style.setProperty('--table-stick-top', stickTop + 'px');
+    const firstRow = thead && thead.rows[0];
+    wrap.style.setProperty('--table-head-h', (firstRow ? firstRow.getBoundingClientRect().height : 0) + 'px');
   });
 }
 
@@ -360,10 +356,9 @@ function installTableHeadStick() {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      stickTableHeads();
+      layoutTableScrolls();
     });
   };
-  window.addEventListener('scroll', queue, { passive: true });
   window.addEventListener('resize', queue);
   const root = document.getElementById('app') || document.body;
   new MutationObserver(queue).observe(root, { childList: true, subtree: true });
@@ -849,19 +844,21 @@ function paintFloor(data) {
   }
   const table = document.getElementById('floor-works');
   if (!table) return;
+  if (typeof Lists !== 'undefined' && Lists.fitList) Lists.fitList(table);
   const body = table.querySelector('tbody');
   body.innerHTML = (data.works || []).map(row => `<tr class="${row.overdue ? 'overdue' : ''}">
-      <td>${recordAnchor('wo', row.id, row.number || '')}</td>
-      <td>${row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '')}</td>
-      <td class="desc">${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
-      <td class="right">${esc(row.quantity)}</td>
-      <td class="right">${esc(row.finished_qty || 0)}</td>
-      <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
-      <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
-      <td>${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
-      <td>${statusPillHtml(row.status)}</td>
-      <td class="due">${row.overdue ? '<span class="pill bad">Overdue</span> ' : ''}${esc(formatDateAU(row.due_date) || '—')}</td>
+      <td class="col-id" title="${esc(row.number || '')}">${recordAnchor('wo', row.id, row.number || '')}</td>
+      <td class="col-id" title="${esc(row.part_number || '')}">${row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '')}</td>
+      <td class="desc col-flex" title="${esc(row.part_name || '')}">${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
+      <td class="col-num right" title="${esc(row.quantity)}">${esc(row.quantity)}</td>
+      <td class="col-num right" title="${esc(row.finished_qty || 0)}">${esc(row.finished_qty || 0)}</td>
+      <td class="col-id" title="${esc(row.customer_number || '')}">${customerPageLink(row.customer_id, row.customer_number)}</td>
+      <td class="col-flex" title="${esc(row.customer_name || '')}">${customerPageLink(row.customer_id, row.customer_name)}</td>
+      <td class="col-id" title="${esc(row.order_number || '')}">${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
+      <td class="col-status" title="${esc(statusLabel(row.status))}">${statusPillHtml(row.status)}</td>
+      <td class="col-due due" title="${esc((row.overdue ? 'Overdue ' : '') + (formatDateAU(row.due_date) || ''))}">${row.overdue ? '<span class="pill bad">Overdue</span> ' : ''}${esc(formatDateAU(row.due_date) || '—')}</td>
     </tr>`).join('') || '<tr><td colspan="10">No open works orders</td></tr>';
+  if (typeof Lists !== 'undefined' && Lists.fitList) Lists.fitList(table);
 }
 
 async function loadFloor() {
