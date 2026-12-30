@@ -201,6 +201,64 @@ test('list columns keep ids, dates, money and statuses fitted and truncate names
   assert.match(css, /table\.list-table tbody td \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
   const lists = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.match(lists, /title="/);
+  assert.equal(lists.includes('FIT_WIDTH'), false);
+});
+
+test('short columns take their content width and leftover goes to long text', () => {
+  const plan = Lists.planColumnWidths([
+    { kind: 'id', need: 74 },
+    { kind: 'id', need: 78 },
+    { kind: 'flex', need: 160 },
+    { kind: 'num', need: 46 },
+    { kind: 'num', need: 48 },
+    { kind: 'id', need: 80 },
+    { kind: 'flex', need: 120 },
+    { kind: 'id', need: 72 },
+    { kind: 'status', need: 96 },
+    { kind: 'due', need: 132 },
+  ], 1280);
+  assert.equal(plan.tight, false);
+  assert.equal(plan.widths.reduce((sum, width) => sum + width, 0), 1280);
+  assert.equal(plan.widths[3], 46);
+  assert.equal(plan.widths[4], 48);
+  assert.equal(plan.widths[0], 74);
+  assert.ok(plan.widths[2] > 280);
+  assert.ok(plan.widths[6] > 240);
+  assert.ok(plan.widths[3] < 70);
+});
+
+test('sku and phone expand to their full content when spare width remains', () => {
+  const plan = Lists.planColumnWidths([
+    { kind: 'flex', need: 180 },
+    { kind: 'code', need: 214 },
+    { kind: 'flex', need: 140 },
+    { kind: 'num', need: 168 },
+    { kind: 'phone', need: 122 },
+  ], 1600);
+  assert.equal(plan.tight, false);
+  assert.equal(plan.widths[1], 214);
+  assert.equal(plan.widths[3], 168);
+  assert.equal(plan.widths[4], 122);
+  assert.ok(plan.widths[0] > 180);
+  assert.equal(plan.widths.reduce((sum, width) => sum + width, 0), 1600);
+});
+
+test('long text shrinks first, then sku and phone, before ids and quantities', () => {
+  const plan = Lists.planColumnWidths([
+    { kind: 'id', need: 74, floor: 52 },
+    { kind: 'code', need: 214, floor: 56 },
+    { kind: 'flex', need: 260, floor: 56 },
+    { kind: 'num', need: 48, floor: 40 },
+    { kind: 'phone', need: 122, floor: 64 },
+    { kind: 'flex', need: 200, floor: 56 },
+  ], 520);
+  assert.equal(plan.widths[0], 74);
+  assert.equal(plan.widths[3], 48);
+  assert.ok(plan.widths[2] <= 80);
+  assert.ok(plan.widths[5] <= 80);
+  assert.ok(plan.widths[1] < 214);
+  assert.ok(plan.widths[4] < 122);
+  assert.equal(plan.widths.reduce((sum, width) => sum + width, 0), 520);
 });
 
 test('list rows are not marked as whole-row open targets', () => {
