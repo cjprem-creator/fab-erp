@@ -25,43 +25,51 @@
     <p class="app-footer">Developed by ADPOLI Melbourne</p>
   </div>
   <div id="app" class="hidden">
-    <nav class="sidebar">
-      <div class="sidebar-brand">
-        <img src="/img/aston-logo-light.png" alt="Aston Precision">
-        <div>
+    <header class="app-header">
+      <div class="top-bar">
+        <div class="top-brand">
+          <img src="/img/aston-logo-light.png" alt="Aston Precision">
           <h2 class="wordmark">FABER-<span class="x">X</span></h2>
-          <p id="signed-in" class="signed-in"></p>
+        </div>
+        <nav class="top-cats" aria-label="Categories">
+          <a href="#dashboard" data-menu="dashboard" data-cat="dashboard">Dashboard</a>
+          <button type="button" data-cat="sales" data-group="sales">Sales</button>
+          <button type="button" data-cat="production" data-group="production">Production</button>
+          <button type="button" data-cat="purchasing" data-group="purchasing">Purchasing</button>
+          <button type="button" data-cat="admin" data-group="admin">Admin</button>
+        </nav>
+        <div class="user-menu">
+          <button type="button" class="user-menu-btn" id="user-menu-btn" aria-expanded="false">
+            <span id="signed-in" class="signed-in"></span>
+          </button>
+          <div class="user-menu-panel hidden" id="user-menu-panel">
+            <a href="#password">Change password</a>
+            <button type="button" id="logout-btn">Logout</button>
+          </div>
         </div>
       </div>
-      <ul>
-        <li data-menu="dashboard"><a href="#dashboard">Dashboard</a></li>
-        <li class="nav-group" data-group="sales">Sales</li>
-        <li data-menu="customers"><a href="#customers">CRM</a></li>
-        <li data-menu="quotes"><a href="#quotes">Quotes</a></li>
-        <li data-menu="orders"><a href="#orders">Orders</a></li>
-        <li data-menu="dockets"><a href="#dockets">Delivery dockets</a></li>
-        <li data-menu="invoices"><a href="#invoices">Invoices</a></li>
-        <li class="nav-group" data-group="production">Production</li>
-        <li data-menu="parts"><a href="#parts">Parts</a></li>
-        <li data-menu="boms"><a href="#boms">BOMs</a></li>
-        <li data-menu="routings"><a href="#routings">Routings</a></li>
-        <li data-menu="works"><a href="#works">Works orders</a></li>
-        <li data-menu="production"><a href="#production">Production</a></li>
-        <li class="nav-group" data-group="purchasing">Purchasing</li>
-        <li data-menu="suppliers"><a href="#suppliers">Suppliers</a></li>
-        <li data-menu="stock"><a href="#stock">Stock</a></li>
-        <li data-menu="procurement"><a href="#procurement">Purchase orders</a></li>
-        <li data-menu="bills"><a href="#bills">Supplier bills</a></li>
-        <li class="nav-group" data-group="admin">Admin</li>
-        <li data-menu="attendance"><a href="#attendance">Time &amp; attendance</a></li>
-        <li data-menu="rates"><a href="#rates">Rates</a></li>
-        <li data-menu="company"><a href="#company">Company</a></li>
-        <li id="nav-xero" data-menu="xero" class="hidden"><a href="#xero">Xero</a></li>
-        <li data-menu="users"><a href="#users">Users</a></li>
-        <li><a href="#password">Change password</a></li>
-        <li><a href="#" onclick="logout(); return false;">Logout</a></li>
-      </ul>
-    </nav>
+      <nav class="page-row" id="page-row" aria-label="Pages">
+        <a href="#customers" data-menu="customers" data-cat="sales">CRM</a>
+        <a href="#quotes" data-menu="quotes" data-cat="sales">Quotes</a>
+        <a href="#orders" data-menu="orders" data-cat="sales">Orders</a>
+        <a href="#dockets" data-menu="dockets" data-cat="sales">Delivery dockets</a>
+        <a href="#invoices" data-menu="invoices" data-cat="sales">Invoices</a>
+        <a href="#parts" data-menu="parts" data-cat="production">Parts</a>
+        <a href="#boms" data-menu="boms" data-cat="production">BOMs</a>
+        <a href="#routings" data-menu="routings" data-cat="production">Routings</a>
+        <a href="#works" data-menu="works" data-cat="production">Works orders</a>
+        <a href="#production" data-menu="production" data-cat="production">Production</a>
+        <a href="#suppliers" data-menu="suppliers" data-cat="purchasing">Suppliers</a>
+        <a href="#stock" data-menu="stock" data-cat="purchasing">Stock</a>
+        <a href="#procurement" data-menu="procurement" data-cat="purchasing">Purchase orders</a>
+        <a href="#bills" data-menu="bills" data-cat="purchasing">Supplier bills</a>
+        <a href="#attendance" data-menu="attendance" data-cat="admin">Time &amp; attendance</a>
+        <a href="#rates" data-menu="rates" data-cat="admin">Rates</a>
+        <a href="#company" data-menu="company" data-cat="admin">Company</a>
+        <a href="#xero" id="nav-xero" data-menu="xero" data-cat="admin" class="hidden">Xero</a>
+        <a href="#users" data-menu="users" data-cat="admin">Users</a>
+      </nav>
+    </header>
     <main class="content">
       <p id="status" class="status"></p>
       <section id="dashboard" class="section">

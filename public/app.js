@@ -201,19 +201,17 @@ function roleLabel(role) {
 function applyRoleNav() {
   const role = currentRole() || 'admin';
   document.body.classList.toggle('role-workshop', role === 'workshop');
-  document.querySelectorAll('.sidebar [data-menu]').forEach(item => {
+  document.querySelectorAll('.app-header [data-menu]').forEach(item => {
     const allowed = MENU_ROLES[item.dataset.menu] || ['admin'];
     item.classList.toggle('hidden', !allowed.includes(role));
+    item.classList.toggle('role-hidden', !allowed.includes(role));
   });
-  document.querySelectorAll('.sidebar [data-group]').forEach(group => {
-    let node = group.nextElementSibling;
-    let any = false;
-    while (node && !node.dataset.group) {
-      if (node.dataset.menu && !node.classList.contains('hidden')) any = true;
-      node = node.nextElementSibling;
-    }
+  document.querySelectorAll('.top-cats [data-group]').forEach(group => {
+    const any = [...document.querySelectorAll('#page-row [data-cat="' + group.dataset.group + '"]')]
+      .some(item => !item.classList.contains('hidden'));
     group.classList.toggle('hidden', !any);
   });
+  syncMenu((location.hash || '#dashboard').replace(/^#/, '').split('/')[0]);
   const who = document.getElementById('signed-in');
   if (who) {
     who.textContent = sessionUser
@@ -290,7 +288,30 @@ let routeHash = '';
 
 function revealSection(id) {
   document.querySelectorAll('.section').forEach(section => section.classList.toggle('hidden', section.id !== id));
-  document.querySelectorAll('.sidebar a').forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + id));
+  syncMenu(id);
+}
+
+function syncMenu(sectionId) {
+  const page = document.querySelector('#page-row [data-menu="' + sectionId + '"]');
+  const cat = sectionId === 'dashboard' ? 'dashboard' : (page && page.dataset.cat) || '';
+  document.querySelectorAll('.top-cats [data-cat]').forEach(item => {
+    item.classList.toggle('active', item.dataset.cat === cat);
+  });
+  document.querySelectorAll('#page-row [data-menu]').forEach(link => {
+    const show = cat && cat !== 'dashboard' && link.dataset.cat === cat && !link.classList.contains('role-hidden');
+    link.hidden = link.dataset.cat !== cat;
+    link.classList.toggle('active', link.dataset.menu === sectionId);
+  });
+  const row = document.getElementById('page-row');
+  if (row) row.hidden = !cat || cat === 'dashboard';
+  const header = document.querySelector('.app-header');
+  if (header) document.documentElement.style.setProperty('--app-header-h', header.offsetHeight + 'px');
+}
+
+function firstVisiblePage(cat) {
+  const link = [...document.querySelectorAll('#page-row [data-cat="' + cat + '"]')]
+    .find(item => !item.classList.contains('hidden'));
+  return link ? link.dataset.menu : '';
 }
 
 function setRecordMode(id, on) {
@@ -6730,6 +6751,37 @@ function melbourneIso(local) {
   }
   return new Date(utc).toISOString();
 }
+
+document.addEventListener('click', event => {
+  const cat = event.target.closest && event.target.closest('.top-cats [data-cat]');
+  if (cat && cat.dataset.cat !== 'dashboard') {
+    event.preventDefault();
+    const first = firstVisiblePage(cat.dataset.cat);
+    if (first) navigate('#' + first);
+    return;
+  }
+  const menuLink = event.target.closest && event.target.closest('.app-header a[href^="#"]');
+  if (menuLink) {
+    event.preventDefault();
+    const panel = document.getElementById('user-menu-panel');
+    if (panel) panel.classList.add('hidden');
+    navigate(menuLink.getAttribute('href'));
+    return;
+  }
+  const userBtn = event.target.closest && event.target.closest('#user-menu-btn');
+  const panel = document.getElementById('user-menu-panel');
+  if (userBtn && panel) {
+    const open = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !open);
+    userBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    return;
+  }
+  if (panel && !event.target.closest('.user-menu')) panel.classList.add('hidden');
+  if (event.target.closest && event.target.closest('#logout-btn')) {
+    if (!confirmLeave()) return;
+    logout();
+  }
+});
 
 installBackButtons();
 applyRoleNav();
