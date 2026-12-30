@@ -167,17 +167,40 @@ test('a saved view that still names the removed Folder column does not break', (
   assert.deepEqual(next.hidden, ['phone']);
 });
 
-test('table headings stick without relying on overflow-y clip', () => {
+test('table headings use native sticky and an opaque heading background', () => {
   const css = require('fs').readFileSync(require('path').join(__dirname, '../public/styles.css'), 'utf8');
   const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
-  assert.equal(css.includes('overflow-y: clip'), false);
-  assert.equal(/thead th \{ position: sticky/.test(css), false);
-  assert.match(app, /function stickTableHeads/);
+  assert.match(css, /\.table-scroll \{[^}]*overflow: visible/);
+  assert.match(css, /\.table-scroll thead th \{[^}]*position: sticky/);
+  assert.match(css, /thead th \{ background: #FFCD00; color: #0E3438; \}/);
+  assert.match(css, /thead tr\.filters th \{ background: #FFF1B8; color: #0E3438; \}/);
+  assert.match(css, /\.table-scroll\.is-wide \{ overflow: auto;/);
+  assert.equal(app.includes('translateY('), false);
+  assert.match(app, /function layoutTableScrolls/);
   assert.match(app, /function stickyTopFor/);
   const typeahead = require('fs').readFileSync(require('path').join(__dirname, '../public/typeahead.js'), 'utf8');
   assert.match(typeahead, /document\.body\.appendChild\(menu\)/);
   assert.equal(app.includes("key: 'folder'"), false);
   assert.match(css, /\.drive-path \{[^}]*overflow-wrap: anywhere/);
+});
+
+test('list columns keep ids, dates, money and statuses fitted and truncate names', () => {
+  assert.equal(Lists.columnKind({ key: 'number' }), 'id');
+  assert.equal(Lists.columnKind({ key: 'customer_number' }), 'id');
+  assert.equal(Lists.columnKind({ key: 'due', type: 'date' }), 'date');
+  assert.equal(Lists.columnKind({ key: 'total', type: 'number' }), 'num');
+  assert.equal(Lists.columnKind({ key: 'status', type: 'status' }), 'status');
+  assert.equal(Lists.columnKind({ key: 'customer_name' }), 'flex');
+  assert.equal(Lists.columnKind({ key: 'description' }), 'flex');
+  assert.equal(Lists.columnKind({ key: 'customer_po' }), 'flex');
+  assert.equal(Lists.columnKind({ key: 'part_number' }), 'flex');
+  assert.equal(Lists.columnKind({ key: 'phone' }), 'phone');
+  assert.equal(Lists.columnKind({ key: 'sku' }), 'code');
+  const css = require('fs').readFileSync(require('path').join(__dirname, '../public/styles.css'), 'utf8');
+  assert.match(css, /table\.list-table \{ width: 100%; max-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; \}/);
+  assert.match(css, /table\.list-table tbody td \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+  const lists = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
+  assert.match(lists, /title="/);
 });
 
 test('list rows are not marked as whole-row open targets', () => {
