@@ -97,7 +97,7 @@
       </section>
       <section id="customers" class="section hidden">
         <h1>Customers</h1>
-        <button type="button" class="btn-primary" onclick="showAddCustomer()">+ Add</button>
+        <button type="button" class="btn-primary" data-edit="customers" onclick="showAddCustomer()">+ Add</button>
         <div class="table-scroll">
           <table id="customers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Status</th><th>ABN</th><th>Contact started</th><th>Next contact</th></tr></thead><tbody></tbody></table>
         </div>
@@ -135,7 +135,7 @@
       </section>
       <section id="suppliers" class="section hidden">
         <h1>Suppliers</h1>
-        <button type="button" class="btn-primary" onclick="showAddSupplier()">+ Add</button>
+        <button type="button" class="btn-primary" data-edit="suppliers" onclick="showAddSupplier()">+ Add</button>
         <div class="table-scroll">
           <table id="suppliers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Default lead time (days)</th><th></th></tr></thead><tbody></tbody></table>
         </div>
@@ -167,7 +167,7 @@
       </section>
       <section id="parts" class="section hidden">
         <h1>Parts</h1>
-        <button type="button" class="btn-primary" onclick="showPartEditor()">+ New part</button>
+        <button type="button" class="btn-primary" data-edit="parts" onclick="showPartEditor()">+ New part</button>
         <div id="part-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="parts-table">
@@ -188,7 +188,7 @@
       </section>
       <section id="quotes" class="section hidden">
         <h1>Quotes</h1>
-        <button type="button" class="btn-primary" id="new-quote-btn" onclick="showNewQuote()">+ New Quote</button>
+        <button type="button" class="btn-primary" id="new-quote-btn" data-edit="quotes" onclick="showNewQuote()">+ New Quote</button>
         <div id="quote-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="quotes-table">
@@ -199,7 +199,7 @@
       </section>
       <section id="orders" class="section hidden">
         <h1>Orders</h1>
-        <button type="button" class="btn-primary" id="new-order" onclick="showNewOrder()">+ New</button>
+        <button type="button" class="btn-primary" id="new-order" data-edit="orders" onclick="showNewOrder()">+ New</button>
         <div id="order-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Lines</th><th>Quote</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
@@ -221,7 +221,7 @@
       </section>
       <section id="invoices" class="section hidden">
         <h1>Invoices</h1>
-        <button class="btn-primary" onclick="showAddInvoice()">+ New</button>
+        <button class="btn-primary" data-edit="invoices" onclick="showAddInvoice()">+ New</button>
         <div id="add-invoice-form" class="hidden form-box">
           <div class="record-top">
             <button type="button" class="btn-secondary" onclick="closeAddInvoice()">Back</button>
@@ -240,7 +240,7 @@
       </section>
       <section id="stock" class="section hidden">
         <h1>Stock</h1>
-        <button class="btn-primary" onclick="showAddStock()">+ Add</button>
+        <button class="btn-primary" data-edit="stock" onclick="showAddStock()">+ Add</button>
         <div id="add-stock-form" class="hidden form-box">
           <div class="record-top">
             <button type="button" class="btn-secondary" onclick="closeAddStock()">Back</button>
@@ -276,7 +276,7 @@
       </section>
       <section id="procurement" class="section hidden">
         <h1>Purchase orders</h1>
-        <button type="button" class="btn-primary" id="new-po" onclick="showAddPO()">+ New PO</button>
+        <button type="button" class="btn-primary" id="new-po" data-edit="procurement" onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden po-editor">
           <div class="row-actions record-top" id="po-form-actions">
             <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
@@ -308,7 +308,7 @@
       </section>
       <section id="production" class="section hidden">
         <h1>Production</h1>
-        <button onclick="showAddMO()">+ New MO</button>
+        <button data-edit="production" onclick="showAddMO()">+ New MO</button>
         <div id="add-mo-form" class="hidden form-box">
           <div class="record-top">
             <button type="button" class="btn-secondary" onclick="closeAddMO()">Back</button>
@@ -501,24 +501,27 @@
         <div class="table-scroll">
           <table id="users-table"><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th></tr></thead><tbody></tbody></table>
         </div>
-        <div id="user-form" class="hidden form-box">
+        <div id="user-form" class="hidden form-box user-form">
           <div class="record-top">
             <button type="button" class="btn-secondary" onclick="cancelUserForm()">Back</button>
             <h2 id="user-form-title">New user</h2>
           </div>
-          <label class="field"><span>Username</span><input id="user-username" autocomplete="off"></label>
-          <label class="field"><span>Full name</span><input id="user-full-name" autocomplete="name"></label>
-          <label class="field"><span>Email</span><input id="user-email" type="email" autocomplete="email"></label>
-          <label class="field"><span>Role</span>
-            <select id="user-role">
-              <option value="office">Office</option>
-              <option value="workshop">Workshop</option>
-              <option value="admin">Admin</option>
-            </select>
-          </label>
-          <label class="field"><span>Active</span><input id="user-active" type="checkbox" checked></label>
-          <label class="field"><span id="user-password-label">Initial password</span><input id="user-password" type="password" autocomplete="new-password"></label>
+          <div class="user-fields">
+            <label class="field"><span>Username</span><input id="user-username" autocomplete="off"></label>
+            <label class="field"><span>Full name</span><input id="user-full-name" autocomplete="name"></label>
+            <label class="field"><span>Email</span><input id="user-email" type="email" autocomplete="email"></label>
+            <label class="field"><span>Role</span>
+              <select id="user-role">
+                <option value="office">Office</option>
+                <option value="workshop">Workshop</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+            <label class="field"><span>Active</span><input id="user-active" type="checkbox" checked></label>
+            <label class="field"><span id="user-password-label">Initial password</span><input id="user-password" type="password" autocomplete="new-password"></label>
+          </div>
           <p class="hint">At least 10 characters. Leave the password blank when editing to keep the current one.</p>
+          <div id="user-permissions" class="user-permissions"></div>
           <p id="user-audit" class="hint audit-note"></p>
           <p id="user-error" class="error" role="alert"></p>
           <div class="row-actions">

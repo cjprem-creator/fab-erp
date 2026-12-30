@@ -15,7 +15,21 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .sidebar { position: fixed; left: 0; top: 0; width: 220px; height: 100vh; background: #1e3a5f; color: white; padding: 1.5rem 1rem; overflow-y: auto; }
 .sidebar h2 { margin-bottom: 0.35rem; font-size: 1.4rem; }
 .signed-in { color: #cbd5e0; font-size: 0.8rem; margin: 0 0.8rem 1rem; }
-.role-workshop .quote-total, .role-workshop #part-net-banner, .role-workshop .money, .role-workshop .office-dashboard { display: none !important; }
+.role-workshop .quote-total, .role-workshop #part-net-banner, .role-workshop .money, .role-workshop .office-dashboard,
+.hide-money .quote-total, .hide-money #part-net-banner, .hide-money .money, .hide-money .office-dashboard { display: none !important; }
+.user-form { max-width: 920px; }
+.user-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem 1rem; }
+.user-permissions { margin-top: 0.4rem; }
+.perm-toolbar { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0.4rem 0 0.8rem; }
+.perm-toolbar label { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; }
+.perm-group { border: 1px solid #B5D1CB; border-radius: 10px; margin: 0 0 0.7rem; overflow: hidden; background: #fff; }
+.perm-group h3 { margin: 0; padding: 0.45rem 0.75rem; background: #E7F3F0; font-size: 0.95rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.perm-group table { width: 100%; border-collapse: collapse; }
+.perm-group th, .perm-group td { padding: 0.35rem 0.75rem; text-align: left; border-top: 1px solid #E7F3F0; font-size: 0.92rem; }
+.perm-group th.tick, .perm-group td.tick { width: 4.5rem; text-align: center; }
+.perm-group input[type="checkbox"] { width: 1rem; height: 1rem; }
+.perm-note { color: #64748b; font-size: 0.82rem; }
+@media (max-width: 700px) { .user-fields { grid-template-columns: 1fr; } }
 .floor-board { margin: 0 0 1.5rem; }
 .floor-quote { margin: 0 0 1rem; padding: 1rem 1.25rem; background: #fff; border-left: 6px solid #1e3a5f; font-size: 1.7rem; line-height: 1.35; }
 .floor-quote p { margin: 0; }
