@@ -306,6 +306,51 @@ function syncMenu(sectionId) {
   if (row) row.hidden = !cat || cat === 'dashboard';
   const header = document.querySelector('.app-header');
   if (header) document.documentElement.style.setProperty('--app-header-h', header.offsetHeight + 'px');
+  stickTableHeads();
+}
+
+function stickTableHeads() {
+  const app = document.getElementById('app');
+  const header = document.querySelector('.app-header');
+  if (!app || app.classList.contains('hidden') || !header) return;
+  const headerBottom = header.getBoundingClientRect().bottom;
+  document.querySelectorAll('#app table').forEach(table => {
+    const thead = table.tHead;
+    if (!thead) return;
+    const section = table.closest('.section, .modal, .record-page, .editor');
+    if ((section && section.classList.contains('hidden')) || table.offsetParent === null) {
+      thead.style.transform = '';
+      thead.classList.remove('is-stuck');
+      return;
+    }
+    thead.style.transform = '';
+    const tableRect = table.getBoundingClientRect();
+    const headH = thead.getBoundingClientRect().height;
+    let offset = 0;
+    if (tableRect.bottom > headerBottom && tableRect.top < headerBottom && tableRect.bottom - headH > headerBottom) {
+      offset = headerBottom - tableRect.top;
+    }
+    thead.style.transform = offset ? 'translateY(' + offset + 'px)' : '';
+    thead.classList.toggle('is-stuck', offset > 0);
+  });
+}
+
+function installTableHeadStick() {
+  if (installTableHeadStick.done) return;
+  installTableHeadStick.done = true;
+  let queued = false;
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      stickTableHeads();
+    });
+  };
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', queue);
+  const root = document.getElementById('app') || document.body;
+  new MutationObserver(queue).observe(root, { childList: true, subtree: true });
 }
 
 function firstVisiblePage(cat) {
@@ -1039,7 +1084,6 @@ async function loadCustomers() {
     { key: 'shipping_postal_code', label: 'Postal Code (Shipping)', value: row => row.shipping_postal_code || '' },
     { key: 'shipping_country', label: 'Country (Shipping)', value: row => row.shipping_country || '' },
     { key: 'shipping_phone', label: 'Address phone (Shipping)', value: row => row.shipping_phone || '' },
-    { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.drive_path || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.drive_path) || '<span class="hint">No folder</span>' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.customers, row => '#customer/' + row.id, views);
 }
@@ -1895,7 +1939,6 @@ function renderPartsTable(views) {
     { key: 'customer_name', label: 'Customer name', value: row => partCustomerField(row, 'name'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'name')) },
     { key: 'bom', label: 'BOM', value: row => row.bom ? row.bom.number : '', html: row => row.bom ? `<a href="#bom/${row.id}">${esc(row.bom.number)}</a>` : '' },
     { key: 'routing', label: 'Routing', value: row => row.routing ? row.routing.number : '', html: row => row.routing ? `<a href="#routing/${row.id}">${esc(row.routing.number)}</a> <span class="hint">${row.routing_minutes || 0} min</span>` : '' },
-    { key: 'folder', label: 'Folder', value: row => ((row.drive_url || '') + ' ' + (row.file_location || '')).trim(), html: row => driveFolderHtml(row.drive_url, row.file_location) || '<span class="hint">No folder</span>' },
     { key: 'cost', label: 'Net cost', type: 'number', value: row => aud(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.parts, row => '#part/' + row.id, views);
@@ -6871,6 +6914,7 @@ document.addEventListener('click', event => {
 });
 
 installBackButtons();
+installTableHeadStick();
 applyRoleNav();
 if (location.hash === '#clock') location.replace('/clock');
 if (token) {

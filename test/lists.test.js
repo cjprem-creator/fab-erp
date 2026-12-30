@@ -115,6 +115,28 @@ test('opened records keep a Back control in the page markup', () => {
   assert.match(html, /closeAddMO\(\)/);
 });
 
+test('a saved view that still names the removed Folder column does not break', () => {
+  const next = Lists.adaptSettings({
+    filters: { folder: 'Drive', name: 'Harbour' },
+    sortKey: 'folder',
+    hidden: ['folder', 'phone'],
+  }, [{ key: 'name' }, { key: 'phone' }]);
+  assert.equal(next.filters.folder, undefined);
+  assert.equal(next.filters.name, 'Harbour');
+  assert.equal(next.sortKey, '');
+  assert.deepEqual(next.hidden, ['phone']);
+});
+
+test('table headings stick without relying on overflow-y clip', () => {
+  const css = require('fs').readFileSync(require('path').join(__dirname, '../public/styles.css'), 'utf8');
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.equal(css.includes('overflow-y: clip'), false);
+  assert.equal(/thead th \{ position: sticky/.test(css), false);
+  assert.match(app, /function stickTableHeads/);
+  assert.equal(app.includes("key: 'folder'"), false);
+  assert.match(css, /\.drive-path \{[^}]*overflow-wrap: anywhere/);
+});
+
 test('list rows are not marked as whole-row open targets', () => {
   const source = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.equal(source.includes('data-open'), false);
