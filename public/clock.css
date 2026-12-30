@@ -1,11 +1,11 @@
 * { box-sizing: border-box; }
-body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #CFE5E0; color: #14302F; }
-.clock-brand { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.4rem; }
-.clock-brand img { width: 52px; height: auto; }
-.wordmark { font-weight: 800; letter-spacing: 0.04em; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #CFE5E0; color: #14302F; font-size: 14px; }
+.clock-band { background: #0E3438; color: #F4FAF8; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 1rem 1.25rem; }
+.clock-band img { width: 48px; height: auto; }
+.wordmark { font-weight: 800; letter-spacing: 0.04em; margin: 0; color: #F4FAF8; }
 .wordmark .x { color: #FFCD00; }
 .clock-sub { color: #4F6B6A; margin: 0 0 0.75rem; }
-#clock-app { max-width: 720px; margin: 0 auto; padding: 1.25rem; }
+#clock-app { width: min(720px, calc(100% - 2rem)); margin: 1.5rem auto 0; padding: 1.35rem 1.4rem 1.5rem; background: #F4FAF8; border: 1px solid #B5D1CB; border-radius: 16px; box-shadow: 0 1px 3px rgba(14,52,56,.08); }
 h1, h2 { margin: 0 0 0.75rem; }
 .clock-now { font-size: 1.4rem; margin: 0 0 1rem; }
 .clock-error { color: #B3261E; min-height: 1.4rem; }
@@ -19,8 +19,8 @@ button, select, input { font: inherit; }
 .clock-buttons { grid-template-columns: 1fr 1fr; margin: 1rem 0; }
 .pin-pad { grid-template-columns: repeat(3, 1fr); margin-top: 1rem; }
 .pin-dots { font-size: 2rem; letter-spacing: 0.4rem; min-height: 2.4rem; }
-.clock-job { display: grid; gap: 0.75rem; background: #F4FAF8; border: 1px solid #B5D1CB; padding: 1rem; border-radius: 12px; }
+.clock-job { display: grid; gap: 0.75rem; background: #EEF6F4; border: 1px solid #B5D1CB; padding: 1rem; border-radius: 12px; }
 .clock-job label { display: grid; gap: 0.35rem; }
-.clock-job select, .clock-job input { min-height: 52px; font-size: 1.15rem; padding: 0.4rem; }
+.clock-job select, .clock-job input { min-height: 52px; font-size: 1.15rem; padding: 0.4rem; border: 1px solid #B5D1CB; border-radius: 8px; }
 .clock-back { width: 100%; margin-top: 1rem; background: #F4FAF8; color: #14302F; border: 1px solid #A9C8C1; }
-.app-footer { margin: 1.5rem 0 0; color: #4F6B6A; font-size: 0.75rem; text-align: center; }
+.app-footer { margin-top: auto; padding: 1rem 0 1.1rem; color: #4F6B6A; font-size: 0.75rem; text-align: center; }

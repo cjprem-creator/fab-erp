@@ -11,12 +11,14 @@
 <body>
   <div id="login-screen" class="login-container">
     <form class="login-box" onsubmit="login(); return false;">
-      <img src="/img/aston-logo.png" alt="Aston Precision">
-      <h1 class="wordmark">FABER-<span class="x">X</span></h1>
+      <div class="login-brand">
+        <img src="/img/aston-logo-light.png" alt="Aston Precision">
+        <h1 class="wordmark">FABER-<span class="x">X</span></h1>
+      </div>
       <p>Metal Fabrication System</p>
       <input type="text" id="username" placeholder="Username" autocomplete="username">
       <input type="password" id="password" placeholder="Password" autocomplete="current-password">
-      <button type="submit">Login</button>
+      <button type="submit" class="btn-primary">Login</button>
       <p id="login-message" class="hint"></p>
       <p id="login-error" class="error"></p>
     </form>
@@ -26,9 +28,11 @@
     <nav class="sidebar">
       <div class="sidebar-brand">
         <img src="/img/aston-logo-light.png" alt="Aston Precision">
-        <h2 class="wordmark">FABER-<span class="x">X</span></h2>
+        <div>
+          <h2 class="wordmark">FABER-<span class="x">X</span></h2>
+          <p id="signed-in" class="signed-in"></p>
+        </div>
       </div>
-      <p id="signed-in" class="signed-in"></p>
       <ul>
         <li data-menu="dashboard"><a href="#dashboard">Dashboard</a></li>
         <li class="nav-group" data-group="sales">Sales</li>
@@ -65,8 +69,11 @@
         <div id="floor-board" class="floor-board">
           <blockquote id="floor-quote" class="floor-quote"><p></p><cite></cite></blockquote>
           <div id="floor-tiles" class="floor-tiles"></div>
-          <div class="table-scroll">
-            <table id="floor-works" class="dense"><thead><tr><th>WO</th><th>Part number</th><th>Description</th><th>Qty</th><th>Done</th><th>Customer number</th><th>Customer name</th><th>SO</th><th>Status</th><th>Due</th></tr></thead><tbody></tbody></table>
+          <div class="card works-card">
+            <h3>Works orders</h3>
+            <div class="table-scroll">
+              <table id="floor-works" class="dense"><thead><tr><th>WO</th><th>Part number</th><th>Description</th><th class="right">Qty</th><th class="right">Done</th><th>Customer number</th><th>Customer name</th><th>SO</th><th>Status</th><th>Due</th></tr></thead><tbody></tbody></table>
+            </div>
           </div>
         </div>
         <div class="office-dashboard">
@@ -81,12 +88,15 @@
       </section>
       <section id="customers" class="section hidden">
         <h1>Customers</h1>
-        <button type="button" onclick="showAddCustomer()">+ Add</button>
+        <button type="button" class="btn-primary" onclick="showAddCustomer()">+ Add</button>
         <div class="table-scroll">
           <table id="customers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Folder</th><th></th></tr></thead><tbody></tbody></table>
         </div>
-        <div id="add-customer-form" class="hidden form-box">
-          <h2 id="c-form-title">New customer</h2>
+        <div id="add-customer-form" class="hidden form-box field-grid">
+          <div class="record-top span-2">
+            <button type="button" class="btn-secondary" onclick="cancelCustomerForm()">Back</button>
+            <h2 id="c-form-title">New customer</h2>
+          </div>
           <label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="c-number" placeholder="CN00000" autocomplete="off"><span class="field-error" id="c-number-error"></span></label>
           <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="c-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="c-name-error"></span></label>
           <label class="field"><span class="field-label">Main contact</span><input id="c-contact" placeholder="Main contact" autocomplete="name"><span class="field-error" id="c-contact-error"></span></label>
@@ -108,7 +118,7 @@
           <p><strong>Orders</strong> <span id="c-orders"></span></p>
           <p id="c-form-error" class="error" role="alert"></p>
           <div class="row-actions">
-            <button type="button" id="c-save" onclick="addCustomer()">Save</button>
+            <button type="button" class="btn-primary" id="c-save" onclick="addCustomer()">Save</button>
             <button type="button" class="btn-secondary" onclick="cancelCustomerForm()">Back</button>
             <button type="button" id="c-delete" class="btn-danger hidden" onclick="deleteCurrentCustomer()">Delete</button>
           </div>
@@ -116,12 +126,15 @@
       </section>
       <section id="suppliers" class="section hidden">
         <h1>Suppliers</h1>
-        <button type="button" onclick="showAddSupplier()">+ Add</button>
+        <button type="button" class="btn-primary" onclick="showAddSupplier()">+ Add</button>
         <div class="table-scroll">
           <table id="suppliers-table"><thead><tr><th>Number</th><th>Name</th><th>Contact</th><th>Company</th><th>Phone</th><th>Default lead time (days)</th><th></th></tr></thead><tbody></tbody></table>
         </div>
-        <div id="add-supplier-form" class="hidden form-box">
-          <h2 id="sup-form-title">New supplier</h2>
+        <div id="add-supplier-form" class="hidden form-box field-grid">
+          <div class="record-top span-2">
+            <button type="button" class="btn-secondary" onclick="cancelSupplierForm()">Back</button>
+            <h2 id="sup-form-title">New supplier</h2>
+          </div>
           <label class="field"><span class="field-label">Supplier number</span><input id="sup-number" placeholder="V00000" autocomplete="off"><span class="field-error" id="sup-number-error"></span></label>
           <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="sup-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="sup-name-error"></span></label>
           <label class="field"><span class="field-label">Contact</span><input id="sup-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="sup-contact-error"></span></label>
@@ -137,7 +150,7 @@
           <p id="sup-audit" class="hint audit-note"></p>
           <p id="sup-form-error" class="error" role="alert"></p>
           <div class="row-actions">
-            <button type="button" id="sup-save" onclick="addSupplier()">Save</button>
+            <button type="button" class="btn-primary" id="sup-save" onclick="addSupplier()">Save</button>
             <button type="button" class="btn-secondary" onclick="cancelSupplierForm()">Back</button>
             <button type="button" id="sup-delete" class="btn-danger hidden" onclick="deleteCurrentSupplier()">Delete</button>
           </div>
@@ -145,7 +158,7 @@
       </section>
       <section id="parts" class="section hidden">
         <h1>Parts</h1>
-        <button type="button" onclick="showPartEditor()">+ New part</button>
+        <button type="button" class="btn-primary" onclick="showPartEditor()">+ New part</button>
         <div id="part-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="parts-table">
@@ -166,7 +179,7 @@
       </section>
       <section id="quotes" class="section hidden">
         <h1>Quotes</h1>
-        <button type="button" id="new-quote-btn" onclick="showNewQuote()">+ New Quote</button>
+        <button type="button" class="btn-primary" id="new-quote-btn" onclick="showNewQuote()">+ New Quote</button>
         <div id="quote-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="quotes-table">
@@ -177,7 +190,7 @@
       </section>
       <section id="orders" class="section hidden">
         <h1>Orders</h1>
-        <button type="button" id="new-order" onclick="showNewOrder()">+ New</button>
+        <button type="button" class="btn-primary" id="new-order" onclick="showNewOrder()">+ New</button>
         <div id="order-editor" class="hidden"></div>
         <div class="table-scroll">
           <table id="orders-table"><thead><tr><th>#</th><th>Customer</th><th>Lines</th><th>Quote</th><th>Status</th><th>Total</th></tr></thead><tbody></tbody></table>
@@ -199,13 +212,13 @@
       </section>
       <section id="invoices" class="section hidden">
         <h1>Invoices</h1>
-        <button onclick="showAddInvoice()">+ New</button>
+        <button class="btn-primary" onclick="showAddInvoice()">+ New</button>
         <div id="add-invoice-form" class="hidden form-box">
           <label class="field"><span>Customer</span><div id="i-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="i-customer"></div></label>
           <p id="i-customer-open" class="customer-open"></p>
           <input id="i-total" type="number" placeholder="Total">
           <label class="field"><span>Due date</span><input id="i-due" type="date"></label>
-          <button onclick="addInvoice()">Save</button>
+          <button class="btn-primary" onclick="addInvoice()">Save</button>
         </div>
         <div id="invoice-detail" class="hidden"></div>
         <div class="table-scroll">
@@ -214,7 +227,7 @@
       </section>
       <section id="stock" class="section hidden">
         <h1>Stock</h1>
-        <button onclick="showAddStock()">+ Add</button>
+        <button class="btn-primary" onclick="showAddStock()">+ Add</button>
         <div id="add-stock-form" class="hidden form-box">
           <input id="s-name" placeholder="Name">
           <input id="s-sku" placeholder="SKU">
@@ -230,7 +243,7 @@
           </select>
           <label class="field"><span>Product group</span><div id="s-group-search" class="typeahead-host" data-search="product-group" data-hidden-id="s-group"></div></label>
           <input id="s-location" placeholder="Location" value="Main">
-          <button type="button" onclick="addStock()">Save</button>
+          <button type="button" class="btn-primary" onclick="addStock()">Save</button>
         </div>
         <h2>Product groups</h2>
         <div class="form-box inline-form">
@@ -246,11 +259,11 @@
       </section>
       <section id="procurement" class="section hidden">
         <h1>Purchase orders</h1>
-        <button type="button" id="new-po" onclick="showAddPO()">+ New PO</button>
+        <button type="button" class="btn-primary" id="new-po" onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden po-editor">
           <div class="row-actions" id="po-form-actions">
             <h2 id="po-form-title" style="margin:0">New purchase order</h2>
-            <button type="button" id="po-save" onclick="addPO()">Save</button>
+            <button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>
             <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
           </div>
           <div class="po-head">
@@ -321,7 +334,7 @@
           <label class="field"><span>Payment note</span><textarea id="co-note"></textarea></label>
           <label class="field"><span>Trading terms line</span><textarea id="co-terms"></textarea></label>
           <label class="field"><span>Thank-you line</span><textarea id="co-thanks"></textarea></label>
-          <button type="button" onclick="saveCompany()">Save</button>
+            <button type="button" class="btn-primary" onclick="saveCompany()">Save</button>
           <h2>Goods receipt and bill numbers</h2>
           <p class="hint">New numbers are the prefix plus the next number, with no dash. GRN00001 and BIL00001 are the first. A number already used is never reused.</p>
           <div class="inline-row">
@@ -378,7 +391,7 @@
           <label class="field"><span>4-digit PIN</span><input id="att-emp-pin" inputmode="numeric" maxlength="4" autocomplete="off"></label>
           <label class="field"><span>Active</span><input id="att-emp-active" type="checkbox" checked></label>
           <input type="hidden" id="att-emp-id">
-          <button type="button" onclick="saveAttendanceEmployee()">Save employee</button>
+          <button type="button" class="btn-primary" onclick="saveAttendanceEmployee()">Save employee</button>
         </div>
         <h2>Working hours</h2>
         <div id="attendance-hours"></div>
@@ -446,7 +459,7 @@
       </section>
       <section id="users" class="section hidden">
         <h1>Users</h1>
-        <button type="button" onclick="showAddUser()">+ Create new</button>
+        <button type="button" class="btn-primary" onclick="showAddUser()">+ Create new</button>
         <div class="table-scroll">
           <table id="users-table"><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th></tr></thead><tbody></tbody></table>
         </div>
@@ -468,7 +481,7 @@
           <p id="user-audit" class="hint audit-note"></p>
           <p id="user-error" class="error" role="alert"></p>
           <div class="row-actions">
-            <button type="button" id="user-save" onclick="saveUser()">Save</button>
+            <button type="button" class="btn-primary" id="user-save" onclick="saveUser()">Save</button>
             <button type="button" class="btn-secondary" onclick="cancelUserForm()">Back</button>
           </div>
         </div>
@@ -486,8 +499,11 @@
       </section>
   <div id="customer-modal" class="modal hidden">
       <div class="modal-backdrop" onclick="closeCustomerModal()"></div>
-      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="customer-modal-title">
-        <h2 id="customer-modal-title">Add customer</h2>
+      <div class="modal-panel field-grid" role="dialog" aria-modal="true" aria-labelledby="customer-modal-title">
+        <div class="record-top span-2">
+          <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Back</button>
+          <h2 id="customer-modal-title">Add customer</h2>
+        </div>
         <label class="field"><span class="field-label">Customer number <span class="req">*</span></span><input id="qc-number" placeholder="CN00000" autocomplete="off"><span class="field-error" id="qc-number-error"></span></label>
         <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="qc-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="qc-name-error"></span></label>
         <label class="field"><span class="field-label">Main contact</span><input id="qc-contact" placeholder="Main contact" autocomplete="name"><span class="field-error" id="qc-contact-error"></span></label>
@@ -506,7 +522,7 @@
         <p id="qc-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" onclick="closeCustomerModal()">Back</button>
-          <button type="button" id="qc-save" onclick="saveCustomerFromModal()">Save customer</button>
+          <button type="button" class="btn-primary" id="qc-save" onclick="saveCustomerFromModal()">Save customer</button>
         </div>
       </div>
     </div>
@@ -563,8 +579,11 @@
     </div>
   <div id="supplier-modal" class="modal hidden">
       <div class="modal-backdrop" onclick="closeSupplierModal()"></div>
-      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
-        <h2 id="supplier-modal-title">New supplier</h2>
+      <div class="modal-panel field-grid" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
+        <div class="record-top span-2">
+          <button type="button" class="btn-secondary" onclick="closeSupplierModal()">Back</button>
+          <h2 id="supplier-modal-title">New supplier</h2>
+        </div>
         <label class="field"><span class="field-label">Supplier number</span><input id="ns-number" placeholder="V00000" autocomplete="off"><span class="field-error" id="ns-number-error"></span></label>
         <label class="field"><span class="field-label">Name <span class="req">*</span></span><input id="ns-name" placeholder="Name" autocomplete="organization"><span class="field-error" id="ns-name-error"></span></label>
         <label class="field"><span class="field-label">Contact</span><input id="ns-contact" placeholder="Contact person" autocomplete="name"><span class="field-error" id="ns-contact-error"></span></label>
@@ -579,7 +598,7 @@
         <p id="ns-form-error" class="error" role="alert"></p>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" onclick="closeSupplierModal()">Back</button>
-          <button type="button" id="ns-save" onclick="saveSupplierFromModal()">Save supplier</button>
+          <button type="button" class="btn-primary" id="ns-save" onclick="saveSupplierFromModal()">Save supplier</button>
         </div>
       </div>
     </div>

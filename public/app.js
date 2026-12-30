@@ -467,6 +467,11 @@ function listApi() {
   };
 }
 
+function statusPillHtml(status) {
+  const text = statusLabel(status || '');
+  return typeof Lists !== 'undefined' && Lists.statusPill ? Lists.statusPill(text) : `<span class="pill neutral">${esc(text)}</span>`;
+}
+
 function statusLabel(value) {
   const labels = {
     confirmed: 'Confirmed',
@@ -697,7 +702,7 @@ function paintFloor(data) {
   }
   const tiles = document.getElementById('floor-tiles');
   if (tiles) {
-    tiles.innerHTML = FLOOR_TILES.map(([key, label]) => `<button type="button" class="${esc(key)}" data-action="floor-filter" data-bucket="${key}"><strong>${esc((data.counts && data.counts[key]) || 0)}</strong>${esc(label)}</button>`).join('');
+    tiles.innerHTML = FLOOR_TILES.map(([key, label]) => `<button type="button" class="${esc(key)}" data-action="floor-filter" data-bucket="${key}"><span>${esc(label)}</span><strong>${esc((data.counts && data.counts[key]) || 0)}</strong></button>`).join('');
   }
   const table = document.getElementById('floor-works');
   if (!table) return;
@@ -706,8 +711,8 @@ function paintFloor(data) {
       <td>${recordAnchor('wo', row.id, row.number || '')}</td>
       <td>${row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '')}</td>
       <td>${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
-      <td>${esc(row.quantity)}</td>
-      <td>${esc(row.finished_qty || 0)}</td>
+      <td class="right">${esc(row.quantity)}</td>
+      <td class="right">${esc(row.finished_qty || 0)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
       <td>${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
@@ -1124,7 +1129,7 @@ function poFileRows(files, editable, prefix) {
 function poAttachSection(prefix, files) {
   return `<div class="po-files">
     <div class="row-actions"><strong>Customer PO</strong>
-      <button type="button" class="btn-small" data-action="show-po-file" data-prefix="${prefix}">Attach PO</button>
+      <button type="button" class="btn-small btn-secondary" data-action="show-po-file" data-prefix="${prefix}">Attach PO</button>
     </div>
     <div id="${prefix}-list">${poFileRows(files, true, prefix)}</div>
     <div id="${prefix}-form" class="hidden form-box">
@@ -1699,7 +1704,7 @@ function partFieldsHtml(draft, prefix) {
   <div class="money"><h2>Selling prices</h2>
   <p class="hint">Optional price tiers (minimum quantity to unit price, AUD). Use tier on a quote line to sell at that price instead of cost plus markup.</p>
   <div id="${prefix}-tiers">${tiersHtml(draft, prefix)}</div>
-  <button type="button" class="btn-small" data-action="add-tier" data-prefix="${prefix}">+ Price tier</button>
+  <button type="button" class="btn-small btn-secondary" data-action="add-tier" data-prefix="${prefix}">+ Price tier</button>
   </div>
   <h2>Files</h2>
   <div id="${prefix}-files">${filesHtml(draft.files || [], prefix)}</div>
@@ -1917,22 +1922,29 @@ function renderPartEditor() {
   if (!draft || !root) return;
   const net = lineCost(Object.assign({}, draft, { quantity: 1, pricing_mode: 'markup', markup_pct: 0 }));
   root.innerHTML = `<div class="editor">
-    <div class="record-banner" id="part-customer-banner">${partCustomerBanner(draft)}</div>
-    ${auditNote(draft)}
-    <label class="field"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
-    <div class="row-actions">
-      <h2 style="margin:0">${draft.part_id && draft.number ? esc(draft.number) : 'New part'}</h2>
-      <button type="button" data-action="save-part">Save part</button>
+    <div class="record-top">
+      <h1>${draft.part_id && draft.number ? esc(draft.number) : 'New part'}</h1>
+      <span class="record-spacer"></span>
       <button type="button" class="btn-secondary" data-action="close-part">Back</button>
       ${draft.part_id && canDeleteRecords() ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
+      <button type="button" class="btn-primary" data-action="save-part">Save part</button>
     </div>
-    <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
-    ${fieldWrap('Part number', inputHtml('part', 'number', draft.number, { id: 'part-number', placeholder: 'AP00000' }))}
-    ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Customer part number and part name' }))}
-    <label class="field"><span>Notes</span><textarea id="part-notes" data-prefix="part" data-bind="notes" placeholder="Material, thickness, revision and other detail">${esc(draft.notes || '')}</textarea></label>
-    ${partFieldsHtml(draft, 'part')}
-    ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
-    ${breakdownHtml('part', net, false)}
+    <div class="record-banner" id="part-customer-banner">${partCustomerBanner(draft)}</div>
+    ${auditNote(draft)}
+    <div class="record-card field-grid">
+      <label class="field span-2"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
+      <div class="banner span-2" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
+      ${fieldWrap('Part number', inputHtml('part', 'number', draft.number, { id: 'part-number', placeholder: 'AP00000' }))}
+      ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Customer part number and part name' }))}
+      <label class="field span-2"><span>Notes</span><textarea id="part-notes" data-prefix="part" data-bind="notes" placeholder="Material, thickness, revision and other detail">${esc(draft.notes || '')}</textarea></label>
+    </div>
+    <div class="record-card">
+      ${partFieldsHtml(draft, 'part')}
+    </div>
+    <div class="record-card">
+      ${bomRoutingHtml(Object.assign({}, draft, { quantity: 1 }), 'part')}
+      ${breakdownHtml('part', net, false)}
+    </div>
   </div>`;
   bindRecordSearches(root);
   refreshCosts('part');
@@ -2151,37 +2163,38 @@ function renderQuote() {
   const convertBit = quote.id
     ? (quote.order_id
       ? `${orderBit}<button type="button" class="btn-secondary" data-action="convert-quote" data-another="1">Make another order</button>`
-      : `<button type="button" data-action="convert-quote">Convert to order</button>`)
+      : `<button type="button" class="btn-secondary" data-action="convert-quote">Convert to order</button>`)
     : '';
   root.innerHTML = `<div class="editor">
-    ${auditNote(quote)}
-    <div class="row-actions">
-      <h2 style="margin:0">${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h2>
-      <span class="tag">${esc(statusLabel(quote.status || 'draft'))}</span>
-      ${convertBit}
-      <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
+    <div class="record-top">
+      <h1>${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h1>
+      ${statusPillHtml(quote.status || 'draft')}
+      <span class="record-spacer"></span>
       ${quote.id ? docActions('quote') : ''}
       <button type="button" class="btn-secondary" data-action="close-quote">Back</button>
       ${quote.id ? deleteButtonHtml('delete-quote', quote.id) : ''}
+      <button type="button" class="btn-primary" id="save-quote" data-action="save-quote">Save quote</button>
     </div>
-    <div class="inline-row">
+    <div class="record-sub">${convertBit}<span class="record-spacer"></span></div>
+    ${auditNote(quote)}
+    <div class="record-card field-grid">
       <label class="field"><span>Customer number</span><div id="q-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="q-customer" data-split="name" data-value="${esc(quote.customer_id || '')}"></div></label>
       <label class="field"><span>Customer name</span><input id="q-customer-name" readonly value="${esc(customer.name)}"></label>
-      <p id="q-customer-open" class="customer-open">${customerOpenHtml(quote.customer_id, customer)}</p>
       <label class="field"><span>Date</span><input readonly value="${esc(formatDateAU(quote.created_at) || 'Today')}"></label>
-      <button type="button" id="add-customer-from-quote" class="btn-link" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button>
-      <div id="q-customer-drive" class="drive-row"></div>
-    </div>
-    <div class="inline-row">
+      <div class="field"><span class="field-label">Customer</span><p id="q-customer-open" class="customer-open">${customerOpenHtml(quote.customer_id, customer)}</p><button type="button" id="add-customer-from-quote" class="btn-secondary" data-testid="add-customer" onclick="openAddCustomerModal('q-customer')">+ Add customer</button></div>
       <label class="field"><span>Valid until</span><input id="q-valid" type="date" value="${esc(quote.valid_until || '')}"></label>
       <label class="field"><span>Reference</span><input id="q-reference" value="${esc(quote.reference || '')}" placeholder="Reference"></label>
       <label class="field"><span>Delivery terms</span>${termsSelect('q-terms', quote.delivery_terms)}</label>
       <label class="field"><span>Requested by</span><input id="q-requested" value="${esc(quote.requested_by || '')}" placeholder="Contact"></label>
+      <label class="field span-2"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
+      <div class="span-2 drive-row" id="q-customer-drive"></div>
     </div>
-    <label class="field"><span>Notes</span><input id="q-notes" value="${esc(quote.notes || '')}" placeholder="Notes"></label>
-    <div id="quote-lines-root"></div>
-    <div id="quote-totals"></div>
-    <button type="button" class="btn-secondary" data-action="add-quote-line">+ Add line</button>
+    <div class="record-card">
+      <h3>Items</h3>
+      <div id="quote-lines-root"></div>
+      <button type="button" class="btn-secondary" data-action="add-quote-line">+ Add line</button>
+      <div id="quote-totals"></div>
+    </div>
   </div>`;
   renderQuoteLines();
   bindRecordSearches(root);
@@ -2201,9 +2214,11 @@ function paintMoneyTotals(id, amounts) {
   const host = document.getElementById(id);
   if (!host) return;
   const totals = Costing.documentTotals(amounts);
-  host.innerHTML = `<p class="quote-total">Subtotal (ex GST) <span>${aud(totals.subtotal)}</span></p>
-    <p class="quote-total">GST 10% <span>${aud(totals.gst)}</span></p>
-    <p class="quote-total">Total (inc GST) <span data-testid="quote-total">${aud(totals.total)}</span> AUD</p>`;
+  host.innerHTML = `<div class="totals-block">
+    <div><span>Subtotal</span><span>${aud(totals.subtotal)}</span></div>
+    <div><span>GST 10%</span><span>${aud(totals.gst)}</span></div>
+    <div class="totals-grand"><span>Total AUD</span><span data-testid="quote-total">${aud(totals.total)}</span></div>
+  </div>`;
 }
 
 function applySavedPartToOpenQuote(saved) {
@@ -3889,40 +3904,49 @@ function renderOrder() {
     : '<th>Product</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th>Due date</th><th></th>';
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
-      <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"></label>
-      <p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p>
+      <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"><p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p></label>
       <label class="field"><span>Due date</span><input readonly value="${esc(formatDateAU(order.due_date) || '')}"></label>
       <label class="field"><span>Customer PO</span><input readonly value="${esc(order.customer_po || '')}"></label>`
     : `<label class="field"><span>Customer number</span><div id="ord-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="ord-customer" data-split="name" data-value="${esc(order.customer_id || '')}"></div></label>
       <label class="field"><span>Customer name</span><input id="ord-customer-name" readonly value="${esc(customer.name)}"></label>
-      <p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, customer)}</p>
       <label class="field"><span>Due date</span><input id="ord-due" type="date" value="${esc(order.due_date || '')}"></label>
-      <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>`;
+      <label class="field"><span>Customer PO</span><input id="ord-po" value="${esc(order.customer_po || '')}" placeholder="Customer PO number"></label>
+      <p id="ord-customer-open" class="customer-open span-2">${customerOpenHtml(order.customer_id, customer)}</p>`;
   root.innerHTML = `<div class="editor">
-    ${auditNote(order)}
-    <div class="row-actions"><h2 style="margin:0">${order.order_number ? esc(order.order_number) : 'New order'}</h2>
-      <span class="tag">${esc(statusLabel(order.status || 'confirmed'))}</span>
-      ${floor ? '' : '<button type="button" data-action="save-order">Save order</button>'}
-      ${order.id && !floor ? '<button type="button" data-action="release-works">Release to production</button>' : ''}
-      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
-      ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
+    <div class="record-top">
+      <h1>${order.order_number ? esc(order.order_number) : 'New order'}</h1>
+      ${statusPillHtml(order.status || 'confirmed')}
+      <span class="record-spacer"></span>
       ${order.id && !floor ? docActions('order') : ''}
       <button type="button" class="btn-secondary" data-action="close-order">Back</button>
       ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
+      ${floor ? '' : '<button type="button" class="btn-primary" data-action="save-order">Save order</button>'}
     </div>
-    ${quoteLink}
-    <div class="order-details">
-      ${customerFields}
-      <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
-      <label class="field"><span>Shipping address</span>${floor ? `<textarea readonly>${esc(order.shipping_address || order.customer_address || '')}</textarea>` : `<textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea>`}</label>
-      <label class="field"><span>Delivery terms</span>${floor ? `<input readonly value="${esc(order.delivery_terms || '')}">` : termsSelect('ord-terms', order.delivery_terms)}</label>
-      <label class="field"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
+    <div class="record-sub">
+      ${quoteLink || '<span></span>'}
+      <span class="record-spacer"></span>
+      ${order.id && !floor ? '<button type="button" class="btn-secondary" data-action="release-works">Release to production</button>' : ''}
+      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
+      ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
     </div>
-    ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
-    <div class="table-scroll"><table class="dense"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
-    ${floor ? '' : '<button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>'}
-    <div id="order-totals"></div>
-    ${related}
+    ${auditNote(order)}
+    <div class="record-card">
+      <div class="order-details field-grid">
+        ${customerFields}
+        <label class="field"><span>Created</span><input readonly value="${esc(formatDateAU(order.created_at) || 'Today')}"></label>
+        <label class="field span-2"><span>Shipping address</span>${floor ? `<textarea readonly>${esc(order.shipping_address || order.customer_address || '')}</textarea>` : `<textarea id="ord-ship">${esc(order.shipping_address || order.customer_address || '')}</textarea>`}</label>
+        <label class="field"><span>Delivery terms</span>${floor ? `<input readonly value="${esc(order.delivery_terms || '')}">` : termsSelect('ord-terms', order.delivery_terms)}</label>
+        <label class="field span-2"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
+      </div>
+      ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
+    </div>
+    <div class="record-card">
+      <h3>Items</h3>
+      <div class="table-scroll"><table class="dense"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
+      ${floor ? '' : '<button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>'}
+      <div id="order-totals"></div>
+      ${related}
+    </div>
   </div>`;
   if (!floor) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
@@ -4793,7 +4817,7 @@ function fillPoEditor(row) {
   if (actions) {
     const saved = !!(row && row.id);
     actions.innerHTML = `<h2 id="po-form-title" style="margin:0">${row && row.po_number ? esc(row.po_number) : 'New purchase order'}</h2>
-      ${floor ? '' : '<button type="button" id="po-save" onclick="addPO()">Save</button>'}
+      ${floor ? '' : '<button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>'}
       ${saved && !floor ? docActions('po') : ''}
       <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
       ${saved && !floor ? deleteButtonHtml('delete-po', row.id) : ''}`;
@@ -5322,9 +5346,11 @@ function renderDocketDetail() {
   root.innerHTML = `<div class="record-page">
     ${docHead(docket.company, 'Delivery docket', docket.number)}
     ${auditNote(docket)}
-    <div class="row-actions no-print">
-      <span class="tag">${esc(statusLabel(docket.status))}</span>
-      ${currentRole() === 'workshop' ? '' : '<button type="button" data-action="save-docket">Save</button>'}
+    <div class="record-top no-print">
+      <h1>${esc(docket.number || 'Delivery docket')}</h1>
+      ${statusPillHtml(docket.status)}
+      <span class="record-spacer"></span>
+      ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
       ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>'}
       ${docActions('docket')}
       ${deleteButtonHtml('delete-docket', docket.id)}
@@ -5423,8 +5449,11 @@ function invoiceSheet(row) {
   return `<div class="record-page">
     ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
     ${auditNote(row)}
-    <div class="row-actions">
-      <button type="button" data-action="save-invoice">Save</button>
+    <div class="record-top">
+      <h1>${esc(row.invoice_number || 'Invoice')}</h1>
+      ${statusPillHtml(row.status || 'draft')}
+      <span class="record-spacer"></span>
+      <button type="button" class="btn-primary" data-action="save-invoice">Save</button>
       ${docActions('invoice')}
       ${xeroActions(row)}
       ${deleteButtonHtml('delete-invoice', row.id)}
@@ -5458,9 +5487,11 @@ function invoiceSheet(row) {
     <label class="field"><span>Notes</span><textarea id="invoice-notes"${lock}>${esc(row.notes || '')}</textarea></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price AUD</th><th>Line total</th>${locked ? '' : '<th></th>'}</tr></thead><tbody id="invoice-lines">${lines || '<tr><td colspan="6">No lines</td></tr>'}</tbody></table></div>
     ${locked ? '' : '<button type="button" class="btn-secondary" data-action="add-invoice-line">+ Add line</button>'}
-    <p class="quote-total">Subtotal <span id="invoice-subtotal">${aud(row.subtotal || 0)}</span></p>
-    <p class="quote-total">GST 10% <span id="invoice-gst">${aud(row.gst || 0)}</span></p>
-    <p class="quote-total">Total AUD <span id="invoice-total">${aud(row.total || 0)}</span></p>
+    <div class="totals-block">
+      <div><span>Subtotal</span><span id="invoice-subtotal">${aud(row.subtotal || 0)}</span></div>
+      <div><span>GST 10%</span><span id="invoice-gst">${aud(row.gst || 0)}</span></div>
+      <div class="totals-grand"><span>Total AUD</span><span id="invoice-total">${aud(row.total || 0)}</span></div>
+    </div>
   </div>`;
 }
 

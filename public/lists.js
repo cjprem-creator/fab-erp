@@ -222,7 +222,8 @@
     body.innerHTML = rows.map(row => {
       const cells = columns.map(column => {
         if (!column.html && column.type === 'status') return `<td>${statusPill(cellValue(column, row))}</td>`;
-        return `<td>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`;
+        const align = column.type === 'number' ? ' class="right"' : '';
+        return `<td${align}>${column.html ? column.html(row) : esc(cellValue(column, row))}</td>`;
       }).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
@@ -661,5 +662,5 @@ if (!table._list.touched) {
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
 
-  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic };
+  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic, statusPill };
 });
