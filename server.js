@@ -99,7 +99,7 @@ const authenticate = async (req, res, next) => {
     return res.status(401).json({ error: 'Invalid token' });
   }
   try {
-    const found = await store.query('SELECT role, active, password_changed_at, token_version, full_name, username FROM users WHERE id = $1', [req.user.id]);
+    const found = await store.query('SELECT role, active, password_changed_at, token_version, full_name, username, permissions FROM users WHERE id = $1', [req.user.id]);
     const account = found.rows[0];
     if (!account || account.active === false || pwdStamp(account.password_changed_at) !== pwdStamp(req.user.pwd)) {
       return res.status(401).json({ error: 'Invalid token' });
@@ -110,12 +110,14 @@ const authenticate = async (req, res, next) => {
     req.user.role = account.role || 'admin';
     req.user.full_name = account.full_name || '';
     req.user.username = account.username;
-    if (!access.allowed(req.user.role, req.method, req.originalUrl || req.path)) {
+    req.user.permissions = account.permissions && typeof account.permissions === 'object' ? account.permissions : null;
+    req.user.access = access.publicAccess(req.user);
+    if (!access.allowed(req.user, req.method, req.originalUrl || req.path)) {
       return res.status(403).json({ error: 'You do not have access to that.' });
     }
-    if (req.user.role === 'workshop') {
+    if (!req.user.access.see_prices) {
       const sendJson = res.json.bind(res);
-      res.json = (body) => sendJson(access.stripWorkshop(body));
+      res.json = (body) => sendJson(access.stripSensitive(body));
     }
     next();
   } catch {
@@ -241,9 +243,17 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+const DELETE_PAGE = {
+  customer: 'customers', supplier: 'suppliers', part: 'parts', quote: 'quotes', order: 'orders',
+  works_order: 'works', delivery_docket: 'dockets', invoice: 'invoices', stock: 'stock',
+  purchase_order: 'procurement', goods_receipt: 'procurement', supplier_bill: 'bills',
+  manufacturing_order: 'production',
+};
+
 function deleteBusinessRecord(type) {
   return async (req, res) => {
-    if (!req.user || (req.user.role !== 'admin' && req.user.role !== 'office')) {
+    const page = DELETE_PAGE[type];
+    if (!req.user || !page || !access.canEdit(req.user.access || access.publicAccess(req.user), page)) {
       return res.status(403).json({ error: 'You do not have access to that.' });
     }
     await withDb(res, async data => {
@@ -340,6 +350,8 @@ function publicUser(user) {
     last_login: user.last_login || null,
     created_by_name: user.created_by_name || '',
     updated_by_name: user.updated_by_name || '',
+    permissions: user.permissions && typeof user.permissions === 'object' ? user.permissions : null,
+    access: access.publicAccess(user),
   };
 }
 
@@ -395,6 +407,10 @@ app.get('/api/me', authenticate, async (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
+app.get('/api/access-catalog', authenticate, requireAdmin, async (req, res) => {
+  res.json(access.catalog());
+});
+
 app.get('/api/users', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json((data.users || []).map(publicUser));
@@ -430,6 +446,7 @@ app.post('/api/users', authenticate, async (req, res) => {
       token_version: 1,
       password_changed_at: null,
       list_modes: {},
+      permissions: access.storedPermissions(normalRole(body.role || 'office'), body.permissions),
       created_at: new Date().toISOString(),
       created_by: data._actor || null,
       updated_by: data._actor || null,
@@ -457,6 +474,11 @@ app.put('/api/users/:id', authenticate, async (req, res) => {
     if (body.email != null) user.email = String(body.email).trim();
     if (body.role != null) user.role = normalRole(body.role);
     if (body.active != null) user.active = body.active !== false;
+    if (Object.prototype.hasOwnProperty.call(body, 'permissions') || body.reset_permissions) {
+      user.permissions = body.reset_permissions ? null : access.storedPermissions(user.role, body.permissions);
+    } else if (user.role === 'admin') {
+      user.permissions = null;
+    }
     if (body.password) {
       const password = String(body.password);
       if (password.length < 10) throw records.httpError(400, 'Password must be at least 10 characters.');
@@ -513,18 +535,18 @@ app.put('/api/company', authenticate, async (req, res) => {
   });
 });
 
-app.get('/api/xero', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/xero', authenticate, async (req, res) => {
   await withDb(res, async data => { res.json(xero.publicView(data.xero)); });
 });
 
-app.put('/api/xero', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/xero', authenticate, async (req, res) => {
   await withDb(res, async data => {
     data.xero = xero.applySettings(data.xero, req.body || {});
     res.json(xero.publicView(data.xero));
   });
 });
 
-app.post('/api/xero/connect', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/xero/connect', authenticate, async (req, res) => {
   let settings = null;
   let started = false;
   await withDb(res, async data => {
@@ -573,7 +595,7 @@ app.get('/api/xero/callback', async (req, res) => {
   }
 });
 
-app.post('/api/xero/test', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/xero/test', authenticate, async (req, res) => {
   try {
     let settings;
     await store.withData(async data => { settings = xero.clone(data.xero); });
@@ -585,7 +607,7 @@ app.post('/api/xero/test', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/xero/payments', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/xero/payments', authenticate, async (req, res) => {
   res.json(await pollXeroPayments());
 });
 
@@ -937,8 +959,7 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
 
 app.get('/api/refs', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    const role = req.user && req.user.role;
-    const can = path => access.allowed(role, 'GET', path);
+    const can = path => access.allowed(req.user, 'GET', path);
     res.json({
       parts: can('/api/parts') ? data.parts.map(part => records.presentPart(data, part)) : [],
       stock: can('/api/stock') ? data.stock.map(item => presentStock(data, item)) : [],
@@ -1873,7 +1894,9 @@ function presentBill(data, bill) {
   }));
 }
 
-function presentPurchaseOrder(data, order, role) {
+function presentPurchaseOrder(data, order, user) {
+  const hideMoney = user && user.access ? !user.access.see_prices : user === 'workshop';
+  const showBills = !user || user === 'admin' || user === 'office' || (user.access && access.canView(user.access, 'bills'));
   const supplier = data.suppliers.find(row => row.id === order.supplier_id);
   const receipts = (data.goods_receipts || []).filter(row => row.purchase_order_id === order.id);
   const view = JSON.parse(JSON.stringify(order));
@@ -1888,11 +1911,12 @@ function presentPurchaseOrder(data, order, role) {
     cheaper: advice.cheaper,
     receipts: receipts.map(row => presentReceipt(data, row)),
   });
-  if (role === 'workshop') {
+  if (hideMoney) {
     delete body.groups;
     delete body.cheaper;
     delete body.total;
-  } else {
+  }
+  if (showBills && !hideMoney) {
     body.bills = (data.supplier_bills || []).filter(row => row.purchase_order_id === order.id).map(row => presentBill(data, row));
   }
   return records.attachAudit(data, body);
@@ -1900,7 +1924,7 @@ function presentPurchaseOrder(data, order, role) {
 
 app.get('/api/purchase-orders', authenticate, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.purchase_orders.map(order => presentPurchaseOrder(data, order, req.user.role)));
+    res.json(data.purchase_orders.map(order => presentPurchaseOrder(data, order, req.user)));
   });
 });
 
@@ -1909,7 +1933,7 @@ app.put('/api/purchase-orders/:id', authenticate, async (req, res) => {
     const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
     if (!order) throw records.httpError(404, 'Purchase order not found');
     applyPurchaseOrderUpdate(data, order, req.body || {});
-    res.json(presentPurchaseOrder(data, order, req.user && req.user.role));
+    res.json(presentPurchaseOrder(data, order, req.user));
   });
 });
 
@@ -1925,7 +1949,7 @@ app.get('/api/purchase-orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const order = (data.purchase_orders || []).find(row => row.id === Number(req.params.id));
     if (!order) throw records.httpError(404, 'Purchase order not found');
-    res.json(presentPurchaseOrder(data, order, req.user.role));
+    res.json(presentPurchaseOrder(data, order, req.user));
   });
 });
 
@@ -1958,7 +1982,7 @@ app.post('/api/purchase-orders', authenticate, async (req, res) => {
       created_at: new Date().toISOString(),
     };
     data.purchase_orders.push(order);
-    res.json(presentPurchaseOrder(data, order, req.user.role));
+    res.json(presentPurchaseOrder(data, order, req.user));
   });
 });
 
@@ -2171,7 +2195,7 @@ app.post('/api/supplier-bills/:id/xero', authenticate, async (req, res) => {
   }
 });
 
-app.get('/api/document-numbers', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/document-numbers', authenticate, async (req, res) => {
   try {
     const grn = await store.previewSeries(store.getPool(), 'receipt');
     const bil = await store.previewSeries(store.getPool(), 'bill');
@@ -2179,7 +2203,7 @@ app.get('/api/document-numbers', authenticate, requireAdmin, async (req, res) =>
   } catch (err) { sendError(res, err); }
 });
 
-app.put('/api/document-numbers', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/document-numbers', authenticate, async (req, res) => {
   const client = await store.getPool().connect();
   try {
     await client.query('BEGIN');
@@ -2425,37 +2449,37 @@ app.post('/api/clock/action', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/employees', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/employees', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json((data.employees || []).map(attendance.publicEmployee));
   });
 });
 
-app.post('/api/employees', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/employees', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveEmployee(data, req.body || {}, actorName(req)));
   });
 });
 
-app.put('/api/employees/:id', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/employees/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveEmployee(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
   });
 });
 
-app.get('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/hours', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.hoursPayload(data));
   });
 });
 
-app.put('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/attendance/hours', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveHours(data, req.body || {}, actorName(req)));
   });
 });
 
-app.get('/api/attendance/board', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/board', authenticate, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       res.json({ now: attendanceNow().toISOString(), people: attendance.liveBoard(data, attendanceNow()) });
@@ -2463,7 +2487,7 @@ app.get('/api/attendance/board', authenticate, requireAdmin, async (req, res) =>
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/attendance/timesheet', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/timesheet', authenticate, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       const from = String(req.query.from || attendance.melbourneDate(attendanceNow()));
@@ -2473,7 +2497,7 @@ app.get('/api/attendance/timesheet', authenticate, requireAdmin, async (req, res
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/attendance/entries', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/entries', authenticate, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       res.json({
@@ -2485,45 +2509,45 @@ app.get('/api/attendance/entries', authenticate, requireAdmin, async (req, res) 
   } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/attendance/entries', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/attendance/entries', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveEntry(data, req.body || {}, actorName(req)));
   });
 });
 
-app.put('/api/attendance/entries/:id', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/attendance/entries/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveEntry(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
   });
 });
 
-app.delete('/api/attendance/entries/:id', authenticate, requireAdmin, async (req, res) => {
+app.delete('/api/attendance/entries/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteEntry(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
 });
 
-app.post('/api/attendance/jobs', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/attendance/jobs', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveJob(data, req.body || {}, actorName(req)));
   });
 });
 
-app.put('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/attendance/jobs/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveJob(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
   });
 });
 
-app.delete('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res) => {
+app.delete('/api/attendance/jobs/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteJob(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
 });
 
-app.get('/api/attendance/reviews', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/reviews', authenticate, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       res.json(attendance.reviewList(data, req.query.from, req.query.to, attendanceNow()));
@@ -2531,20 +2555,20 @@ app.get('/api/attendance/reviews', authenticate, requireAdmin, async (req, res) 
   } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/attendance/reviews', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/attendance/reviews', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveReview(data, req.body || {}, actorName(req)));
   });
 });
 
-app.delete('/api/attendance/reviews/:id', authenticate, requireAdmin, async (req, res) => {
+app.delete('/api/attendance/reviews/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteReview(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
 });
 
-app.get('/api/attendance/leave/suggestions', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/leave/suggestions', authenticate, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       res.json(attendance.leaveSuggestions(data, req.query.from, req.query.to, attendanceNow()));
@@ -2552,44 +2576,44 @@ app.get('/api/attendance/leave/suggestions', authenticate, requireAdmin, async (
   } catch (err) { sendError(res, err); }
 });
 
-app.get('/api/attendance/leave', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/leave', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(data.leave_entries || []);
   });
 });
 
-app.post('/api/attendance/leave', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/attendance/leave', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveLeave(data, req.body || {}, actorName(req)));
   });
 });
 
-app.put('/api/attendance/leave/:id', authenticate, requireAdmin, async (req, res) => {
+app.put('/api/attendance/leave/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveLeave(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
   });
 });
 
-app.delete('/api/attendance/leave/:id', authenticate, requireAdmin, async (req, res) => {
+app.delete('/api/attendance/leave/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteLeave(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
 });
 
-app.get('/api/attendance/holidays', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/attendance/holidays', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(data.public_holidays || []);
   });
 });
 
-app.post('/api/attendance/holidays', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/attendance/holidays', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(attendance.saveHoliday(data, req.body || {}, actorName(req)));
   });
 });
 
-app.delete('/api/attendance/holidays/:id', authenticate, requireAdmin, async (req, res) => {
+app.delete('/api/attendance/holidays/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteHoliday(data, req.params.id, actorName(req));
     res.json({ deleted: true });
@@ -2715,13 +2739,13 @@ app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) =>
   });
 });
 
-app.get('/api/pickup/devices', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/pickup/devices', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json((data.pickup_devices || []).map(pickup.publicDevice));
   });
 });
 
-app.post('/api/pickup/devices/:id/revoke', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/pickup/devices/:id/revoke', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const device = (data.pickup_devices || []).find(row => row.id === Number(req.params.id));
     if (!device) throw records.httpError(404, 'Pickup device not found');
@@ -2730,13 +2754,13 @@ app.post('/api/pickup/devices/:id/revoke', authenticate, requireAdmin, async (re
   });
 });
 
-app.get('/api/google-drive', authenticate, requireAdmin, async (req, res) => {
+app.get('/api/google-drive', authenticate, async (req, res) => {
   await withDb(res, async data => {
     res.json(googleDrive.publicView(data.google_drive));
   });
 });
 
-app.post('/api/google-drive/connect', authenticate, requireAdmin, async (req, res) => {
+app.post('/api/google-drive/connect', authenticate, async (req, res) => {
   await withDb(res, async data => {
     data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive);
     const begun = googleDrive.beginConnect(data.google_drive);

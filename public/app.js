@@ -70,13 +70,20 @@ function status(message, isError) {
   if (message && !isError) markClean();
 }
 
+const DELETE_PAGE = {
+  'delete-customer': 'customers', 'delete-supplier': 'suppliers', 'delete-part': 'parts',
+  'delete-quote': 'quotes', 'delete-order': 'orders', 'delete-works': 'works',
+  'delete-docket': 'dockets', 'delete-invoice': 'invoices', 'delete-stock': 'stock',
+  'delete-po': 'procurement', 'delete-bill': 'bills', 'delete-mo': 'production',
+};
+
 function canDeleteRecords() {
-  const role = currentRole();
-  return role === 'admin' || role === 'office';
+  return currentRole() === 'admin' || PAGE_GROUPS.some(group => group.pages.some(page => canEdit(page.id)));
 }
 
 function deleteButtonHtml(action, id) {
-  if (!canDeleteRecords() || !id) return '';
+  const page = DELETE_PAGE[action];
+  if (!id || (page ? !canEdit(page) : !canDeleteRecords())) return '';
   return `<button type="button" class="btn-danger" data-action="${action}" data-id="${id}">Delete</button>`;
 }
 
@@ -168,49 +175,100 @@ function currentRole() {
   }
 }
 
-const MENU_ROLES = {
-  dashboard: ['admin', 'office', 'workshop'],
-  customers: ['admin', 'office'],
-  suppliers: ['admin', 'office'],
-  parts: ['admin', 'office', 'workshop'],
-  boms: ['admin', 'office', 'workshop'],
-  routings: ['admin', 'office', 'workshop'],
-  quotes: ['admin', 'office'],
-  orders: ['admin', 'office', 'workshop'],
-  works: ['admin', 'office', 'workshop'],
-  dockets: ['admin', 'office', 'workshop'],
-  invoices: ['admin', 'office'],
-  stock: ['admin', 'office'],
-  procurement: ['admin', 'office', 'workshop'],
-  bills: ['admin', 'office'],
-  production: ['admin'],
-  attendance: ['admin'],
-  rates: ['admin'],
-  company: ['admin'],
-  xero: ['admin'],
-  pickup: ['admin'],
-  users: ['admin'],
-  password: ['admin', 'office', 'workshop'],
-};
+const PAGE_GROUPS = [
+  { id: 'sales', label: 'Sales', pages: [
+    { id: 'orders', label: 'Orders' }, { id: 'customers', label: 'CRM' }, { id: 'quotes', label: 'Quotes', money: true },
+    { id: 'dockets', label: 'Delivery dockets' }, { id: 'invoices', label: 'Invoices', money: true },
+  ] },
+  { id: 'production', label: 'Production', pages: [
+    { id: 'works', label: 'Works orders' }, { id: 'parts', label: 'Parts' }, { id: 'boms', label: 'BOMs' },
+    { id: 'routings', label: 'Routings' }, { id: 'production', label: 'Production' },
+  ] },
+  { id: 'purchasing', label: 'Purchasing', pages: [
+    { id: 'procurement', label: 'Purchase orders' }, { id: 'suppliers', label: 'Suppliers' },
+    { id: 'stock', label: 'Stock' }, { id: 'bills', label: 'Supplier bills', money: true },
+  ] },
+  { id: 'attendance', label: 'Time & attendance', pages: [{ id: 'attendance', label: 'Time & attendance' }] },
+  { id: 'settings', label: 'Settings', pages: [
+    { id: 'rates', label: 'Rates', money: true }, { id: 'company', label: 'Company' },
+    { id: 'xero', label: 'Xero' }, { id: 'pickup', label: 'Pickup' },
+  ] },
+];
+const MONEY_PAGES = { quotes: true, invoices: true, bills: true, rates: true };
 
 let sessionUser = null;
+let accessCatalog = null;
 
 function roleLabel(role) {
   return { admin: 'Admin', office: 'Office', workshop: 'Workshop' }[role] || role || '';
 }
 
+function currentAccess() {
+  return sessionUser && sessionUser.access ? sessionUser.access : null;
+}
+
+function canSeePrices() {
+  const access = currentAccess();
+  if (access) return !!access.see_prices;
+  return currentRole() === 'admin' || currentRole() === 'office';
+}
+
+function hideMoney() {
+  return !canSeePrices();
+}
+
+function canView(page) {
+  if (page === 'dashboard' || page === 'password') return true;
+  if (page === 'users') return currentRole() === 'admin';
+  const access = currentAccess();
+  if (access && access.admin) return true;
+  if (MONEY_PAGES[page] && !canSeePrices()) return false;
+  if (access && access.pages && access.pages[page]) return !!access.pages[page].view;
+  return false;
+}
+
+function canEdit(page) {
+  if (page === 'users') return currentRole() === 'admin';
+  const access = currentAccess();
+  if (access && access.admin) return true;
+  if (MONEY_PAGES[page] && !canSeePrices()) return false;
+  if (access && access.pages && access.pages[page]) return !!access.pages[page].edit;
+  return false;
+}
+
+function workshopActions() {
+  const access = currentAccess();
+  return !!(access && access.workshop_actions) || currentRole() === 'workshop';
+}
+
+function canCreateDocket() {
+  return canEdit('dockets') || (workshopActions() && canView('dockets'));
+}
+
+function canUpdateWorks() {
+  return canEdit('works') || (workshopActions() && canView('works'));
+}
+
+function canReceiveGoods() {
+  return canEdit('procurement') || (workshopActions() && canView('procurement'));
+}
+
 function applyRoleNav() {
   const role = currentRole() || 'admin';
   document.body.classList.toggle('role-workshop', role === 'workshop');
+  document.body.classList.toggle('hide-money', hideMoney());
   document.querySelectorAll('.app-header [data-menu]').forEach(item => {
-    const allowed = MENU_ROLES[item.dataset.menu] || ['admin'];
-    item.classList.toggle('hidden', !allowed.includes(role));
-    item.classList.toggle('role-hidden', !allowed.includes(role));
+    const allowed = canView(item.dataset.menu);
+    item.classList.toggle('hidden', !allowed);
+    item.classList.toggle('role-hidden', !allowed);
   });
   document.querySelectorAll('.top-cats [data-group]').forEach(group => {
     const any = [...document.querySelectorAll('#page-row [data-cat="' + group.dataset.group + '"]')]
-      .some(item => !item.classList.contains('hidden'));
+      .some(item => !item.classList.contains('hidden') && !item.classList.contains('role-hidden'));
     group.classList.toggle('hidden', !any);
+  });
+  document.querySelectorAll('[data-edit]').forEach(item => {
+    item.classList.toggle('hidden', !canEdit(item.dataset.edit));
   });
   syncMenu((location.hash || '#dashboard').replace(/^#/, '').split('/')[0]);
   const who = document.getElementById('signed-in');
@@ -219,10 +277,6 @@ function applyRoleNav() {
       ? (sessionUser.full_name || sessionUser.username) + ' · ' + (sessionUser.role_label || roleLabel(sessionUser.role))
       : '';
   }
-  const newOrder = document.getElementById('new-order');
-  if (newOrder) newOrder.classList.toggle('hidden', role === 'workshop');
-  const newPo = document.getElementById('new-po');
-  if (newPo) newPo.classList.toggle('hidden', role === 'workshop');
 }
 
 function clearLoginFields() {
@@ -382,15 +436,16 @@ function hideEl(id) {
 }
 
 function sectionAllowed(id) {
-  const allowedMenus = MENU_ROLES[id];
-  return !allowedMenus || allowedMenus.includes(currentRole() || 'admin');
+  return canView(id);
 }
 
 function showSection(id, options) {
   const keep = options && (options.keep || options.keepPartEditor);
   if (!SECTIONS.includes(id)) id = 'dashboard';
-  const allowedMenus = MENU_ROLES[id];
-  if (allowedMenus && !allowedMenus.includes(currentRole() || 'admin')) id = 'dashboard';
+  if (!sectionAllowed(id)) {
+    status('You do not have access to that page.', true);
+    id = 'dashboard';
+  }
   revealSection(id);
   setRecordMode(id, false);
   if (id === 'customers') { if (!keep) cancelCustomerForm(); loadCustomers(); }
@@ -410,11 +465,11 @@ function showSection(id, options) {
   }
   if (id === 'attendance') loadAttendance();
   if (id === 'xero') {
-    if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
+    if (!canView('xero')) { revealSection('dashboard'); return; }
     loadXero();
   }
   if (id === 'pickup') {
-    if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
+    if (!canView('pickup')) { revealSection('dashboard'); return; }
     loadPickupSettings();
   }
   if (id === 'dashboard') loadDashboard();
@@ -652,7 +707,7 @@ function listHelpers() {
     quoteLink: row => {
       const label = row.quote_number || '';
       if (!label) return '';
-      if (currentRole() === 'workshop') return esc(label);
+      if (!canView('quotes')) return esc(label);
       return row.quote_id ? `<a href="#quote/${row.quote_id}">${esc(label)}</a>` : esc(label);
     },
     customerLink: (row, field) => customerPageLink(row && row.customer_id, row && row[field]),
@@ -660,7 +715,7 @@ function listHelpers() {
     partLink: (row, field) => row && row.part_id && row[field] ? recordAnchor('part', row.part_id, row[field]) : esc((row && row[field]) || ''),
     stockLink: (row, field) => row && row.stock_id && row[field] ? recordAnchor('stock', row.stock_id, row[field]) : esc((row && row[field]) || ''),
     supplierLink: (row, field) => supplierPageLink(row && row.supplier_id, row && row[field]),
-    poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
+    poAttached: row => hideMoney() ? '' : ((row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No'),
   };
 }
 
@@ -683,12 +738,23 @@ function withoutMoneyColumns(columns) {
   return (columns || []).filter(column => !/price|cost|total|gst|margin|markup|discount/i.test(column.key || ''));
 }
 
+function withoutPoColumns(columns) {
+  return (columns || []).filter(column => column.key !== 'po_attached');
+}
+
+function visibleColumns(columns) {
+  let next = columns || [];
+  if (hideMoney()) next = withoutMoneyColumns(next);
+  if (hideMoney()) next = withoutPoColumns(next);
+  return next;
+}
+
 function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode, views) {
   if (!table || typeof Lists === 'undefined') return;
-  if (currentRole() === 'workshop' && columnSets) {
+  if (columnSets) {
     columnSets = {
-      collated: withoutMoneyColumns(columnSets.collated),
-      lines: withoutMoneyColumns(columnSets.lines),
+      collated: visibleColumns(columnSets.collated),
+      lines: visibleColumns(columnSets.lines),
     };
   }
   Lists.mount(table, {
@@ -710,7 +776,7 @@ function mountDocumentList(table, moduleName, columnSets, rows, openHash, mode, 
 }
 
 function mountRows(table, moduleName, columns, rows, openHash, views) {
-  if (currentRole() === 'workshop') columns = withoutMoneyColumns(columns);
+  columns = visibleColumns(columns);
   if (!table || typeof Lists === 'undefined') return;
   Lists.mount(table, {
     module: moduleName,
@@ -761,17 +827,22 @@ async function applyRoute() {
     return;
   }
   if (!token || isEmbed()) return;
+  try {
+    const me = await api('/me');
+    sessionUser = me.user;
+    applyRoleNav();
+  } catch (err) { return; }
   captureScroll();
   const hash = location.hash || '#dashboard';
   if (routeHash && routeHash !== hash) markClean();
   routeHash = hash;
   syncNewDraftKeep(hash);
-  if (hash === '#quote/new') return sectionAllowed('quotes') ? openNewQuote() : showSection('dashboard');
+  if (hash === '#quote/new') return canEdit('quotes') ? openNewQuote() : showSection(sectionAllowed('quotes') ? 'quotes' : 'dashboard');
   if (hash === '#order/new') {
-    if (currentRole() === 'workshop') return showSection('orders');
+    if (!canEdit('orders')) return showSection('orders');
     return sectionAllowed('orders') ? openNewOrder() : showSection('dashboard');
   }
-  if (hash === '#part/new') return sectionAllowed('parts') ? openNewPart() : showSection('dashboard');
+  if (hash === '#part/new') return canEdit('parts') ? openNewPart() : showSection('parts');
   const record = hash.match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|bill|wo|docket|user)\/(\d+)$/);
   if (record) {
     if (!sectionAllowed(RECORD_SECTION[record[1]])) return showSection('dashboard');
@@ -875,7 +946,7 @@ async function loadFloor() {
 
 async function loadDashboard() {
   await loadFloor();
-  if (currentRole() === 'workshop') return;
+  if (hideMoney() || (!canView('quotes') && !canView('customers'))) return;
   try {
     await loadRefs();
     const quotes = await api('/quotes');
@@ -1240,6 +1311,10 @@ function poFileRows(files, editable, prefix) {
 }
 
 function poAttachSection(prefix, files) {
+  if (hideMoney()) return '';
+  if (!canEdit('orders')) {
+    return `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(files, false, prefix)}</div></div>`;
+  }
   return `<div class="po-files">
     <div class="row-actions"><strong>Customer PO</strong>
       <button type="button" class="btn-small btn-secondary" data-action="show-po-file" data-prefix="${prefix}">Attach PO</button>
@@ -3601,6 +3676,14 @@ async function onClick(event) {
 document.addEventListener('input', onField);
 document.addEventListener('change', onField);
 document.addEventListener('click', onClick);
+document.addEventListener('change', onUserPermissionChange);
+document.addEventListener('click', onUserPermissionChange);
+document.getElementById('user-role') && document.getElementById('user-role').addEventListener('change', async () => {
+  await ensureAccessCatalog();
+  userPermDraft = emptyPermDraft(document.getElementById('user-role').value);
+  userPermReset = true;
+  renderUserPermissions();
+});
 
 async function loadRates() {
   try {
@@ -3966,7 +4049,7 @@ function showNewOrder() {
 }
 
 async function openNewOrder() {
-  if (currentRole() === 'workshop') return showSection('orders');
+  if (!canEdit('orders')) return showSection('orders');
   revealSection('orders');
   setRecordMode('orders', true);
   await ensureDeliveryTerms();
@@ -4013,14 +4096,15 @@ function renderOrder() {
   if (!order || !root) return;
   root.classList.remove('hidden');
   const customer = namedCustomer(order.customer_id, order);
-  const floor = currentRole() === 'workshop';
+  const floor = !canEdit('orders');
+  const money = !hideMoney();
   const lines = (order.lines || []).map((line, index) => {
     const total = orderLineAmount(line);
     if (floor) {
       return `<tr>
         <td>${orderProductCell(line)}</td>
         <td>${esc(line.quantity)}</td>
-        <td>${esc(line.delivered || 0)}</td>
+        ${money ? `<td class="right">${aud(line.unit_price || 0)}</td><td class="right line-total">${aud(total)}</td>` : `<td>${esc(line.delivered || 0)}</td>`}
         <td>${esc(formatDateAU(order.due_date) || '—')}</td>
       </tr>`;
     }
@@ -4046,17 +4130,19 @@ function renderOrder() {
       <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
   }).join('');
-  const quoteLink = !floor && order.quote_id
+  const quoteLink = canView('quotes') && order.quote_id
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
-  const invoiceLinks = floor ? '' : `<p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>`;
+  const invoiceLinks = canView('invoices') ? `<p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>` : '';
   const related = order.id ? `<div class="related-docs">
       <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
       <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
       ${invoiceLinks}
     </div>` : '';
   const lineHead = floor
-    ? '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>'
+    ? (money
+      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th>'
+      : '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>')
     : '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th><th></th>';
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
@@ -4082,8 +4168,8 @@ function renderOrder() {
       ${quoteLink || '<span></span>'}
       <span class="record-spacer"></span>
       ${order.id && !floor ? '<button type="button" class="btn-secondary" data-action="release-works">Release to production</button>' : ''}
-      ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
-      ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
+      ${order.id && canCreateDocket() ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
+      ${order.id && canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
     </div>
     ${auditNote(order)}
     <div class="record-card">
@@ -4094,7 +4180,7 @@ function renderOrder() {
         <label class="field"><span>Delivery terms</span>${floor ? `<input readonly value="${esc(order.delivery_terms || '')}">` : termsSelect('ord-terms', order.delivery_terms)}</label>
         <label class="field span-2"><span>Notes</span><input id="ord-notes" ${floor ? 'readonly' : ''} value="${esc(order.notes || '')}" placeholder="Notes"></label>
       </div>
-      ${floor ? `<div class="po-files"><strong>Customer PO</strong><div>${poFileRows(order.po_files, false, 'po')}</div></div>` : poAttachSection('po', order.po_files)}
+      ${hideMoney() ? '' : poAttachSection('po', order.po_files)}
     </div>
     <div class="record-card">
       <h3>Items</h3>
@@ -4104,7 +4190,7 @@ function renderOrder() {
       ${related}
     </div>
   </div>`;
-  if (!floor) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
+  if (money) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
 }
 
@@ -4200,7 +4286,7 @@ async function openConvertModal(another) {
       <label class="field"><span>Customer PO</span><input id="conv-po" placeholder="Customer PO number"></label>
       <label class="field"><span>Delivery terms</span>${termsSelect('conv-terms', quote.delivery_terms)}</label>
     </div>
-    ${poAttachSection('cpo', state.convertPoFiles)}
+    ${hideMoney() ? '' : poAttachSection('cpo', state.convertPoFiles)}
     <label class="field"><span>Notes</span><input id="conv-notes" value="${esc(quote.notes || '')}"></label>
     <button type="button" data-action="create-order-from-quote">Create order</button>`;
   document.getElementById('convert-modal').classList.remove('hidden');
@@ -4606,7 +4692,7 @@ function refreshPoTotals() {
   if (!slot || !state.poDraft) return;
   const lines = (state.poDraft.lines || []).filter(line => line.stock_id);
   const qty = lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
-  const floor = currentRole() === 'workshop';
+  const floor = hideMoney();
   if (floor) {
     slot.textContent = 'Total quantity ' + qty;
     return;
@@ -4619,7 +4705,7 @@ function renderPoLines() {
   const root = document.getElementById('po-lines');
   const hints = document.getElementById('po-hints');
   if (!root || !state.poDraft) return;
-  const floor = currentRole() === 'workshop';
+  const floor = hideMoney();
   const saved = !!state.poDraft.id;
   ensurePoBlankRow();
   const rows = state.poDraft.lines.map((line, index) => {
@@ -4694,7 +4780,7 @@ function renderPoDetail(row) {
   setRecordMode('procurement', true);
   fillPoEditor(row);
   root.classList.remove('hidden');
-  const floor = currentRole() === 'workshop';
+  const floor = !canEdit('procurement');
   const receipts = (row.receipts || []).map(receipt => `<tr>
       <td>${esc(receipt.number)}</td>
       <td>${esc(formatDateAU(receipt.received_at) || '')}</td>
@@ -4702,10 +4788,10 @@ function renderPoDetail(row) {
       <td>${esc(receipt.quantity || 0)}</td>
       <td>${esc(receipt.notes || '')}</td>
       <td>${(receipt.files || []).map(file => `<a href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || 'Document')}</a>`).join('<br>')}</td>
-      <td>${floor ? '' : `<button type="button" class="btn-small" data-action="edit-receipt" data-id="${receipt.id}">Edit</button> <button type="button" class="btn-small btn-danger" data-action="delete-receipt" data-id="${receipt.id}">Delete</button>`}</td>
+      <td>${canEdit('procurement') ? `<button type="button" class="btn-small" data-action="edit-receipt" data-id="${receipt.id}">Edit</button> <button type="button" class="btn-small btn-danger" data-action="delete-receipt" data-id="${receipt.id}">Delete</button>` : ''}</td>
     </tr>`).join('');
-  const bills = floor ? '' : `<h2>Supplier bills</h2>
-    <button type="button" data-action="create-bill">+ Supplier bill</button>
+  const bills = !canView('bills') ? '' : `<h2>Supplier bills</h2>
+    ${canEdit('bills') ? '<button type="button" data-action="create-bill">+ Supplier bill</button>' : ''}
     <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Supplier invoice</th><th>Invoice date</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th>Xero</th></tr></thead><tbody>
       ${(row.bills || []).map(bill => `<tr>
         <td><a href="#bill/${bill.id}">${esc(bill.number)}</a></td>
@@ -4723,7 +4809,7 @@ function renderPoDetail(row) {
     <p>Supplier name ${row.supplier_id && !floor ? recordAnchor('supplier', row.supplier_id, row.supplier || '—') : esc(row.supplier || '—')}</p>
     <p>Status ${esc(statusLabel(row.status || ''))}</p>
     <h2>Goods received</h2>
-    <button type="button" data-action="receive-goods">+ Goods received</button>
+    ${canReceiveGoods() ? '<button type="button" data-action="receive-goods">+ Goods received</button>' : ''}
     <div class="table-scroll"><table class="dense"><thead><tr><th>Number</th><th>Date</th><th>Received by</th><th>Qty</th><th>Notes</th><th>Documents</th><th></th></tr></thead><tbody>${receipts || '<tr><td colspan="7">Nothing received yet</td></tr>'}</tbody></table></div>
     ${bills}
   </div>`;
@@ -4780,7 +4866,7 @@ function openReceiptModal(receipt) {
 
 function openBillModal() {
   const order = state.poDocument;
-  if (!order || currentRole() === 'workshop') return;
+  if (!order || !canEdit('bills')) return;
   const days = order.payment_terms_days;
   const invoiceDate = todayInput();
   let due = invoiceDate;
@@ -4949,7 +5035,7 @@ async function saveDocumentNumbers() {
 }
 
 function fillPoEditor(row) {
-  const floor = currentRole() === 'workshop';
+  const floor = !canEdit('procurement');
   state.poDraft = {
     id: row && row.id || null,
     row_version: row && row.row_version,
@@ -5398,7 +5484,7 @@ function renderWorksDetail() {
     <td>${esc(line.unit || '')}</td>
   </tr>`).join('');
   const operations = (wo.operations || []).map(line => `<tr>
-    <td><input type="checkbox" data-action="wo-op" data-op="${line.id}" ${line.done ? 'checked' : ''}></td>
+    <td><input type="checkbox" data-action="wo-op" data-op="${line.id}" ${line.done ? 'checked' : ''} ${canUpdateWorks() ? '' : 'disabled'}></td>
     <td>${esc(line.description || '')}</td>
     <td>${esc(line.setup_min)}</td>
     <td>${esc(line.cycle_min)}</td>
@@ -5408,8 +5494,8 @@ function renderWorksDetail() {
     <div class="record-top no-print">${backButtonHtml()}<h1>${esc(wo.number)}</h1>${statusPillHtml(wo.status)}</div>
     ${auditNote(wo)}
     <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
-      ${wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
-      ${currentRole() === 'workshop' && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
+      ${canUpdateWorks() && wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
+      ${canCreateDocket() && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
       ${deleteButtonHtml('delete-works', wo.id)}
     </div>
     <div class="grid-2">
@@ -5427,7 +5513,7 @@ function renderWorksDetail() {
     <h3>Operations</h3>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Done</th><th>Operation</th><th>Setup min</th><th>Run min / unit</th></tr></thead><tbody>${operations || '<tr><td colspan="4">No routing on this part</td></tr>'}</tbody></table></div>
     ${worksHoursHtml(wo)}
-    ${finished ? '' : `<div class="inline-row no-print">
+    ${finished || !canUpdateWorks() ? '' : `<div class="inline-row no-print">
       <label class="field"><span>Finished quantity</span><input id="wo-finish-qty" type="number" step="any" min="0" value="${esc(wo.quantity)}"></label>
       <label class="field"><span>Finished date</span><input id="wo-finish-date" type="date" value="${esc(todayInput())}"></label>
       <button type="button" data-action="finish-works">Mark finished</button>
@@ -5523,8 +5609,8 @@ function renderDocketDetail() {
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
       ${statusPillHtml(docket.status)}
       <span class="record-spacer"></span>
-      ${currentRole() === 'workshop' || docket.signed ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
-      ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>'}
+      ${!canEdit('dockets') || docket.signed ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
+      ${canEdit('invoices') ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
       ${docActions('docket')}
       ${docket.signed ? '' : deleteButtonHtml('delete-docket', docket.id)}
     </div>
@@ -5540,7 +5626,7 @@ function renderDocketDetail() {
       <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>
     </div>
-    <div><strong>Customer PO files</strong>${poFileRows(docket.po_files, false)}</div>
+    ${hideMoney() ? '' : `<div><strong>Customer PO files</strong>${poFileRows(docket.po_files, false)}</div>`}
     <div class="inline-row po-continued">
       <label class="field"><span>Packages</span><input id="docket-packages" type="number" min="0" step="1" value="${esc(docket.packages || 0)}"></label>
       <label class="field"><span>Delivered by</span><input id="docket-by" value="${esc(docket.delivered_by || '')}"></label>
@@ -5555,7 +5641,7 @@ function renderDocketDetail() {
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
   </div>`;
-  if (docket.signed) {
+  if (docket.signed || !canEdit('dockets')) {
     root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });
   }
   root.scrollIntoView({ block: 'start' });
@@ -5631,7 +5717,7 @@ function invoiceSheet(row) {
       <h1>${esc(row.invoice_number || 'Invoice')}</h1>
       ${statusPillHtml(row.status || 'draft')}
       <span class="record-spacer"></span>
-      <button type="button" class="btn-primary" data-action="save-invoice">Save</button>
+      ${canEdit('invoices') ? '<button type="button" class="btn-primary" data-action="save-invoice">Save</button>' : ''}
       ${docActions('invoice')}
       ${xeroActions(row)}
       ${deleteButtonHtml('delete-invoice', row.id)}
@@ -5644,7 +5730,7 @@ function invoiceSheet(row) {
       <p>Customer name ${row.customer_id ? customerPageLink(row.customer_id, row.customer_name || '—') : '—'}</p>
       <p>SO number ${row.order_id ? recordAnchor('order', row.order_id, row.order_number || 'Order') : '—'}</p>
       <p>Dockets ${dockets}</p>
-      <div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>
+      ${hideMoney() ? '' : `<div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>`}
     </div>
     ${locked ? '<p class="hint">This invoice is paid. Change the status away from Paid to edit it.</p>' : ''}
     <div class="inline-row">
@@ -6168,7 +6254,7 @@ async function emailDocument(kind, popup) {
     contactName: who.name,
     total: kind === 'docket' ? '' : model.totalInc,
     to: who.email,
-    cc: kind === 'docket' ? Print.docketCc(currentRole(), state.company) : '',
+    cc: kind === 'docket' ? Print.docketCc(hideMoney() ? 'workshop' : currentRole(), state.company) : '',
   });
   if (popup) popup.location = draft.url;
   else window.open(draft.url, '_blank', 'noopener');
@@ -6461,6 +6547,138 @@ function auditNote(row) {
 }
 
 let editingUserId = null;
+let userPermDraft = null;
+let userPermReset = false;
+
+function emptyPermDraft(role) {
+  const source = (accessCatalog && accessCatalog.defaults && accessCatalog.defaults[role]) || null;
+  const pages = {};
+  PAGE_GROUPS.forEach(group => group.pages.forEach(page => {
+    const row = source && source.pages && source.pages[page.id] ? source.pages[page.id] : { view: role === 'admin', edit: role === 'admin' };
+    pages[page.id] = { view: !!row.view, edit: !!row.edit };
+  }));
+  return { see_prices: source ? !!source.see_prices : role !== 'workshop', pages };
+}
+
+function clonePermDraft(access) {
+  const draft = emptyPermDraft('office');
+  draft.see_prices = !!(access && access.see_prices);
+  PAGE_GROUPS.forEach(group => group.pages.forEach(page => {
+    const row = access && access.pages && access.pages[page.id] ? access.pages[page.id] : {};
+    draft.pages[page.id] = { view: !!row.view, edit: !!row.edit };
+  }));
+  return draft;
+}
+
+function permDraftMatchesRole(role) {
+  const defaults = emptyPermDraft(role);
+  if (!userPermDraft) return true;
+  if (!!userPermDraft.see_prices !== !!defaults.see_prices) return false;
+  return PAGE_GROUPS.every(group => group.pages.every(page => {
+    const a = userPermDraft.pages[page.id] || {};
+    const b = defaults.pages[page.id] || {};
+    return !!a.view === !!b.view && !!a.edit === !!b.edit;
+  }));
+}
+
+async function ensureAccessCatalog() {
+  if (accessCatalog) return accessCatalog;
+  accessCatalog = await api('/access-catalog');
+  return accessCatalog;
+}
+
+function renderUserPermissions() {
+  const host = document.getElementById('user-permissions');
+  if (!host) return;
+  const role = document.getElementById('user-role').value;
+  if (role === 'admin') {
+    host.innerHTML = '<p class="hint">Admins always have full access. Users management stays admin-only.</p>';
+    return;
+  }
+  if (!userPermDraft) userPermDraft = emptyPermDraft(role);
+  const see = !!userPermDraft.see_prices;
+  host.innerHTML = `<div class="perm-toolbar">
+      <label><input type="checkbox" id="perm-see-prices" ${see ? 'checked' : ''}> See prices and costs</label>
+      <button type="button" class="btn-secondary" id="perm-reset">Reset to role defaults</button>
+      <span class="perm-note">${userPermReset || permDraftMatchesRole(role) ? 'Using ' + roleLabel(role) + ' defaults' : 'Custom permissions'}</span>
+    </div>
+    ${PAGE_GROUPS.map(group => {
+      const allView = group.pages.every(page => userPermDraft.pages[page.id] && userPermDraft.pages[page.id].view);
+      const allEdit = group.pages.every(page => userPermDraft.pages[page.id] && userPermDraft.pages[page.id].edit);
+      return `<div class="perm-group" data-group="${group.id}">
+        <h3><span>${esc(group.label)}</span>
+          <label class="perm-note"><input type="checkbox" data-perm-all="${group.id}" data-kind="view" ${allView ? 'checked' : ''}> All view</label>
+          <label class="perm-note"><input type="checkbox" data-perm-all="${group.id}" data-kind="edit" ${allEdit ? 'checked' : ''}> All edit</label>
+        </h3>
+        <table><thead><tr><th>Page</th><th class="tick">View</th><th class="tick">Edit</th></tr></thead><tbody>
+          ${group.pages.map(page => {
+            const row = userPermDraft.pages[page.id] || { view: false, edit: false };
+            const locked = page.money && !see;
+            return `<tr>
+              <td>${esc(page.label)}${page.money ? ' <span class="perm-note">needs prices</span>' : ''}</td>
+              <td class="tick"><input type="checkbox" data-perm-page="${page.id}" data-kind="view" ${row.view && !locked ? 'checked' : ''} ${locked ? 'disabled' : ''}></td>
+              <td class="tick"><input type="checkbox" data-perm-page="${page.id}" data-kind="edit" ${row.edit && !locked ? 'checked' : ''} ${locked ? 'disabled' : ''}></td>
+            </tr>`;
+          }).join('')}
+        </tbody></table>
+      </div>`;
+    }).join('')}`;
+}
+
+function readUserPermissionsFromForm() {
+  if (!userPermDraft) return;
+  const see = document.getElementById('perm-see-prices');
+  if (see) userPermDraft.see_prices = see.checked;
+  document.querySelectorAll('#user-permissions [data-perm-page]').forEach(input => {
+    const page = input.dataset.permPage;
+    if (!userPermDraft.pages[page]) userPermDraft.pages[page] = { view: false, edit: false };
+    if (input.dataset.kind === 'view') userPermDraft.pages[page].view = input.checked;
+    if (input.dataset.kind === 'edit') userPermDraft.pages[page].edit = input.checked;
+    if (userPermDraft.pages[page].edit) userPermDraft.pages[page].view = true;
+    if (!userPermDraft.pages[page].view) userPermDraft.pages[page].edit = false;
+  });
+}
+
+function onUserPermissionChange(event) {
+  const target = event.target;
+  if (!target || !document.getElementById('user-permissions') || !document.getElementById('user-permissions').contains(target)) return;
+  const role = document.getElementById('user-role').value;
+  if (target.id === 'perm-reset') {
+    userPermDraft = emptyPermDraft(role);
+    userPermReset = true;
+    renderUserPermissions();
+    return;
+  }
+  if (target.id === 'perm-see-prices') {
+    userPermDraft.see_prices = target.checked;
+    userPermReset = false;
+    renderUserPermissions();
+    return;
+  }
+  if (target.dataset.permAll) {
+    const group = PAGE_GROUPS.find(item => item.id === target.dataset.permAll);
+    (group ? group.pages : []).forEach(page => {
+      if (page.money && !userPermDraft.see_prices) return;
+      if (target.dataset.kind === 'edit') {
+        userPermDraft.pages[page.id] = { view: target.checked || userPermDraft.pages[page.id].view, edit: target.checked };
+        if (target.checked) userPermDraft.pages[page.id].view = true;
+        if (!target.checked) userPermDraft.pages[page.id].edit = false;
+      } else {
+        userPermDraft.pages[page.id] = { view: target.checked, edit: target.checked ? userPermDraft.pages[page.id].edit : false };
+      }
+    });
+    userPermReset = false;
+    renderUserPermissions();
+    return;
+  }
+  if (target.dataset.permPage) {
+    readUserPermissionsFromForm();
+    if (target.dataset.kind === 'edit' && target.checked) userPermDraft.pages[target.dataset.permPage].view = true;
+    if (target.dataset.kind === 'view' && !target.checked) userPermDraft.pages[target.dataset.permPage].edit = false;
+    userPermReset = false;
+    renderUserPermissions();
+  }
+}
 
 async function loadUsers() {
   const [rows, views] = await Promise.all([api('/users'), listViews('users')]);
@@ -6475,7 +6693,7 @@ async function loadUsers() {
   ], rows, row => '#user/' + row.id, views);
 }
 
-function showAddUser() {
+async function showAddUser() {
   editingUserId = null;
   setRecordMode('users', true);
   document.getElementById('user-form').classList.remove('hidden');
@@ -6489,6 +6707,10 @@ function showAddUser() {
   document.getElementById('user-password-label').textContent = 'Initial password';
   document.getElementById('user-audit').textContent = '';
   document.getElementById('user-error').textContent = '';
+  await ensureAccessCatalog();
+  userPermDraft = emptyPermDraft('office');
+  userPermReset = true;
+  renderUserPermissions();
   document.getElementById('user-username').focus();
 }
 
@@ -6502,7 +6724,7 @@ function cancelUserForm() {
   if (leavingRecord) goBack();
 }
 
-function fillUserForm(row) {
+async function fillUserForm(row) {
   editingUserId = row.id;
   setRecordMode('users', true);
   document.getElementById('user-form').classList.remove('hidden');
@@ -6516,11 +6738,15 @@ function fillUserForm(row) {
   document.getElementById('user-password-label').textContent = 'New password';
   document.getElementById('user-audit').textContent = [row.created_by_name ? 'Created by ' + row.created_by_name : '', row.updated_by_name ? 'Last edited by ' + row.updated_by_name : ''].filter(Boolean).join('. ');
   document.getElementById('user-error').textContent = '';
+  await ensureAccessCatalog();
+  userPermDraft = row.permissions ? clonePermDraft(row.permissions) : clonePermDraft(row.access || emptyPermDraft(row.role || 'office'));
+  userPermReset = !row.permissions;
+  renderUserPermissions();
 }
 
 async function openUser(id) {
   const row = await api('/users/' + id);
-  fillUserForm(row);
+  await fillUserForm(row);
   return true;
 }
 
@@ -6533,6 +6759,9 @@ async function saveUser() {
     role: document.getElementById('user-role').value,
     active: document.getElementById('user-active').checked,
   };
+  if (body.role === 'admin' || userPermReset || permDraftMatchesRole(body.role)) body.permissions = null;
+  else body.permissions = userPermDraft;
+  if (userPermReset) body.reset_permissions = true;
   const password = document.getElementById('user-password').value;
   if (password) body.password = password;
   try {
