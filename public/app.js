@@ -344,7 +344,13 @@ function showSection(id, options) {
   }
   if (id === 'rates') loadRates();
   if (id === 'company') loadCompany();
-  if (id === 'users') loadUsers();
+  if (id === 'users') {
+    if (!keep) {
+      editingUserId = null;
+      hideEl('user-form');
+    }
+    loadUsers();
+  }
   if (id === 'attendance') loadAttendance();
   if (id === 'xero') {
     if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
@@ -365,11 +371,17 @@ function showSection(id, options) {
     loadDockets();
   }
   if (id === 'invoices') {
-    if (!keep) hideEl('invoice-detail');
+    if (!keep) {
+      hideEl('invoice-detail');
+      hideEl('add-invoice-form');
+    }
     loadInvoices();
   }
   if (id === 'stock') {
-    if (!keep) hideEl('stock-record');
+    if (!keep) {
+      hideEl('stock-record');
+      hideEl('add-stock-form');
+    }
     loadStock();
   }
   if (id === 'procurement') {
@@ -491,6 +503,10 @@ function listApi() {
 function statusPillHtml(status) {
   const text = statusLabel(status || '');
   return typeof Lists !== 'undefined' && Lists.statusPill ? Lists.statusPill(text) : `<span class="pill neutral">${esc(text)}</span>`;
+}
+
+function backButtonHtml(action) {
+  return `<button type="button" class="btn-secondary record-back" data-action="${esc(action || 'go-back')}">Back</button>`;
 }
 
 function statusLabel(value) {
@@ -636,6 +652,13 @@ const RECORD_SECTION = {
   wo: 'works', docket: 'dockets', user: 'users',
 };
 
+function syncNewDraftKeep(hash) {
+  const record = /^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|bill|wo|docket|user)\//.test(hash || '');
+  if (hash !== '#quote/new' && !record) newDraftKeep.quote = false;
+  if (hash !== '#order/new' && !record) newDraftKeep.order = false;
+  if (hash !== '#part/new' && !record) newDraftKeep.part = false;
+}
+
 async function applyRoute() {
   if (location.hash === '#clock' || location.pathname === '/clock') {
     location.replace('/clock');
@@ -645,6 +668,7 @@ async function applyRoute() {
   captureScroll();
   const hash = location.hash || '#dashboard';
   routeHash = hash;
+  syncNewDraftKeep(hash);
   if (hash === '#quote/new') return sectionAllowed('quotes') ? openNewQuote() : showSection('dashboard');
   if (hash === '#order/new') {
     if (currentRole() === 'workshop') return showSection('orders');
@@ -737,8 +761,8 @@ function paintFloor(data) {
       <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
       <td>${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
-      <td>${row.overdue ? '<span class="pill bad">Overdue</span>' : statusPillHtml(row.status)}</td>
-      <td class="due">${esc(formatDateAU(row.due_date) || '—')}</td>
+      <td>${statusPillHtml(row.status)}</td>
+      <td class="due">${row.overdue ? '<span class="pill bad">Overdue</span> ' : ''}${esc(formatDateAU(row.due_date) || '—')}</td>
     </tr>`).join('') || '<tr><td colspan="10">No open works orders</td></tr>';
 }
 
@@ -1909,7 +1933,9 @@ function showPartEditor() {
 async function openNewPart() {
   revealSection('parts');
   setRecordMode('parts', true);
-  if (!state.partDraft || state.partDraft.part_id) state.partDraft = emptyLine();
+  const reusePart = newDraftKeep.part && state.partDraft && !state.partDraft.part_id;
+  newDraftKeep.part = false;
+  if (!reusePart) state.partDraft = emptyLine();
   if (!state.partDraft.number) {
     const next = await api('/parts/next-number');
     state.partDraft.number = next.number || '';
@@ -1927,9 +1953,10 @@ async function openPart(id, focus) {
   state.partDraft = draftFromPart(part);
   document.getElementById('part-editor').classList.remove('hidden');
   renderPartEditor();
-  const headingId = focus === 'bom' ? 'part-bom-heading' : focus === 'routing' ? 'part-routing-heading' : 'part-customer-banner';
-  const heading = document.getElementById(headingId);
-  if (heading) heading.scrollIntoView({ block: 'start' });
+  if (focus === 'bom' || focus === 'routing') {
+    const heading = document.getElementById(focus === 'bom' ? 'part-bom-heading' : 'part-routing-heading');
+    if (heading) heading.scrollIntoView({ block: 'start' });
+  }
 }
 
 function partEditorElement() {
@@ -1944,9 +1971,9 @@ function renderPartEditor() {
   const net = lineCost(Object.assign({}, draft, { quantity: 1, pricing_mode: 'markup', markup_pct: 0 }));
   root.innerHTML = `<div class="editor">
     <div class="record-top">
+      ${backButtonHtml('close-part')}
       <h1>${draft.part_id && draft.number ? esc(draft.number) : 'New part'}</h1>
       <span class="record-spacer"></span>
-      <button type="button" class="btn-secondary" data-action="close-part">Back</button>
       ${draft.part_id && canDeleteRecords() ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
       <button type="button" class="btn-primary" data-action="save-part">Save part</button>
     </div>
@@ -2091,19 +2118,38 @@ async function showNewQuote() {
   navigate('#quote/new');
 }
 
+const newDraftKeep = { quote: false, order: false, part: false };
+
+function markNewDraftDetour() {
+  const hash = location.hash || '';
+  if (hash === '#quote/new' && state.quote && !state.quote.id) {
+    readQuoteEditor();
+    newDraftKeep.quote = true;
+  }
+  if (hash === '#order/new' && state.order && !state.order.id) {
+    readOrderEditor();
+    newDraftKeep.order = true;
+  }
+  if (hash === '#part/new' && state.partDraft && !state.partDraft.part_id) newDraftKeep.part = true;
+}
+
+function freshQuoteDraft() {
+  return {
+    id: null,
+    quote_number: '',
+    customer_id: '',
+    notes: '',
+    lines: [Object.assign(emptyLine(), { editing: true, expanded: false })],
+  };
+}
+
 async function openNewQuote() {
   revealSection('quotes');
   setRecordMode('quotes', true);
-  if (!state.quote || state.quote.id) {
-    await loadRefs();
-    state.quote = {
-      id: null,
-      quote_number: '',
-      customer_id: state.customers[0] ? state.customers[0].id : '',
-      notes: '',
-      lines: [Object.assign(emptyLine(), { editing: true, expanded: false })],
-    };
-  }
+  const reuse = newDraftKeep.quote && state.quote && !state.quote.id;
+  newDraftKeep.quote = false;
+  await loadRefs();
+  if (!reuse) state.quote = freshQuoteDraft();
   document.getElementById('quote-editor').classList.remove('hidden');
   renderQuote();
 }
@@ -2188,11 +2234,11 @@ function renderQuote() {
     : '';
   root.innerHTML = `<div class="editor">
     <div class="record-top">
+      ${backButtonHtml('close-quote')}
       <h1>${quote.quote_number ? esc(quote.quote_number) : 'New quote'}</h1>
       ${statusPillHtml(quote.status || 'draft')}
       <span class="record-spacer"></span>
       ${quote.id ? docActions('quote') : ''}
-      <button type="button" class="btn-secondary" data-action="close-quote">Back</button>
       ${quote.id ? deleteButtonHtml('delete-quote', quote.id) : ''}
       <button type="button" class="btn-primary" id="save-quote" data-action="save-quote">Save quote</button>
     </div>
@@ -2301,6 +2347,7 @@ function closeRecordModal() {
 }
 
 async function openRecordEditor(kind, partId) {
+  markNewDraftDetour();
   await loadRefs();
   const part = await api('/parts/' + partId);
   state.partDraft = draftFromPart(part);
@@ -2309,9 +2356,10 @@ async function openRecordEditor(kind, partId) {
   document.getElementById('record-modal-title').textContent = titles[state.recordModal] || 'Edit part';
   document.getElementById('record-modal').classList.remove('hidden');
   renderPartEditor();
-  const headingId = state.recordModal === 'bom' ? 'part-bom-heading' : state.recordModal === 'routing' ? 'part-routing-heading' : 'part-customer-banner';
-  const heading = document.getElementById(headingId);
-  if (heading) heading.scrollIntoView({ block: 'start' });
+  if (state.recordModal === 'bom' || state.recordModal === 'routing') {
+    const heading = document.getElementById(state.recordModal === 'bom' ? 'part-bom-heading' : 'part-routing-heading');
+    if (heading) heading.scrollIntoView({ block: 'start' });
+  }
 }
 
 async function openRecordPage(kind, id) {
@@ -2750,6 +2798,7 @@ function renderCreateForm(kind, text) {
 
 function openCreateFromSearch(host, kind, text) {
   if (!host) return;
+  markNewDraftDetour();
   const modal = document.getElementById('create-modal');
   const body = document.getElementById('create-body');
   state.createStack = state.createStack || [];
@@ -2772,6 +2821,9 @@ function openCreateFromSearch(host, kind, text) {
 }
 
 function closeCreateModal() {
+  newDraftKeep.quote = false;
+  newDraftKeep.order = false;
+  newDraftKeep.part = false;
   state.createStack = [];
   state.createHostId = '';
   state.createKind = '';
@@ -2890,6 +2942,7 @@ let customerModalSelectId = 'q-customer';
 let customerModalSaving = false;
 
 async function openAddCustomerModal(selectId) {
+  markNewDraftDetour();
   customerModalSelectId = selectId || 'q-customer';
   clearCustomerForm('qc');
   document.getElementById('customer-modal').classList.remove('hidden');
@@ -2904,6 +2957,8 @@ function closeCustomerModal() {
   document.getElementById('customer-modal').classList.add('hidden');
   syncPageView();
   viewDirty = false;
+  newDraftKeep.quote = false;
+  newDraftKeep.order = false;
   if (history.state && history.state.faber === 'customer') history.back();
 }
 
@@ -3005,7 +3060,7 @@ function readQuoteEditor() {
   const requested = document.getElementById('q-requested');
   if (requested) quote.requested_by = requested.value;
   const customer = document.getElementById('q-customer');
-  if (customer) quote.customer_id = customer.value ? Number(customer.value) : quote.customer_id;
+  if (customer) quote.customer_id = customer.value ? Number(customer.value) : '';
   (quote.lines || []).forEach((line, index) => {
     const qty = document.getElementById('ql-' + index + '-qty');
     const price = document.getElementById('ql-' + index + '-price');
@@ -3029,7 +3084,7 @@ async function saveQuote() {
   readQuoteEditor();
   const quote = state.quote;
   if (!quote) return;
-  if (!quote.customer_id) { status('Choose a customer, or add one from the quote.', true); return; }
+  if (!quote.customer_id) { status('Choose a customer before saving this quote.', true); return; }
   for (const line of quote.lines) {
     if (!String(line.name || '').trim()) { status('Each part line needs a name.', true); return; }
     if (!(Number(line.quantity) > 0)) { status('Each line needs a quantity greater than zero.', true); return; }
@@ -3071,6 +3126,7 @@ async function onClick(event) {
   const prefix = button.dataset.prefix;
   const draft = prefix ? draftFor(prefix) : null;
   try {
+    if (action === 'go-back') return goBack();
     if (action === 'save-typeahead-create') return saveTypeaheadCreate();
     if (action === 'save-material') return saveMaterialRecord();
     if (action === 'add-material-supplier' && state.materialDraft) {
@@ -3599,7 +3655,8 @@ function renderStockRecord(id) {
   if (!host) return;
   if (!item) {
     host.classList.remove('hidden');
-    host.innerHTML = '<p>Material not found.</p>';
+    setRecordMode('stock', true);
+    host.innerHTML = `<div class="record-top">${backButtonHtml()}</div><p>Material not found.</p>`;
     return;
   }
   state.materialDraft = {
@@ -3650,7 +3707,7 @@ function paintStockRecord() {
       <button type="button" class="btn-small btn-danger" data-action="remove-material-supplier" data-row="${index}">Remove</button>
     </div>`;
   }).join('');
-  host.innerHTML = `${auditNote(draft)}<h2>${recordAnchor('stock', draft.id, stockLabel(draft) || 'Material')}</h2>
+  host.innerHTML = `<div class="record-top">${backButtonHtml()}<h1>${esc(stockLabel(draft) || 'Material')}</h1></div>${auditNote(draft)}<h2>${recordAnchor('stock', draft.id, stockLabel(draft) || 'Material')}</h2>
     <div class="grid-2">
       <label class="field"><span>Name</span><input id="mat-name" value="${esc(draft.name)}"></label>
       <label class="field"><span>SKU</span><input id="mat-sku" value="${esc(draft.sku)}"></label>
@@ -3773,8 +3830,15 @@ async function loadStock() {
   } catch (err) { status(err.message, true); }
 }
 
+function closeAddStock() {
+  hideEl('add-stock-form');
+  setRecordMode('stock', false);
+}
+
 function showAddStock() {
   state.editingStockId = null;
+  setRecordMode('stock', true);
+  hideEl('stock-record');
   document.getElementById('add-stock-form').classList.remove('hidden');
   const host = document.getElementById('s-group-search');
   if (host) host.dataset.value = '';
@@ -3800,7 +3864,7 @@ async function addStock() {
     if (state.editingStockId) await api('/stock/' + state.editingStockId, { method: 'PUT', body: JSON.stringify(payload) });
     else await api('/stock', { method: 'POST', body: JSON.stringify(payload) });
     state.editingStockId = null;
-    document.getElementById('add-stock-form').classList.add('hidden');
+    closeAddStock();
     await reloadRefs();
     loadStock();
   } catch (err) { status(err.message, true); }
@@ -3837,7 +3901,9 @@ async function openNewOrder() {
   revealSection('orders');
   setRecordMode('orders', true);
   await ensureDeliveryTerms();
-  if (!state.order || state.order.id) {
+  const reuse = newDraftKeep.order && state.order && !state.order.id;
+  newDraftKeep.order = false;
+  if (!reuse) {
     const first = emptyOrderLine();
     first.editing = true;
     state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [first], po_files: [] };
@@ -3935,11 +4001,11 @@ function renderOrder() {
       <p id="ord-customer-open" class="customer-open span-2">${customerOpenHtml(order.customer_id, customer)}</p>`;
   root.innerHTML = `<div class="editor">
     <div class="record-top">
+      ${backButtonHtml('close-order')}
       <h1>${order.order_number ? esc(order.order_number) : 'New order'}</h1>
       ${statusPillHtml(order.status || 'confirmed')}
       <span class="record-spacer"></span>
       ${order.id && !floor ? docActions('order') : ''}
-      <button type="button" class="btn-secondary" data-action="close-order">Back</button>
       ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
       ${floor ? '' : '<button type="button" class="btn-primary" data-action="save-order">Save order</button>'}
     </div>
@@ -4140,20 +4206,31 @@ function renderInvoiceDetail(row) {
   root.scrollIntoView({ block: 'start' });
 }
 
+function closeAddInvoice() {
+  hideEl('add-invoice-form');
+  setRecordMode('invoices', false);
+}
+
 function showAddInvoice() {
   setRecordMode('invoices', true);
   hideEl('invoice-detail');
   document.getElementById('add-invoice-form').classList.remove('hidden');
   const host = document.getElementById('i-customer-search');
-  if (host) host.dataset.value = '';
+  if (host) {
+    host.dataset.value = '';
+    if (host._typeahead) host._typeahead.set('', '');
+  }
+  const total = document.getElementById('i-total');
+  const due = document.getElementById('i-due');
+  if (total) total.value = '';
+  if (due) due.value = '';
   refreshCustomerOpen('i-customer-open', '', null);
   bindRecordSearches(document.getElementById('add-invoice-form'));
 }
 
 async function addInvoice() {
   await api('/invoices', { method: 'POST', body: JSON.stringify({ customer_id: +document.getElementById('i-customer').value, total: +document.getElementById('i-total').value || 0, due_date: document.getElementById('i-due').value }) });
-  document.getElementById('add-invoice-form').classList.add('hidden');
-  setRecordMode('invoices', false);
+  closeAddInvoice();
   loadInvoices();
 }
 
@@ -4282,6 +4359,7 @@ async function addSupplier() {
 let supplierModalSaving = false;
 
 async function openAddSupplierModal() {
+  markNewDraftDetour();
   fillPartyForm('ns', null);
   fillSupplierExtras('ns', null);
   document.getElementById('supplier-modal').classList.remove('hidden');
@@ -4742,7 +4820,7 @@ function renderBillDetail(bill) {
   root.classList.remove('hidden');
   const lines = (bill.lines || []).map(line => `<tr><td>${esc(line.sku || '')}</td><td>${esc(line.name || '')}</td><td>${esc(line.quantity)}</td><td>${aud(line.unit_price || 0)}</td><td>${aud(line.line_total || 0)}</td></tr>`).join('');
   const files = (bill.files || []).map(file => `<a href="${esc(file.drive_url)}" target="_blank" rel="noopener">${esc(file.name || 'Document')}</a>`).join('<br>');
-  root.innerHTML = `<div class="record-page">${auditNote(bill)}
+  root.innerHTML = `<div class="record-page"><div class="record-top">${backButtonHtml()}<h1>${esc(bill.number)}</h1></div>${auditNote(bill)}
     <div class="row-actions"><h2 style="margin:0">${esc(bill.number)}</h2>
       <button type="button" data-action="send-bill-xero" data-id="${bill.id}">Send to Xero as draft bill</button>
       ${deleteButtonHtml('delete-bill', bill.id)}
@@ -4837,11 +4915,12 @@ function fillPoEditor(row) {
   const actions = document.getElementById('po-form-actions');
   if (actions) {
     const saved = !!(row && row.id);
-    actions.innerHTML = `<h2 id="po-form-title" style="margin:0">${row && row.po_number ? esc(row.po_number) : 'New purchase order'}</h2>
-      ${floor ? '' : '<button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>'}
+    actions.innerHTML = `<button type="button" class="btn-secondary record-back" onclick="closePoForm()">Back</button>
+      <h2 id="po-form-title" style="margin:0">${row && row.po_number ? esc(row.po_number) : 'New purchase order'}</h2>
+      <span class="record-spacer"></span>
       ${saved && !floor ? docActions('po') : ''}
-      <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
-      ${saved && !floor ? deleteButtonHtml('delete-po', row.id) : ''}`;
+      ${saved && !floor ? deleteButtonHtml('delete-po', row.id) : ''}
+      ${floor ? '' : '<button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>'}`;
   }
   if (row && row.id) state.poDocument = row;
   else state.poDocument = null;
@@ -4909,7 +4988,7 @@ function renderMoDetail(row) {
   setRecordMode('production', true);
   hideEl('add-mo-form');
   root.classList.remove('hidden');
-  root.innerHTML = `<div class="record-page">${auditNote(row)}<h2>${esc(row.mo_number)}</h2>
+  root.innerHTML = `<div class="record-page"><div class="record-top">${backButtonHtml()}<h1>${esc(row.mo_number)}</h1></div>${auditNote(row)}<h2>${esc(row.mo_number)}</h2>
     <p>Part number ${row.part_id ? recordAnchor('part', row.part_id, ((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).number || 'Part') : '—'}</p>
     <p>Description ${esc(((state.parts || []).find(item => item.id === Number(row.part_id)) || {}).name || row.product || '')}</p>
     <p>Quantity ${esc(row.quantity)}</p>
@@ -4919,6 +4998,11 @@ function renderMoDetail(row) {
     <div>${poMaterialsHtml(row.materials)}</div>
     ${deleteButtonHtml('delete-mo', row.id)}</div>`;
   root.scrollIntoView({ block: 'start' });
+}
+
+function closeAddMO() {
+  hideEl('add-mo-form');
+  setRecordMode('production', false);
 }
 
 async function showAddMO() {
@@ -4944,8 +5028,7 @@ async function addMO() {
       part_id: partId || null,
     }),
   });
-  document.getElementById('add-mo-form').classList.add('hidden');
-  setRecordMode('production', false);
+  closeAddMO();
   loadMOs();
 }
 
@@ -4959,6 +5042,7 @@ document.addEventListener('click', event => {
   if (!confirmLeave()) return;
   readQuoteEditor();
   readOrderEditor();
+  markNewDraftDetour();
   const from = location.hash || '#dashboard';
   const editorOpen = ['quote-editor', 'order-editor', 'part-editor', 'stock-record', 'add-po-form'].some(id => {
     const el = document.getElementById(id);
@@ -5254,6 +5338,7 @@ function renderWorksDetail() {
   </tr>`).join('');
   const finished = wo.status === 'finished' || wo.status === 'cancelled';
   root.innerHTML = `<div class="record-page">
+    <div class="record-top no-print">${backButtonHtml()}<h1>${esc(wo.number)}</h1>${statusPillHtml(wo.status)}</div>
     ${auditNote(wo)}
     <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
       ${wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
@@ -5365,9 +5450,8 @@ function renderDocketDetail() {
     <td>${esc(line.unit || '')}</td>
   </tr>`).join('');
   root.innerHTML = `<div class="record-page">
-    ${docHead(docket.company, 'Delivery docket', docket.number)}
-    ${auditNote(docket)}
     <div class="record-top no-print">
+      ${backButtonHtml()}
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
       ${statusPillHtml(docket.status)}
       <span class="record-spacer"></span>
@@ -5376,6 +5460,8 @@ function renderDocketDetail() {
       ${docActions('docket')}
       ${deleteButtonHtml('delete-docket', docket.id)}
     </div>
+    ${docHead(docket.company, 'Delivery docket', docket.number)}
+    ${auditNote(docket)}
     <div class="grid-2">
       <p>Customer number ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_number || '—') : '—'}</p>
       <p>Customer name ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_name || '—') : '—'}</p>
@@ -5468,9 +5554,8 @@ function invoiceSheet(row) {
     ? (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, row.docket_numbers[index] || 'Docket')).join(', ')
     : 'Not delivered';
   return `<div class="record-page">
-    ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
-    ${auditNote(row)}
     <div class="record-top">
+      ${backButtonHtml()}
       <h1>${esc(row.invoice_number || 'Invoice')}</h1>
       ${statusPillHtml(row.status || 'draft')}
       <span class="record-spacer"></span>
@@ -5479,6 +5564,8 @@ function invoiceSheet(row) {
       ${xeroActions(row)}
       ${deleteButtonHtml('delete-invoice', row.id)}
     </div>
+    ${docHead(row.company, 'Tax Invoice', row.invoice_number)}
+    ${auditNote(row)}
     <p>${xeroBadge(row)}${row.last_error ? ' <span class="hint">' + esc(row.last_error) + '</span>' : ''}</p>
     <div class="grid-2">
       <p>Customer number ${row.customer_id ? customerPageLink(row.customer_id, row.customer_number || '—') : '—'}</p>

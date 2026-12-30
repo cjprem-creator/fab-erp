@@ -1147,8 +1147,10 @@ app.put('/api/settings/quote-numbers', authenticate, async (req, res) => {
 
 app.post('/api/quotes', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
+    const body = req.body || {};
+    if (!body.customer_id) throw records.httpError(400, 'Customer is required');
     const quoteNumber = await store.allocateQuoteNumber(client);
-    const quote = records.saveQuote(data, null, req.body || {}, req.user.username, quoteNumber);
+    const quote = records.saveQuote(data, null, body, req.user.username, quoteNumber);
     res.json(records.presentQuote(data, quote));
   });
 });

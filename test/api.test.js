@@ -185,6 +185,13 @@ test('a quote can create a part, then a second quote reuses it', async () => {
   assert.equal(customerHit.data.length, 1);
   assert.equal(customerHit.data[0].id, customer.data.id);
 
+  const quoteWithoutCustomer = await api('POST', '/api/quotes', {
+    notes: 'No customer yet',
+    lines: [{ quantity: 1, name: 'Loose plate', pricing_mode: 'markup', markup_pct: 25 }],
+  });
+  assert.equal(quoteWithoutCustomer.status, 400);
+  assert.match(String(quoteWithoutCustomer.data.error || ''), /Customer is required/);
+
   const created = await api('POST', '/api/quotes', {
     customer_id: customer.data.id,
     notes: 'Gate bracket',

@@ -85,6 +85,36 @@ test('a second click of the same key is described as descending', () => {
   assert.equal(matched[0].number, 'SO04000');
 });
 
+test('not started status pills stay neutral while overdue and cancelled stay red', () => {
+  assert.match(Lists.statusPill('Not started'), /pill neutral/);
+  assert.match(Lists.statusPill('Overdue'), /pill bad/);
+  assert.match(Lists.statusPill('Cancelled'), /pill bad/);
+  const floor = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(floor, /statusPillHtml\(row\.status\)/);
+  assert.equal(floor.includes("row.overdue ? '<span class=\"pill bad\">Overdue</span>' : statusPillHtml(row.status)"), false);
+});
+
+test('a new quote starts with no customer and does not reuse an abandoned draft', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /function freshQuoteDraft/);
+  assert.match(app, /customer_id: ''/);
+  assert.equal(app.includes('customer_id: state.customers[0]'), false);
+  assert.match(app, /Choose a customer before saving this quote/);
+  assert.match(app, /newDraftKeep\.quote && state\.quote && !state\.quote\.id/);
+  assert.match(app, /markNewDraftDetour\(\)/);
+});
+
+test('opened records keep a Back control in the page markup', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  const html = require('fs').readFileSync(require('path').join(__dirname, '../public/index.html'), 'utf8');
+  assert.match(app, /function backButtonHtml/);
+  assert.match(app, /docket\.number \|\| 'Delivery docket'/);
+  assert.match(app, /backButtonHtml\(\)/);
+  assert.match(html, /closeAddInvoice\(\)/);
+  assert.match(html, /closeAddStock\(\)/);
+  assert.match(html, /closeAddMO\(\)/);
+});
+
 test('list rows are not marked as whole-row open targets', () => {
   const source = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.equal(source.includes('data-open'), false);

@@ -11,7 +11,7 @@
   function statusPill(value) {
     const text = String(value || '');
     let tone = 'neutral';
-    if (/overdue|cancel|unpaid|not started/i.test(text)) tone = 'bad';
+    if (/overdue|cancel|unpaid/i.test(text)) tone = 'bad';
     else if (/progress|production|partial|ready|sent|dispatch/i.test(text)) tone = 'info';
     else if (/finish|deliver|paid|received|accept|invoice|confirm/i.test(text)) tone = 'good';
     return '<span class="pill ' + tone + '">' + esc(text) + '</span>';
