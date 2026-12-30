@@ -222,6 +222,10 @@
         <h1>Invoices</h1>
         <button class="btn-primary" onclick="showAddInvoice()">+ New</button>
         <div id="add-invoice-form" class="hidden form-box">
+          <div class="record-top">
+            <button type="button" class="btn-secondary" onclick="closeAddInvoice()">Back</button>
+            <h2>New invoice</h2>
+          </div>
           <label class="field"><span>Customer</span><div id="i-customer-search" class="typeahead-host" data-search="customer" data-hidden-id="i-customer"></div></label>
           <p id="i-customer-open" class="customer-open"></p>
           <input id="i-total" type="number" placeholder="Total">
@@ -237,6 +241,10 @@
         <h1>Stock</h1>
         <button class="btn-primary" onclick="showAddStock()">+ Add</button>
         <div id="add-stock-form" class="hidden form-box">
+          <div class="record-top">
+            <button type="button" class="btn-secondary" onclick="closeAddStock()">Back</button>
+            <h2>New material</h2>
+          </div>
           <input id="s-name" placeholder="Name">
           <input id="s-sku" placeholder="SKU">
           <input id="s-qty" type="number" value="0" placeholder="On hand">
@@ -269,10 +277,11 @@
         <h1>Purchase orders</h1>
         <button type="button" class="btn-primary" id="new-po" onclick="showAddPO()">+ New PO</button>
         <div id="add-po-form" class="hidden po-editor">
-          <div class="row-actions" id="po-form-actions">
-            <h2 id="po-form-title" style="margin:0">New purchase order</h2>
-            <button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>
+          <div class="row-actions record-top" id="po-form-actions">
             <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
+            <h2 id="po-form-title" style="margin:0">New purchase order</h2>
+            <span class="record-spacer"></span>
+            <button type="button" class="btn-primary" id="po-save" onclick="addPO()">Save</button>
           </div>
           <div class="po-head">
             <label class="field"><span>Supplier</span><div id="po-supplier-search" class="typeahead-host" data-search="supplier" data-hidden-id="po-supplier"></div></label>
@@ -300,6 +309,10 @@
         <h1>Production</h1>
         <button onclick="showAddMO()">+ New MO</button>
         <div id="add-mo-form" class="hidden form-box">
+          <div class="record-top">
+            <button type="button" class="btn-secondary" onclick="closeAddMO()">Back</button>
+            <h2>New manufacturing order</h2>
+          </div>
           <label class="field"><span>Part number</span><div id="mo-part-search" class="typeahead-host" data-search="part" data-hidden-id="mo-part"></div></label>
           <label class="field"><span>Description</span><input id="mo-product" placeholder="Description"></label>
           <input id="mo-qty" type="number" value="1">
@@ -472,7 +485,10 @@
           <table id="users-table"><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th></tr></thead><tbody></tbody></table>
         </div>
         <div id="user-form" class="hidden form-box">
-          <h2 id="user-form-title">New user</h2>
+          <div class="record-top">
+            <button type="button" class="btn-secondary" onclick="cancelUserForm()">Back</button>
+            <h2 id="user-form-title">New user</h2>
+          </div>
           <label class="field"><span>Username</span><input id="user-username" autocomplete="off"></label>
           <label class="field"><span>Full name</span><input id="user-full-name" autocomplete="name"></label>
           <label class="field"><span>Email</span><input id="user-email" type="email" autocomplete="email"></label>

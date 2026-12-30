@@ -339,7 +339,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   button.btn-danger:hover { background: #FBDCDC; }
   button.linkish { background: none; border: 0; padding: 0; }
   .card, .record-page, .editor, .form-box, .po-editor, .floor-quote, .columns-menu, .modal-panel, .table-scroll { background: #F4FAF8; border: 1px solid #B5D1CB; box-shadow: 0 1px 3px rgba(14,52,56,.08); border-radius: 14px; }
-  .table-scroll { padding: 4px 6px 2px; margin-top: 12px; overflow: visible; }
+  .table-scroll { padding: 4px 6px 2px; margin-top: 12px; overflow-x: auto; overflow-y: clip; }
   thead th { position: sticky; top: var(--app-header-h, 96px); background: #F4FAF8; z-index: 3; }
   thead tr.filters th { top: calc(var(--app-header-h, 96px) + 38px); }
   .table-scroll table, .record-page table, .editor table, .card table { box-shadow: none; border: 0; background: transparent; margin-top: 0; border-radius: 0; }
@@ -359,6 +359,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   #floor-works { border-collapse: collapse; }
   #floor-works th, #floor-works td { border-left: 0; border-right: 0; }
   #floor-works td.right, #floor-works td.due, #floor-works th.due { white-space: nowrap; }
+  #floor-works td.due .pill { margin-right: 6px; }
   #floor-works tr.overdue td { background: #FDF6F6; }
   #floor-works td.desc { white-space: normal; overflow-wrap: anywhere; }
   label.field.check-inline { flex-direction: row; align-items: center; gap: 8px; }
@@ -394,6 +395,9 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .pill.info { background: #D6E9F5; color: #1B5A85; }
   .pill.neutral { background: #E1E8E7; color: #43575A; }
   .record-top, .record-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+  .record-top { position: sticky; top: var(--app-header-h, 96px); z-index: 6; background: #CFE5E0; padding: 8px 0; }
+  .record-top .record-back { flex: none; }
+  #part-bom-heading, #part-routing-heading, #part-customer-banner { scroll-margin-top: calc(var(--app-header-h, 96px) + 64px); }
   #order-editor, #quote-editor, #part-editor, #po-detail, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, .record-page, .record-card, .section { scroll-margin-top: calc(var(--app-header-h, 96px) + 8px); }
   .record-spacer { flex: 1; }
   .record-sub { color: #4F6B6A; }
