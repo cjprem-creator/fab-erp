@@ -145,6 +145,7 @@ async function login() {
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('login-error').textContent = '';
+    clearLoginFields();
     await reloadRefs();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     await applyRoute();
@@ -215,6 +216,13 @@ function applyRoleNav() {
   if (newPo) newPo.classList.toggle('hidden', role === 'workshop');
 }
 
+function clearLoginFields() {
+  const username = document.getElementById('username');
+  const password = document.getElementById('password');
+  if (username) username.value = '';
+  if (password) password.value = '';
+}
+
 function logout() {
   token = null;
   sessionUser = null;
@@ -223,6 +231,7 @@ function logout() {
   localStorage.removeItem('token');
   const who = document.getElementById('signed-in');
   if (who) who.textContent = '';
+  clearLoginFields();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('login-screen').classList.remove('hidden');
 }
