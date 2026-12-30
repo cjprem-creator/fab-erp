@@ -133,6 +133,9 @@ test('table headings stick without relying on overflow-y clip', () => {
   assert.equal(css.includes('overflow-y: clip'), false);
   assert.equal(/thead th \{ position: sticky/.test(css), false);
   assert.match(app, /function stickTableHeads/);
+  assert.match(app, /function stickyTopFor/);
+  const typeahead = require('fs').readFileSync(require('path').join(__dirname, '../public/typeahead.js'), 'utf8');
+  assert.match(typeahead, /document\.body\.appendChild\(menu\)/);
   assert.equal(app.includes("key: 'folder'"), false);
   assert.match(css, /\.drive-path \{[^}]*overflow-wrap: anywhere/);
 });
