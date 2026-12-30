@@ -9,7 +9,6 @@ const helpers = {
   status: value => value || '',
   orderLink: () => '',
   quoteLink: () => '',
-  deleteQuote: () => '',
   poAttached: () => '',
   customerLink: (row, field) => row && row.customer_id ? `<a href="#customer/${row.customer_id}">${row[field] || ''}</a>` : (row && row[field]) || '',
   recordLink: (kind, id, label) => id && label ? `<a href="#${kind}/${id}">${label}</a>` : (label || ''),
@@ -127,4 +126,22 @@ test('identifying list columns are links and value columns stay plain text', () 
   assert.equal(purchase.lines.find(column => column.key === 'unit_price').html, undefined);
   assert.equal(purchase.lines.find(column => column.key === 'line_total').html, undefined);
   assert.equal(purchase.collated.find(column => column.key === 'status').html, undefined);
+});
+
+test('the quotes list has no Delete column and an opened quote still has Delete', () => {
+  const quotes = DocumentLists.quoteSets(helpers);
+  const orders = DocumentLists.orderSets(helpers);
+  const purchase = DocumentLists.purchaseSets(helpers);
+  assert.equal(quotes.collated.some(column => column.key === 'actions'), false);
+  assert.equal(quotes.lines.some(column => column.key === 'actions'), false);
+  assert.equal(quotes.collated.some(column => /delete/i.test(column.label || '')), false);
+  assert.equal(orders.collated.some(column => column.key === 'actions'), false);
+  assert.equal(purchase.collated.some(column => column.key === 'actions'), false);
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  const html = require('fs').readFileSync(require('path').join(__dirname, '../public/index.html'), 'utf8');
+  assert.match(app, /deleteButtonHtml\('delete-quote', quote\.id\)/);
+  assert.equal(app.includes('deleteQuote:'), false);
+  assert.match(app, /if \(action === 'delete-quote'\)/);
+  const quotesTable = html.slice(html.indexOf('id="quotes-table"'), html.indexOf('id="orders"'));
+  assert.equal(quotesTable.includes('<th></th>'), false);
 });

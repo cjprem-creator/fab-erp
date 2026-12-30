@@ -660,7 +660,6 @@ function listHelpers() {
     partLink: (row, field) => row && row.part_id && row[field] ? recordAnchor('part', row.part_id, row[field]) : esc((row && row[field]) || ''),
     stockLink: (row, field) => row && row.stock_id && row[field] ? recordAnchor('stock', row.stock_id, row[field]) : esc((row && row[field]) || ''),
     supplierLink: (row, field) => supplierPageLink(row && row.supplier_id, row && row[field]),
-    deleteQuote: row => canDeleteRecords() ? `<button type="button" class="btn-small btn-danger" data-action="delete-quote" data-id="${row.id}">Delete</button>` : '',
     poAttached: row => (row.po_files && row.po_files.length) ? '<span class="tag" title="PO attached">📎 Yes</span>' : 'No',
   };
 }

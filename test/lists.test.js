@@ -167,6 +167,37 @@ test('a saved view that still names the removed Folder column does not break', (
   assert.deepEqual(next.hidden, ['phone']);
 });
 
+test('a saved quotes view that still names the removed Delete column does not break', () => {
+  const DocumentLists = require('../public/document-lists');
+  const quotes = DocumentLists.quoteSets({
+    aud: value => String(value),
+    date: value => value || '',
+    status: value => value || '',
+    orderLink: () => '',
+    quoteLink: () => '',
+    customerLink: () => '',
+    recordLink: () => '',
+    partLink: () => '',
+    stockLink: () => '',
+    supplierLink: () => '',
+    poAttached: () => '',
+  });
+  const next = Lists.adaptSettings({
+    filters: { actions: 'Delete', number: 'GRQ190001' },
+    sortKey: 'actions',
+    hidden: ['actions', 'due'],
+  }, quotes.collated);
+  assert.equal(next.filters.actions, undefined);
+  assert.equal(next.filters.number, 'GRQ190001');
+  assert.equal(next.sortKey, '');
+  assert.deepEqual(next.hidden, ['due']);
+  const rows = Lists.apply([
+    { quote_number: 'GRQ190001', number: 'GRQ190001' },
+    { quote_number: 'GRQ190002', number: 'GRQ190002' },
+  ], quotes.collated, next);
+  assert.deepEqual(rows.map(row => row.quote_number), ['GRQ190001']);
+});
+
 test('table headings use native sticky and an opaque heading background', () => {
   const css = require('fs').readFileSync(require('path').join(__dirname, '../public/styles.css'), 'utf8');
   const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');

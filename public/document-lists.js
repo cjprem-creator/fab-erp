@@ -34,7 +34,6 @@
         { key: 'order', label: 'Order', value: row => row.order_number || '', html: row => h.orderLink(row) },
         { key: 'lines', label: 'Lines', type: 'number', value: row => row.line_count || 0, sortValue: row => Number(row.line_count) || 0 },
         money('total', 'Total ex GST', { show: row => h.aud(row.total || 0), sort: row => row.total }),
-        { key: 'actions', label: '', value: () => '', html: row => h.deleteQuote(row) },
       ],
       lines: [
         { key: 'number', label: 'Quote', value: row => row.number || '', html: row => h.recordLink('quote', row.id, row.number) },
