@@ -2486,6 +2486,27 @@ app.delete('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, r
   });
 });
 
+app.get('/api/attendance/reviews', authenticate, requireAdmin, async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      res.json(attendance.reviewList(data, req.query.from, req.query.to, attendanceNow()));
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.post('/api/attendance/reviews', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveReview(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.delete('/api/attendance/reviews/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    attendance.deleteReview(data, req.params.id, actorName(req));
+    res.json({ deleted: true });
+  });
+});
+
 app.get('/api/attendance/leave/suggestions', authenticate, requireAdmin, async (req, res) => {
   try {
     await withAttendance(res, async data => {

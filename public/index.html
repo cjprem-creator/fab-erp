@@ -374,7 +374,20 @@
         <h2>Working hours</h2>
         <div id="attendance-hours"></div>
         <label class="field"><span>Forgotten job cut-off</span><input id="att-cutoff" type="time" value="18:00"></label>
+        <label class="field"><span>Clock allowance (minutes)</span><input id="att-grace" type="number" min="0" step="1" value="15"></label>
         <button type="button" onclick="saveAttendanceHours()">Save working hours</button>
+        <h2>Needs review</h2>
+        <div id="attendance-reviews"></div>
+        <div class="form-box">
+          <h3>Rearranged times</h3>
+          <label class="field"><span>Employee</span><select id="att-review-employee"></select></label>
+          <label class="field"><span>Date</span><input id="att-review-date" type="date"></label>
+          <label class="field"><span>Start</span><input id="att-review-start" type="time"></label>
+          <label class="field"><span>End</span><input id="att-review-end" type="time"></label>
+          <label class="field"><span>Corrected clock-out</span><input id="att-review-out" type="datetime-local"></label>
+          <button type="button" onclick="saveAttendanceReview()">Save rearranged times</button>
+        </div>
+        <div id="attendance-resolutions"></div>
         <h2>Leave</h2>
         <div class="inline-row">
           <label class="field"><span>From</span><input id="att-leave-from" type="date"></label>

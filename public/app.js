@@ -6255,7 +6255,7 @@ async function loadAttendance() {
   ]);
   state.attendanceEmployees = people;
   const options = people.map(row => '<option value="' + row.id + '">' + esc(row.name) + '</option>').join('');
-  ['att-sheet-employee', 'att-entry-employee', 'att-job-employee'].forEach(id => {
+  ['att-sheet-employee', 'att-entry-employee', 'att-job-employee', 'att-review-employee'].forEach(id => {
     const select = document.getElementById(id);
     if (select) select.innerHTML = options;
   });
@@ -6267,6 +6267,7 @@ async function loadAttendance() {
     (hours.days || []).map(day => '<tr><td>' + names[day.weekday - 1] + '</td><td><input type="checkbox" data-day="' + day.weekday + '" data-field="work" ' + (day.is_work_day ? 'checked' : '') + '></td><td><input type="time" data-day="' + day.weekday + '" data-field="start" value="' + esc(day.start_time) + '"></td><td><input type="time" data-day="' + day.weekday + '" data-field="end" value="' + esc(day.end_time) + '"></td><td><input type="number" min="0" step="1" data-day="' + day.weekday + '" data-field="break" value="' + esc(day.unpaid_break_min || 0) + '"></td><td>' + esc(day.normal_hours) + '</td></tr>').join('') +
     '</tbody></table><p>Weekly normal hours: ' + esc(hours.weekly_normal_hours) + '</p>';
   document.getElementById('att-cutoff').value = hours.job_cutoff || '18:00';
+  document.getElementById('att-grace').value = hours.grace_minutes == null ? 15 : hours.grace_minutes;
   if (!document.getElementById('att-leave-from').value) {
     const week = melbourneWeek();
     document.getElementById('att-leave-from').value = week.from;
@@ -6274,9 +6275,14 @@ async function loadAttendance() {
   }
   loadAttendanceLeave();
   loadAttendanceHolidays();
-  const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(row.kind) + '</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
-  const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>Job</td><td>' + esc(melbourneInput(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneInput(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
-  document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
+  loadAttendanceReviews();
+  const employeeName = id => {
+    const row = people.find(item => item.id === id);
+    return row ? row.name : '';
+  };
+  const entryRows = (entries.entries || []).map(row => '<tr><td>' + esc(employeeName(row.employee_id)) + '</td><td>' + esc(row.kind) + '</td><td>' + esc(melbourneStampAU(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneStampAU(row.ended_at) : 'Open') + '</td><td>' + (row.auto_clock_out ? 'Auto clock-out' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceEntry(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceEntry(' + row.id + ')">Delete</button></td></tr>').join('');
+  const jobRows = (entries.jobs || []).map(row => '<tr class="' + (row.needs_fix ? 'needs-fix' : '') + '"><td>' + esc(employeeName(row.employee_id)) + '</td><td>Job</td><td>' + esc(melbourneStampAU(row.started_at)) + '</td><td>' + esc(row.ended_at ? melbourneStampAU(row.ended_at) : 'Running') + '</td><td>' + (row.needs_fix ? 'Cut-off, needs fix' : '') + '</td><td><button type="button" class="btn-small" onclick="editAttendanceJob(' + row.id + ')">Edit</button> <button type="button" class="btn-small btn-danger" onclick="deleteAttendanceJob(' + row.id + ')">Delete</button></td></tr>').join('');
+  document.getElementById('attendance-entries').innerHTML = '<table class="dense"><thead><tr><th>Employee</th><th>Kind</th><th>Start</th><th>End</th><th>Flag</th><th></th></tr></thead><tbody>' + entryRows + jobRows + '</tbody></table>';
   document.getElementById('attendance-audit').innerHTML = '<ul>' + (entries.audit || []).map(row => '<li>' + esc((row.created_at || '') + ' ' + (row.actor || '') + ' ' + (row.detail || '')) + '</li>').join('') + '</ul>';
   state.attendanceEntries = entries;
 }
@@ -6314,7 +6320,7 @@ async function saveAttendanceHours() {
     end_time: document.querySelector('[data-day="' + weekday + '"][data-field="end"]').value,
     unpaid_break_min: Number(document.querySelector('[data-day="' + weekday + '"][data-field="break"]').value || 0),
   }));
-  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '18:00' }) });
+  await api('/attendance/hours', { method: 'PUT', body: JSON.stringify({ days, job_cutoff: document.getElementById('att-cutoff').value || '18:00', grace_minutes: Number(document.getElementById('att-grace').value) }) });
   status('Working hours saved');
   loadAttendance();
 }
@@ -6339,6 +6345,12 @@ async function loadAttendanceTimesheet() {
     '<table class="dense"><thead><tr><th>Date</th><th>Leave</th><th>Public holiday</th></tr></thead><tbody>' + dayRows + '</tbody></table>';
 }
 
+function melbourneStampAU(iso) {
+  if (!iso) return '';
+  const local = melbourneInput(iso);
+  return formatDateAU(local.slice(0, 10)) + ' ' + local.slice(11, 16);
+}
+
 function melbourneWeek() {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' }).formatToParts(new Date());
   const map = {};
@@ -6359,6 +6371,44 @@ function leaveCodeOptions(selected) {
     ['LOP', 'LOP Leave without pay'],
   ];
   return codes.map(row => '<option value="' + row[0] + '"' + (row[0] === selected ? ' selected' : '') + '>' + row[1] + '</option>').join('');
+}
+
+async function loadAttendanceReviews() {
+  const from = document.getElementById('att-leave-from').value;
+  const to = document.getElementById('att-leave-to').value || from;
+  const data = await api('/attendance/reviews?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  state.attendanceReviews = data;
+  const rows = (data.rows || []).map(row => '<tr><td>' + esc(formatDateAU(row.date)) + '</td><td>' + esc(row.employee_name) + '</td><td>' + esc(row.scheduled_start + '–' + row.scheduled_end) + '</td><td>' + esc(melbourneStampAU(row.first_in)) + '</td><td>' + esc(row.last_out ? melbourneStampAU(row.last_out) : 'Open') + '</td><td><button type="button" class="btn-small" onclick="acceptAttendanceReview(' + row.employee_id + ', \'' + row.date + '\')">Accept actual times</button></td></tr>').join('');
+  document.getElementById('attendance-reviews').innerHTML = '<table class="dense"><thead><tr><th>Date</th><th>Employee</th><th>Scheduled</th><th>First in</th><th>Last out</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="6">No days need review.</td></tr>') + '</tbody></table>';
+  document.getElementById('attendance-resolutions').innerHTML = '<table class="dense"><thead><tr><th>Date</th><th>Employee</th><th>Resolution</th><th></th></tr></thead><tbody>' +
+    ((data.resolutions || []).map(row => '<tr><td>' + esc(formatDateAU(row.date)) + '</td><td>' + esc(row.employee_name) + '</td><td>' + esc(row.resolution === 'rearranged' ? ('Rearranged ' + row.start_time + '–' + row.end_time) : 'Accepted actual times') + '</td><td><button type="button" class="btn-small btn-danger" onclick="deleteAttendanceReview(' + row.id + ')">Remove</button></td></tr>').join('') || '<tr><td colspan="4">No day resolutions.</td></tr>') +
+    '</tbody></table>';
+}
+
+async function acceptAttendanceReview(employeeId, date) {
+  await api('/attendance/reviews', { method: 'POST', body: JSON.stringify({ employee_id: employeeId, date, resolution: 'accepted' }) });
+  status('Actual times accepted');
+  loadAttendance();
+}
+
+async function saveAttendanceReview() {
+  const clockOut = document.getElementById('att-review-out').value;
+  await api('/attendance/reviews', { method: 'POST', body: JSON.stringify({
+    employee_id: Number(document.getElementById('att-review-employee').value),
+    date: document.getElementById('att-review-date').value,
+    resolution: 'rearranged',
+    start_time: document.getElementById('att-review-start').value,
+    end_time: document.getElementById('att-review-end').value,
+    clock_out: clockOut ? melbourneIso(clockOut) : '',
+  }) });
+  status('Rearranged times saved');
+  loadAttendance();
+}
+
+async function deleteAttendanceReview(id) {
+  if (!confirm('Remove this day resolution?')) return;
+  await api('/attendance/reviews/' + id, { method: 'DELETE' });
+  loadAttendance();
 }
 
 async function loadAttendanceLeave() {
