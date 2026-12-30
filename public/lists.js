@@ -220,41 +220,183 @@
     return 'flex';
   }
 
-  const FIT_WIDTH = { id: 120, code: 176, phone: 112, date: 106, num: 114, status: 124, fit: 92, due: 168 };
-  const FIT_MIN = { id: 84, code: 148, phone: 100, date: 86, num: 104, status: 100, fit: 80, due: 168 };
+  const CELL_FONT = '13px system-ui, -apple-system, sans-serif';
+  const HEAD_FONT = '650 12px system-ui, -apple-system, sans-serif';
+  const PILL_FONT = '600 12px system-ui, -apple-system, sans-serif';
+  const CELL_PAD = 18;
+  const FLEX_MIN = 56;
+  const KIND_FLOOR = { id: 52, code: 56, phone: 64, date: 86, num: 40, status: 64, fit: 72, due: 88, flex: FLEX_MIN };
+
+  function textPx(text, font) {
+    const value = String(text || '');
+    if (typeof document === 'undefined') return value.length * 7.2;
+    const canvas = textPx.canvas || (textPx.canvas = document.createElement('canvas'));
+    const ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return value.length * 7.2;
+    ctx.font = font;
+    return ctx.measureText(value).width;
+  }
+
+  function headerNeed(th) {
+    const text = String(th && th.textContent || '').replace(/[▲▼]/g, '').trim();
+    if (!text) return 36;
+    const words = text.split(/\s+/).filter(Boolean);
+    const longest = words.reduce((best, word) => textPx(word, HEAD_FONT) > textPx(best, HEAD_FONT) ? word : best, words[0] || '');
+    const full = textPx(text, HEAD_FONT);
+    const shown = full <= 88 ? full : textPx(longest, HEAD_FONT);
+    return Math.ceil(shown + CELL_PAD + 10);
+  }
+
+  function cellNeed(cell) {
+    if (!cell) return 0;
+    const pill = cell.querySelector('.pill');
+    const tag = cell.querySelector('.tag');
+    const button = cell.querySelector('button');
+    const link = cell.querySelector('a');
+    const text = String(cell.textContent || '').replace(/\s+/g, ' ').trim();
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(link || cell) : null;
+    const font = style ? (style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily) : CELL_FONT;
+    let width = textPx(text, font);
+    if (pill) {
+      const pillText = String(pill.textContent || '').trim();
+      const rest = text.replace(pillText, '').trim();
+      width = textPx(pillText, PILL_FONT) + 22 + (rest ? 6 + textPx(rest, CELL_FONT) : 0);
+    }
+    if (tag) width += 18;
+    if (button) width = Math.max(width, button.getBoundingClientRect().width || textPx(button.textContent, font) + 28);
+    return Math.ceil(width + CELL_PAD);
+  }
+
+  function filterNeed(th) {
+    if (!th) return 0;
+    if (th.querySelector('.date-filter')) return 90;
+    if (th.querySelector('select')) return 68;
+    if (th.querySelector('input')) return 46;
+    return 0;
+  }
+
+  function columnNeed(table, index, kind) {
+    const heads = table.querySelectorAll('thead tr:first-child th');
+    const filters = table.querySelectorAll('tr.filters th');
+    const head = heads[index];
+    let content = 0;
+    const body = table.tBodies && table.tBodies[0];
+    if (body) {
+      for (let r = 0; r < body.rows.length; r++) {
+        const row = body.rows[r];
+        if (row.hidden || row.cells.length !== heads.length) continue;
+        content = Math.max(content, cellNeed(row.cells[index]));
+      }
+    }
+    const floor = KIND_FLOOR[kind] || 48;
+    return Math.max(floor, headerNeed(head), content, filterNeed(filters[index]));
+  }
+
+  function planColumnWidths(columns, avail) {
+    const list = (columns || []).map(column => {
+      const kind = (column && column.kind) || 'flex';
+      const need = Math.max(36, Math.ceil((column && column.need) || 0));
+      const floor = Math.min(need, Math.max(36, Math.ceil((column && column.floor) || KIND_FLOOR[kind] || 48)));
+      return { kind, need, floor };
+    });
+    const widths = list.map(column => column.need);
+    const sum = values => values.reduce((total, value) => total + value, 0);
+    const flexIdx = [];
+    const softIdx = [];
+    const hardIdx = [];
+    list.forEach((column, index) => {
+      if (column.kind === 'flex') flexIdx.push(index);
+      else if (column.kind === 'code' || column.kind === 'phone') softIdx.push(index);
+      else hardIdx.push(index);
+    });
+    function distribute(extra, targets) {
+      if (!targets.length || extra <= 0) return extra;
+      const share = Math.floor(extra / targets.length);
+      targets.forEach(index => { widths[index] += share; });
+      extra -= share * targets.length;
+      for (let n = 0; extra > 0; n++, extra--) widths[targets[n % targets.length]] += 1;
+      return 0;
+    }
+    function shrink(indices) {
+      let overflow = sum(widths) - avail;
+      if (overflow <= 0 || !indices.length) return;
+      const surplus = indices.map(index => Math.max(0, widths[index] - list[index].floor));
+      const totalSurplus = sum(surplus);
+      if (totalSurplus <= 0) return;
+      const take = Math.min(overflow, totalSurplus);
+      let used = 0;
+      indices.forEach((index, n) => {
+        const cut = n === indices.length - 1 ? take - used : Math.floor(take * surplus[n] / totalSurplus);
+        const actual = Math.min(surplus[n], Math.max(0, cut));
+        widths[index] -= actual;
+        used += actual;
+      });
+      overflow = sum(widths) - avail;
+      for (let n = 0; overflow > 0 && n < indices.length * 4; n++) {
+        const index = indices[n % indices.length];
+        if (widths[index] > list[index].floor) {
+          widths[index] -= 1;
+          overflow -= 1;
+        }
+      }
+    }
+    if (!(avail > 0)) return { widths, tight: false };
+    if (sum(widths) <= avail) {
+      distribute(avail - sum(widths), flexIdx.length ? flexIdx : widths.map((_, index) => index));
+      return { widths, tight: false };
+    }
+    shrink(flexIdx);
+    if (sum(widths) > avail) shrink(softIdx);
+    if (sum(widths) > avail) shrink(hardIdx);
+    const tight = sum(widths) > avail;
+    if (!tight && sum(widths) < avail) distribute(avail - sum(widths), flexIdx.length ? flexIdx : widths.map((_, index) => index));
+    return { widths, tight };
+  }
 
   function fitList(table) {
     if (!table || typeof window === 'undefined') return;
     table.classList.add('list-table');
     const wrap = table.closest('.table-scroll') || table.parentElement;
     const heads = [...table.querySelectorAll('thead tr:first-child th')];
+    if (!heads.length) return;
     const wrapStyle = wrap ? getComputedStyle(wrap) : null;
     const avail = wrap ? wrap.clientWidth - parseFloat(wrapStyle.paddingLeft || 0) - parseFloat(wrapStyle.paddingRight || 0) : 0;
-    const kinds = heads.map(th => {
+    const columns = heads.map((th, index) => {
       const found = [...th.classList].find(name => name.indexOf('col-') === 0);
-      return found ? found.slice(4) : 'flex';
+      const kind = found ? found.slice(4) : 'flex';
+      return { kind, need: columnNeed(table, index, kind), floor: KIND_FLOOR[kind] || 48 };
     });
-    const flexCount = kinds.filter(kind => kind === 'flex').length;
-    function budget(widths) {
-      const fixed = kinds.reduce((sum, kind) => sum + (kind === 'flex' ? 0 : (widths[kind] || 100)), 0);
-      const flexEach = flexCount ? Math.floor((avail - fixed) / flexCount) : 0;
-      return { fixed, flexEach };
+    const plan = planColumnWidths(columns, avail);
+    function applyWidths(widths, tight) {
+      table.style.minWidth = tight ? Math.ceil(widths.reduce((total, width) => total + width, 0)) + 'px' : '';
+      heads.forEach((th, index) => {
+        const width = widths[index] + 'px';
+        th.style.width = width;
+        const filter = table.querySelectorAll('tr.filters th')[index];
+        if (filter) filter.style.width = width;
+      });
     }
-    let widths = FIT_WIDTH;
-    let plan = budget(widths);
-    if (avail > 0 && avail >= 1100 && ((flexCount && plan.flexEach < 72) || plan.fixed > avail)) {
-      widths = FIT_MIN;
-      plan = budget(widths);
+    applyWidths(plan.widths, plan.tight);
+    const refined = columns.map((column, index) => ({ kind: column.kind, need: column.need, floor: column.floor }));
+    const body = table.tBodies && table.tBodies[0];
+    if (body) {
+      heads.forEach((th, index) => {
+        if (refined[index].kind === 'flex') return;
+        let need = refined[index].need;
+        for (let r = 0; r < body.rows.length; r++) {
+          const row = body.rows[r];
+          if (row.hidden || row.cells.length !== heads.length) continue;
+          const cell = row.cells[index];
+          need = Math.max(need, cell.scrollWidth);
+          const button = cell.querySelector('button');
+          if (button) need = Math.max(need, Math.ceil(button.getBoundingClientRect().width + CELL_PAD));
+        }
+        refined[index].need = need;
+      });
     }
-    const tight = avail > 0 && (avail < 1100 || plan.fixed + flexCount * 44 > avail);
-    table.style.minWidth = tight ? Math.ceil(plan.fixed + flexCount * 84) + 'px' : '';
-    heads.forEach((th, index) => {
-      const kind = kinds[index];
-      const width = kind === 'flex' ? (tight ? 96 : Math.max(plan.flexEach, 44)) : (widths[kind] || 100);
-      th.style.width = width + 'px';
-      const filter = table.querySelectorAll('tr.filters th')[index];
-      if (filter) filter.style.width = width + 'px';
-    });
+    const next = planColumnWidths(refined, avail);
+    applyWidths(next.widths, next.tight);
+    if (typeof layoutTableScrolls === 'function') layoutTableScrolls();
   }
 
   function renderBody(table) {
@@ -724,5 +866,5 @@ if (!table._list.touched) {
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
 
-  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic, statusPill, columnKind, fitList };
+  return { esc, apply, normalized, adaptSettings, listMode, readSession, writeSession, mount, attachStatic, statusPill, columnKind, fitList, planColumnWidths };
 });
