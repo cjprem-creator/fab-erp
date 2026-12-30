@@ -2408,7 +2408,7 @@ app.put('/api/employees/:id', authenticate, requireAdmin, async (req, res) => {
 
 app.get('/api/attendance/hours', authenticate, requireAdmin, async (req, res) => {
   await withDb(res, async data => {
-    res.json({ days: data.working_hours, job_cutoff: data.attendance_settings.job_cutoff || '18:00' });
+    res.json(attendance.hoursPayload(data));
   });
 });
 
@@ -2482,6 +2482,58 @@ app.put('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res)
 app.delete('/api/attendance/jobs/:id', authenticate, requireAdmin, async (req, res) => {
   await withDb(res, async data => {
     attendance.deleteJob(data, req.params.id, actorName(req));
+    res.json({ deleted: true });
+  });
+});
+
+app.get('/api/attendance/leave/suggestions', authenticate, requireAdmin, async (req, res) => {
+  try {
+    await withAttendance(res, async data => {
+      res.json(attendance.leaveSuggestions(data, req.query.from, req.query.to, attendanceNow()));
+    });
+  } catch (err) { sendError(res, err); }
+});
+
+app.get('/api/attendance/leave', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(data.leave_entries || []);
+  });
+});
+
+app.post('/api/attendance/leave', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveLeave(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.put('/api/attendance/leave/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveLeave(data, Object.assign({}, req.body || {}, { id: Number(req.params.id) }), actorName(req)));
+  });
+});
+
+app.delete('/api/attendance/leave/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    attendance.deleteLeave(data, req.params.id, actorName(req));
+    res.json({ deleted: true });
+  });
+});
+
+app.get('/api/attendance/holidays', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(data.public_holidays || []);
+  });
+});
+
+app.post('/api/attendance/holidays', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(attendance.saveHoliday(data, req.body || {}, actorName(req)));
+  });
+});
+
+app.delete('/api/attendance/holidays/:id', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    attendance.deleteHoliday(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
 });
