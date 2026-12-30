@@ -240,7 +240,7 @@
     }
     head.innerHTML = `<tr>${columns.map(column => {
       const mark = spec.settings.sortKey === column.key ? (spec.settings.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
-      return `<th class="sortable" data-sort="${esc(column.key)}">${esc(column.label)}${mark}</th>`;
+      return `<th class="sortable${column.type === 'number' ? ' right' : ''}" data-sort="${esc(column.key)}">${esc(column.label)}${mark}</th>`;
     }).join('')}</tr><tr class="filters">${columns.map(column => {
       if (column.type === 'date') {
         const from = filters[column.key + ':from'] || '';

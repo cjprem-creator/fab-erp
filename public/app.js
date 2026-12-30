@@ -710,14 +710,14 @@ function paintFloor(data) {
   body.innerHTML = (data.works || []).map(row => `<tr class="${row.overdue ? 'overdue' : ''}">
       <td>${recordAnchor('wo', row.id, row.number || '')}</td>
       <td>${row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '')}</td>
-      <td>${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
+      <td class="desc">${row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '')}</td>
       <td class="right">${esc(row.quantity)}</td>
       <td class="right">${esc(row.finished_qty || 0)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_number)}</td>
       <td>${customerPageLink(row.customer_id, row.customer_name)}</td>
       <td>${row.order_id ? recordAnchor('order', row.order_id, row.order_number || '') : esc(row.order_number || '')}</td>
-      <td>${esc(statusLabel(row.status))}</td>
-      <td>${esc(formatDateAU(row.due_date) || '—')}</td>
+      <td>${row.overdue ? '<span class="pill bad">Overdue</span>' : statusPillHtml(row.status)}</td>
+      <td class="due">${esc(formatDateAU(row.due_date) || '—')}</td>
     </tr>`).join('') || '<tr><td colspan="10">No open works orders</td></tr>';
 }
 
@@ -1932,7 +1932,7 @@ function renderPartEditor() {
     <div class="record-banner" id="part-customer-banner">${partCustomerBanner(draft)}</div>
     ${auditNote(draft)}
     <div class="record-card field-grid">
-      <label class="field span-2"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
+      <label class="field span-2 customer-field"><span>Customer</span><div class="typeahead-host" data-search="customer" data-hidden-id="part-customer" data-value="${esc(draft.customer_id || '')}"></div></label>
       <div class="banner span-2" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
       ${fieldWrap('Part number', inputHtml('part', 'number', draft.number, { id: 'part-number', placeholder: 'AP00000' }))}
       ${fieldWrap('Description', inputHtml('part', 'name', draft.name, { id: 'part-name', placeholder: 'Customer part number and part name' }))}
@@ -2205,7 +2205,7 @@ function renderQuoteLines() {
   const root = document.getElementById('quote-lines-root');
   if (!root || !state.quote) return;
   const rows = state.quote.lines.map((line, index) => quoteLineHtml(line, index)).join('');
-  root.innerHTML = `<div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  root.innerHTML = `<div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   bindRecordSearches(root);
   paintMoneyTotals('quote-totals', state.quote.lines.map(line => lineCost(line).lineTotal));
 }
@@ -2384,9 +2384,9 @@ function quoteLineHtml(line, index) {
   return `<tr data-testid="quote-line-${index}">
     <td>${partPageLink(line.part_id, line.number || '')}</td>
       <td>${partPageLink(line.part_id, currentPartDescription(line))}</td>
-    <td>${esc(line.quantity)}</td>
+    <td class="right">${esc(line.quantity)}</td>
     <td class="right">${aud(cost.unitPrice)}</td>
-    <td class="right">${aud(cost.lineTotal)}</td>
+    <td class="right line-total">${aud(cost.lineTotal)}</td>
     <td><button type="button" class="btn-small btn-secondary" data-action="edit-quote-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
   </tr>`;
 }
@@ -3883,9 +3883,9 @@ function renderOrder() {
     }
     return `<tr>
       <td>${orderProductCell(line)}</td>
-      <td>${esc(line.quantity)}</td>
+      <td class="right">${esc(line.quantity)}</td>
       <td class="right">${aud(line.unit_price || 0)}</td>
-      <td class="right">${aud(total)}</td>
+      <td class="right line-total">${aud(total)}</td>
       <td>${esc(formatDateAU(order.due_date) || '—')}</td>
       <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
     </tr>`;
@@ -3900,8 +3900,8 @@ function renderOrder() {
       ${invoiceLinks}
     </div>` : '';
   const lineHead = floor
-    ? '<th>Product</th><th>Qty</th><th>Delivered</th><th>Due date</th>'
-    : '<th>Product</th><th>Qty</th><th>Unit price</th><th>Line total (ex GST)</th><th>Due date</th><th></th>';
+    ? '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>'
+    : '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th><th></th>';
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
       <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"><p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p></label>
