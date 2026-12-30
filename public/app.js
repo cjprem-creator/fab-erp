@@ -5518,7 +5518,7 @@ function renderDocketDetail() {
     <td>${esc(line.quantity)}</td>
     <td>${esc(line.unit || '')}</td>
   </tr>`).join('');
-  root.innerHTML = `<div class="record-page">
+  root.innerHTML = `<div class="record-page${docket.signed ? ' is-locked' : ''}">
     <div class="record-top no-print">
       ${backButtonHtml()}
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
@@ -5536,6 +5536,7 @@ function renderDocketDetail() {
       <p>Customer name ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_name || '—') : '—'}</p>
       <p>SO number ${docket.order_id ? recordAnchor('order', docket.order_id, docket.order_number || 'Order') : '—'}</p>
     </div>
+    ${docket.signed ? `<div class="record-card pickup-proof"><h2>Pickup proof</h2><div class="pickup-proof-grid"><div>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}</div><div><p>Collector ${esc(docket.collector_name || '—')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p>${docket.photo_drive_url ? `<p><a class="drive-link" href="${esc(docket.photo_drive_url)}" target="_blank" rel="noopener">Proof of delivery photo</a></p>` : ''}</div></div></div>` : ''}
     <div class="inline-row">
       <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>
@@ -5554,7 +5555,6 @@ function renderDocketDetail() {
     <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
-    ${docket.signed ? `<div class="pickup-proof"><h2>Pickup signature</h2><p>Collector ${esc(docket.collector_name || docket.delivered_by || '')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}${docket.photo_drive_url ? `<p><a class="drive-link" href="${esc(docket.photo_drive_url)}" target="_blank" rel="noopener">Proof of delivery photo</a></p>` : ''}</div>` : ''}
   </div>`;
   if (docket.signed) {
     root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });

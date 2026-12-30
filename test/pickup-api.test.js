@@ -131,6 +131,8 @@ test('pickup unlock is admin only and the device token cannot open the rest of t
 
 test('signing a docket stores the signature, marks it delivered, and locks it', async () => {
   const docket = await makeDocket();
+  const staffed = await api('PUT', '/api/delivery-dockets/' + docket.id, { delivered_by: 'Sam Staff' }, adminToken);
+  assert.equal(staffed.status, 200, JSON.stringify(staffed.data));
   const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Bay iPad' });
   const token = unlocked.data.token;
   const waiting = await api('GET', '/api/pickup/dockets', null, token);
@@ -155,6 +157,8 @@ test('signing a docket stores the signature, marks it delivered, and locks it', 
   assert.equal(detail.data.status, 'delivered');
   assert.equal(detail.data.signed, true);
   assert.equal(detail.data.collector_name, 'Alex Collector');
+  assert.equal(detail.data.delivered_by, 'Sam Staff');
+  assert.equal(detail.data.updated_by_name, 'Admin');
   assert.match(detail.data.signature_data_url, /^data:image\/png;base64,/);
   assert.equal(Object.hasOwn(detail.data, 'signature_png'), false);
   const list = await api('GET', '/api/delivery-dockets', null, adminToken);
@@ -168,6 +172,13 @@ test('signing a docket stores the signature, marks it delivered, and locks it', 
   assert.equal(removed.status, 409);
   const order = await api('GET', '/api/orders/' + docket.order_id, null, adminToken);
   assert.equal(order.data.status, 'delivered');
+});
+
+test('the Google Drive callback rejects a missing or wrong state', async () => {
+  const missing = await fetch(base + '/api/google-drive/callback?code=abc');
+  assert.equal(missing.status, 400);
+  const wrong = await fetch(base + '/api/google-drive/callback?code=abc&state=not-the-state');
+  assert.equal(wrong.status, 400);
 });
 
 test('a revoked pickup device cannot list dockets', async () => {

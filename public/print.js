@@ -85,7 +85,7 @@
     if (!doc || !doc.signatures) return '';
     const signed = doc.signed;
     if (signed && signed.image) {
-      return `<div class="signs signed"><div><span>Received by (name)</span><div class="sign-value">${esc(signed.name || '')}</div></div><div><span>Signature</span><img class="sign-image" src="${esc(signed.image)}" alt="Signature"></div><div><span>Date</span><div class="sign-value">${esc(signed.date || '')}</div></div></div>`;
+      return `<div class="signs signed"><div><span>Received by (name)</span><div class="sign-slot"><div class="sign-text">${esc(signed.name || '')}</div></div></div><div><span>Signature</span><div class="sign-slot"><img class="sign-image" src="${esc(signed.image)}" alt="Signature"></div></div><div><span>Date</span><div class="sign-slot"><div class="sign-text">${esc(signed.date || '')}</div></div></div></div>`;
     }
     return `<div class="signs"><div><span>Received by (name)</span><div class="sign-line"></div></div><div><span>Signature</span><div class="sign-line"></div></div><div><span>Date</span><div class="sign-line"></div></div></div>`;
   }
@@ -183,7 +183,10 @@
     .signs span { display: block; }
     .sign-line { border-bottom: 0.6pt solid #222; height: 14pt; margin-top: 3pt; }
     .sign-value { border-bottom: 0.6pt solid #222; min-height: 14pt; margin-top: 3pt; }
-    .sign-image { display: block; height: 32pt; width: 100%; max-width: 100%; object-fit: contain; object-position: left bottom; margin-top: 3pt; }
+    .signs.signed { align-items: end; }
+    .sign-slot { border-bottom: 0.8pt solid #222; min-height: 42pt; display: flex; align-items: flex-end; margin-top: 3pt; }
+    .sign-text { padding-bottom: 2pt; }
+    .sign-image { display: block; height: 38pt; width: auto; max-width: 100%; object-fit: contain; object-position: left bottom; }
     .doc-foot { margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
     .doc-foot .thanks { font-weight: 700; }
     .page-num { position: absolute; left: 0; right: 0; bottom: 3mm; text-align: center; font-size: 7pt; }

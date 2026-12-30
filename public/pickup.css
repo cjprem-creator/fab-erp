@@ -21,15 +21,22 @@ button.secondary, .pickup-back { background: #F4FAF8; color: #14302F; border: 1p
 .docket-card span { color: #D5EBE6; font-size: 1.05rem; }
 .pickup-meta { color: #4F6B6A; margin: 0 0 0.8rem; }
 .line-list { list-style: none; margin: 0 0 0.8rem; padding: 0; display: grid; gap: 0.5rem; max-height: 18vh; overflow: auto; }
-.line-list li { background: #EEF6F4; border: 1px solid #B5D1CB; border-radius: 10px; padding: 0.75rem 0.9rem; }
+.line-list li { display: flex; justify-content: space-between; gap: 0.8rem; align-items: baseline; background: #EEF6F4; border: 1px solid #B5D1CB; border-radius: 10px; padding: 0.75rem 0.9rem; }
+.line-qty { margin-left: auto; white-space: nowrap; font-weight: 700; }
 .sign-label { font-weight: 600; margin: 0 0 0.35rem; }
 #pickup-canvas { width: 100%; height: min(28vh, 240px); background: #fff; border: 2px solid #0E3438; border-radius: 12px; touch-action: none; display: block; }
 .sign-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin: 0.8rem 0; }
 #pickup-photo-fail { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin: 0 0 0.8rem; }
 #pickup-confirm, #pickup-unlock-btn { width: 100%; background: #FFCD00; color: #0E3438; font-weight: 700; }
-.pickup-back { width: 100%; margin-bottom: 0.8rem; }
+.sign-head { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.55rem; }
+.sign-head h2 { margin: 0; }
+.pickup-back { width: auto; min-height: 40px; padding: 0.35rem 0.9rem; font-size: 1rem; margin: 0; }
 .app-footer { margin-top: auto; padding: 1rem 0 1.1rem; color: #4F6B6A; font-size: 0.75rem; text-align: center; }
 body.drawing { overflow: hidden; }
+body.signing #pickup-app { margin-top: 0.45rem; padding-top: 0.85rem; }
+body.signing .pickup-sub,
+body.signing .pickup-error:empty,
+body.signing .pickup-ok:empty { display: none; }
 @media (orientation: landscape) {
   #pickup-app { width: min(1100px, calc(100% - 1.5rem)); }
   .line-list { max-height: 16vh; }
