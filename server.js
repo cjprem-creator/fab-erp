@@ -1308,6 +1308,8 @@ function presentDocket(data, docket, includeSignature) {
     signed_at_melbourne: pickup.melbourneStamp(docket.signed_at),
   }));
   delete presented.signature_png;
+  delete presented.photo_drive_url;
+  delete presented.photo_drive_id;
   if (includeSignature && docket.signature_png) {
     presented.signature_data_url = 'data:image/png;base64,' + docket.signature_png;
   }
@@ -2647,42 +2649,51 @@ app.get('/api/pickup/dockets/:id', authenticatePickup, async (req, res) => {
   });
 });
 
+app.post('/api/pickup/dockets/:id/photos', authenticatePickup, async (req, res) => {
+  const index = Number(req.body && req.body.index);
+  if (!Number.isInteger(index) || index < 1 || index > 10) {
+    return res.status(400).json({ error: 'Photo number must be between 1 and 10' });
+  }
+  let photo;
+  try {
+    photo = pickup.readPhoto(req.body && req.body.photo);
+    if (!photo) throw records.httpError(400, 'Photo is missing');
+  } catch (err) {
+    return sendError(res, err);
+  }
+  try {
+    let settings;
+    let docketNumber = '';
+    await store.withRead(async data => {
+      settings = Object.assign({}, data.google_drive || pickup.blankDrive());
+      const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+      if (!docket || !pickup.awaitingPickup(docket)) throw records.httpError(404, 'Delivery docket not found');
+      docketNumber = docket.number || ('docket-' + docket.id);
+    });
+    if (!settings.refresh_token_enc) throw records.httpError(400, 'Google Drive is not connected');
+    const uploaded = await googleDrive.uploadPhoto(driveIo, settings, docketNumber + '-' + index + '.jpg', photo);
+    await store.withData(async data => {
+      data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive, {
+        folder_id: settings.folder_id,
+        folder_url: settings.folder_url,
+      });
+    });
+    res.json({ ok: true, index, name: docketNumber + '-' + index + '.jpg', existed: !!uploaded.existed });
+  } catch (err) {
+    const status = err.status || 502;
+    res.status(status).json({ error: err.message || 'Photo upload failed', retry: true });
+  }
+});
+
 app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) => {
   const body = req.body || {};
   const collector = String(body.collector_name || '').trim();
   if (!collector) return res.status(400).json({ error: 'Enter the collector name' });
   let signature;
-  let photo = null;
   try {
     signature = pickup.readSignature(body.signature);
-    if (body.photo) photo = pickup.readPhoto(body.photo);
   } catch (err) {
     return sendError(res, err);
-  }
-  let uploaded = null;
-  if (photo) {
-    try {
-      let settings;
-      await store.withRead(async data => { settings = Object.assign({}, data.google_drive || pickup.blankDrive()); });
-      if (!settings.refresh_token_enc) throw records.httpError(400, 'Google Drive is not connected');
-      const docketNumber = await new Promise((resolve, reject) => {
-        store.withRead(async data => {
-          const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
-          if (!docket) reject(records.httpError(404, 'Delivery docket not found'));
-          else resolve(docket.number || ('docket-' + docket.id));
-        }).catch(reject);
-      });
-      uploaded = await googleDrive.uploadPhoto(driveIo, settings, docketNumber + '.jpg', photo);
-      await store.withData(async data => {
-        data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive, {
-          folder_id: settings.folder_id,
-          folder_url: settings.folder_url,
-        });
-      });
-    } catch (err) {
-      const status = err.status || 502;
-      return res.status(status).json({ error: err.message || 'Photo upload failed', retry: true });
-    }
   }
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
@@ -2695,10 +2706,6 @@ app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) =>
     docket.signed_at = new Date().toISOString();
     docket.status = 'delivered';
     if (req.pickupDevice && req.pickupDevice.created_by) data._actor = req.pickupDevice.created_by;
-    if (uploaded) {
-      docket.photo_drive_url = uploaded.url;
-      docket.photo_drive_id = uploaded.id;
-    }
     const device = (data.pickup_devices || []).find(row => row.id === req.pickupDevice.id);
     if (device) device.last_used_at = new Date().toISOString();
     const order = (data.orders || []).find(row => row.id === docket.order_id);

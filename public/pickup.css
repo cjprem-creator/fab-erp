@@ -27,6 +27,10 @@ button.secondary, .pickup-back { background: #F4FAF8; color: #14302F; border: 1p
 #pickup-canvas { width: 100%; height: min(28vh, 240px); background: #fff; border: 2px solid #0E3438; border-radius: 12px; touch-action: none; display: block; }
 .sign-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin: 0.8rem 0; }
 #pickup-photo-fail { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin: 0 0 0.8rem; }
+.thumb-row { display: flex; flex-wrap: wrap; gap: 0.55rem; margin: 0 0 0.7rem; }
+.thumb { position: relative; width: 72px; height: 72px; }
+.thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid #B5D1CB; display: block; }
+.thumb button { position: absolute; top: -8px; right: -8px; min-height: 28px; width: 28px; padding: 0; border-radius: 50%; background: #B3261E; color: #fff; font-size: 1rem; line-height: 1; }
 #pickup-confirm, #pickup-unlock-btn { width: 100%; background: #FFCD00; color: #0E3438; font-weight: 700; }
 .sign-head { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.55rem; }
 .sign-head h2 { margin: 0; }
