@@ -381,14 +381,17 @@ function restoreScroll(sectionId, record) {
 }
 
 let formDirty = false;
+let viewDirty = false;
 const RECORD_LIST = { order: 'orders', quote: 'quotes', part: 'parts', bom: 'boms', routing: 'routings', customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices', bill: 'bills', wo: 'works', docket: 'dockets', user: 'users' };
 
-function markClean() { formDirty = false; }
+function markClean() { formDirty = false; viewDirty = false; }
 
 function confirmLeave() {
-  if (!formDirty) return true;
+  const dirty = pageViews().length ? viewDirty : formDirty;
+  if (!dirty) return true;
   if (!confirm('Leave this page and lose unsaved changes?')) return false;
-  formDirty = false;
+  if (pageViews().length) viewDirty = false;
+  else formDirty = false;
   return true;
 }
 
@@ -399,13 +402,19 @@ function pageViews() {
 }
 
 function syncPageView() {
-  document.body.classList.toggle('page-view', pageViews().length > 0);
+  const open = pageViews().length > 0;
+  if (open && !document.body.classList.contains('page-view')) viewDirty = false;
+  if (!open) viewDirty = false;
+  document.body.classList.toggle('page-view', open);
 }
+
+let leftStartPage = false;
 
 function navigate(hash) {
   const next = hash.startsWith('#') ? hash : '#' + hash;
   if (!confirmLeave()) return;
   if ((location.hash || '#dashboard') === next) return applyRoute();
+  leftStartPage = true;
   location.hash = next;
 }
 
@@ -417,21 +426,25 @@ function listHashFor(hash) {
 function goBack() {
   if (!confirmLeave()) return;
   if (pageViews().length) {
+    const open = pageViews();
+    open[open.length - 1].classList.add('hidden');
+    syncPageView();
+    if (history.state && history.state.faber) history.back();
+    return;
+  }
+  const here = location.hash || '#dashboard';
+  const fromApp = leftStartPage || (history.state && history.state.faber);
+  if (fromApp && window.history.length > 1) {
     history.back();
     return;
   }
-  if (window.history.length > 1 && history.state && history.state.faber) {
-    history.back();
-    return;
-  }
-  if (/^#[a-z]+\/\d+/.test(location.hash || '')) navigate(listHashFor(location.hash));
-  else if (window.history.length > 1) history.back();
+  if (/^#[a-z]+\/(\d+|new)$/.test(here)) navigate(listHashFor(here));
   else navigate('#dashboard');
 }
 
 function installBackButtons() {
   document.querySelectorAll('.section > h1').forEach(heading => {
-    if (heading.closest('.page-head')) return;
+    if (heading.closest('.page-head') || heading.closest('#dashboard')) return;
     const bar = document.createElement('div');
     bar.className = 'page-head';
     heading.parentNode.insertBefore(bar, heading);
@@ -1057,7 +1070,7 @@ function customerPageLink(id, label) {
   const text = label == null ? '' : String(label);
   if (!text) return '';
   if (!id || !canOpenCustomers()) return esc(text);
-  return `<a class="customer-link" href="#customer/${id}">${esc(text)}</a>`;
+  return `<a class="record-link customer-link" href="#customer/${id}">${esc(text)}</a>`;
 }
 
 function customerOpenHtml(id, customer) {
@@ -1367,11 +1380,16 @@ function syncPartyDeleteButton(id, show) {
 }
 
 function cancelCustomerForm() {
+  const leavingRecord = !isEmbed() && /^#customer\//.test(location.hash || '');
+  if (leavingRecord && !confirmLeave()) return;
   state.editingCustomerId = null;
   document.getElementById('add-customer-form').classList.add('hidden');
   syncPartyDeleteButton('c-delete', false);
   setRecordMode('customers', false);
-  if (!isEmbed() && /^#customer\//.test(location.hash)) navigate('#customers');
+  if (leavingRecord) {
+    formDirty = false;
+    goBack();
+  }
 }
 
 async function deleteCurrentCustomer() {
@@ -1379,6 +1397,7 @@ async function deleteCurrentCustomer() {
   if (!row || !canDeleteRecords()) return;
   if (!confirmDeleteRecord('customer', row.number, row.name)) return;
   await deleteRecord('/customers/' + row.id, async () => {
+    markClean();
     cancelCustomerForm();
     await reloadRefs();
     await loadCustomers();
@@ -1433,6 +1452,7 @@ async function addCustomer() {
       const created = await submitNewCustomer('c');
       if (!created) return;
     }
+    markClean();
     cancelCustomerForm();
     await reloadRefs();
     await loadCustomers();
@@ -1874,7 +1894,6 @@ async function openNewPart() {
 }
 
 async function openPart(id, focus) {
-  if (!state.keepReturn) state.returnHash = '';
   state.keepReturn = false;
   revealSection('parts');
   setRecordMode('parts', true);
@@ -2118,7 +2137,7 @@ function orderProductCell(line) {
 function partPageLink(id, label) {
   const text = label == null || label === '' ? '—' : label;
   if (!id) return esc(text);
-  return `<a href="#part/${id}" data-action="open-part-page" data-id="${id}">${esc(text)}</a>`;
+  return `<a class="record-link" href="#part/${id}" data-id="${id}">${esc(text)}</a>`;
 }
 
 function renderQuote() {
@@ -2845,8 +2864,11 @@ async function openAddCustomerModal(selectId) {
 }
 
 function closeCustomerModal() {
+  if (!confirmLeave()) return;
   document.getElementById('customer-modal').classList.add('hidden');
   syncPageView();
+  viewDirty = false;
+  if (history.state && history.state.faber === 'customer') history.back();
 }
 
 async function saveCustomerFromModal() {
@@ -2864,6 +2886,7 @@ async function saveCustomerFromModal() {
       host.dataset.value = String(created.id);
       host._typeahead.set(created.id, customerOptionLabel(created));
     }
+    markClean();
     closeCustomerModal();
     const name = document.getElementById('q-customer-name');
     if (name) name.value = created.name || '';
@@ -3049,25 +3072,7 @@ async function onClick(event) {
     if (action === 'edit-part') return openPart(button.dataset.id);
     if (action === 'close-part') {
       if (state.recordModal) return closeRecordModal();
-      closePart();
-      if (state.returnHash && /^#(quote|order)\//.test(state.returnHash)) {
-        const hash = state.returnHash;
-        state.returnHash = '';
-        return navigate(hash);
-      }
-      return navigate('#parts');
-    }
-    if (action === 'open-part-page') {
-      event.preventDefault();
-      readQuoteEditor();
-      readOrderEditor();
-      if (!button.dataset.id) {
-        status('Choose a part on this line first.', true);
-        return;
-      }
-      state.keepReturn = true;
-      state.returnHash = location.hash || '#dashboard';
-      return navigate('#part/' + button.dataset.id);
+      return goBack();
     }
     if (action === 'edit-record') {
       const kind = button.dataset.kind || 'part';
@@ -3086,7 +3091,7 @@ async function onClick(event) {
     if (action === 'save-part') return savePart();
     if (action === 'delete-part') return deleteCurrentPart();
     if (action === 'open-quote') return navigate('#quote/' + button.dataset.id);
-    if (action === 'close-quote') return navigate('#quotes');
+    if (action === 'close-quote') return goBack();
     if (action === 'delete-quote') {
       const quote = (state.quote && String(state.quote.id) === String(button.dataset.id))
         ? state.quote
@@ -3197,7 +3202,7 @@ async function onClick(event) {
       return;
     }
     if (action === 'print-record') { window.print(); return; }
-    if (action === 'close-order') return navigate('#orders');
+    if (action === 'close-order') return goBack();
     if (action === 'delete-order') {
       const order = state.order;
       if (!order || String(order.id) !== String(button.dataset.id)) return;
@@ -4162,11 +4167,16 @@ async function showAddSupplier() {
 }
 
 function cancelSupplierForm() {
+  const leavingRecord = !isEmbed() && /^#supplier\//.test(location.hash || '');
+  if (leavingRecord && !confirmLeave()) return;
   state.editingSupplierId = null;
   document.getElementById('add-supplier-form').classList.add('hidden');
   syncPartyDeleteButton('sup-delete', false);
   setRecordMode('suppliers', false);
-  if (!isEmbed() && /^#supplier\//.test(location.hash)) navigate('#suppliers');
+  if (leavingRecord) {
+    formDirty = false;
+    goBack();
+  }
 }
 
 async function deleteCurrentSupplier() {
@@ -4174,6 +4184,7 @@ async function deleteCurrentSupplier() {
   if (!row || !canDeleteRecords()) return;
   if (!confirmDeleteRecord('supplier', row.number, row.name)) return;
   await deleteRecord('/suppliers/' + row.id, async () => {
+    markClean();
     cancelSupplierForm();
     await loadSuppliers();
     status('Deleted supplier ' + (row.number || '') + (row.name ? ' (' + row.name + ')' : ''));
@@ -4211,6 +4222,7 @@ async function addSupplier() {
       data.row_version = current && current.row_version;
       await api('/suppliers/' + state.editingSupplierId, { method: 'PUT', body: JSON.stringify(data) });
     } else await api('/suppliers', { method: 'POST', body: JSON.stringify(data) });
+    markClean();
     cancelSupplierForm();
     await reloadRefs();
     await loadSuppliers();
@@ -4235,8 +4247,11 @@ async function openAddSupplierModal() {
 }
 
 function closeSupplierModal() {
+  if (!confirmLeave()) return;
   document.getElementById('supplier-modal').classList.add('hidden');
   syncPageView();
+  viewDirty = false;
+  if (history.state && history.state.faber === 'supplier') history.back();
 }
 
 async function saveSupplierFromModal() {
@@ -4258,6 +4273,7 @@ async function saveSupplierFromModal() {
       host.dataset.value = String(created.id);
       host._typeahead.set(created.id, customerOptionLabel(created));
     }
+    markClean();
     closeSupplierModal();
     status('Added supplier ' + created.name);
   } catch (err) {
@@ -4458,11 +4474,16 @@ function addPoLine() {
 }
 
 function closePoForm() {
+  const leavingRecord = !isEmbed() && /^#po\//.test(location.hash || '');
+  if (leavingRecord && !confirmLeave()) return;
   state.poDraft = null;
   hideEl('add-po-form');
   hideEl('po-detail');
   setRecordMode('procurement', false);
-  if (!isEmbed() && /^#po\//.test(location.hash)) navigate('#procurement');
+  if (leavingRecord) {
+    formDirty = false;
+    goBack();
+  }
 }
 
 async function loadPOs() {
@@ -4565,7 +4586,7 @@ function openReceiptModal(receipt) {
     <h3>Documents</h3>
     <p class="hint">Paste a Google Drive link. It opens in a new tab. Nothing is uploaded.</p>
     <div id="doc-links">${docLinkFields(receipt && receipt.files)}</div>
-    <div class="row-actions"><button type="button" data-action="save-receipt">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Cancel</button></div>`);
+    <div class="row-actions"><button type="button" data-action="save-receipt">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Back</button></div>`);
 }
 
 function openBillModal() {
@@ -4598,7 +4619,7 @@ function openBillModal() {
     <label class="field"><span>Notes</span><textarea id="bill-notes"></textarea></label>
     <h3>Documents</h3>
     <div id="doc-links">${docLinkFields([])}</div>
-    <div class="row-actions"><button type="button" data-action="save-bill">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Cancel</button></div>`);
+    <div class="row-actions"><button type="button" data-action="save-bill">Save</button><button type="button" class="btn-secondary" data-action="close-flow">Back</button></div>`);
 }
 
 async function reloadPo(id) {
@@ -4884,7 +4905,7 @@ async function addMO() {
 }
 
 document.addEventListener('click', event => {
-  const link = event.target.closest && event.target.closest('a.record-link');
+  const link = event.target.closest && event.target.closest('a.record-link, a.customer-link');
   if (!link) return;
   const href = link.getAttribute('href') || '';
   if (!new RegExp('^#(' + POPUP_KINDS + ')/\\d+$').test(href)) return;
@@ -4893,12 +4914,14 @@ document.addEventListener('click', event => {
   if (!confirmLeave()) return;
   readQuoteEditor();
   readOrderEditor();
+  const from = location.hash || '#dashboard';
   const editorOpen = ['quote-editor', 'order-editor', 'part-editor', 'stock-record', 'add-po-form'].some(id => {
     const el = document.getElementById(id);
     return el && !el.classList.contains('hidden');
   });
-  if (editorOpen) holdReturn = location.hash || '#dashboard';
-  history.pushState({ faber: 'record' }, '', href);
+  if (editorOpen) holdReturn = from;
+  leftStartPage = true;
+  history.pushState({ faber: 'record', from }, '', href);
   applyRoute();
 });
 
@@ -6223,10 +6246,15 @@ function showAddUser() {
 }
 
 function cancelUserForm() {
+  const leavingRecord = !isEmbed() && /^#user\//.test(location.hash || '');
+  if (leavingRecord && !confirmLeave()) return;
   editingUserId = null;
   document.getElementById('user-form').classList.add('hidden');
   setRecordMode('users', false);
-  if (!isEmbed() && /^#user\//.test(location.hash)) navigate('#users');
+  if (leavingRecord) {
+    formDirty = false;
+    goBack();
+  }
 }
 
 function fillUserForm(row) {
@@ -6265,6 +6293,7 @@ async function saveUser() {
   try {
     if (editingUserId) await api('/users/' + editingUserId, { method: 'PUT', body: JSON.stringify(body) });
     else await api('/users', { method: 'POST', body: JSON.stringify(body) });
+    markClean();
     cancelUserForm();
     await loadUsers();
     status('User saved');
@@ -6702,6 +6731,7 @@ window.addEventListener('popstate', () => {
 
 window.addEventListener('hashchange', () => {
   if (!token) return;
+  leftStartPage = true;
   if (holdReturn && (location.hash || '#dashboard') === holdReturn) {
     holdReturn = '';
     pageViews().forEach(el => el.classList.add('hidden'));
@@ -6720,10 +6750,11 @@ window.addEventListener('hashchange', () => {
 
 document.addEventListener('input', event => {
   if (!token || !event.target.closest('#app')) return;
-  formDirty = true;
+  if (pageViews().length && event.target.closest('.modal')) viewDirty = true;
+  else formDirty = true;
 });
 window.addEventListener('beforeunload', event => {
-  if (!formDirty) return;
+  if (!formDirty && !viewDirty) return;
   event.preventDefault();
   event.returnValue = '';
 });
