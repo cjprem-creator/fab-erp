@@ -72,7 +72,7 @@
           <div class="card works-card">
             <h3>Works orders</h3>
             <div class="table-scroll">
-              <table id="floor-works" class="dense"><thead><tr><th>WO</th><th>Part number</th><th>Description</th><th class="right">Qty</th><th class="right">Done</th><th>Customer number</th><th>Customer name</th><th>SO</th><th>Status</th><th>Due</th></tr></thead><tbody></tbody></table>
+              <table id="floor-works" class="dense"><thead><tr><th>WO</th><th>Part number</th><th>Description</th><th class="right">Qty</th><th class="right">Done</th><th>Customer number</th><th>Customer name</th><th>SO</th><th>Status</th><th class="due">Due</th></tr></thead><tbody></tbody></table>
             </div>
           </div>
         </div>
@@ -389,7 +389,7 @@
         <div class="form-box">
           <label class="field"><span>Name</span><input id="att-emp-name" autocomplete="off"></label>
           <label class="field"><span>4-digit PIN</span><input id="att-emp-pin" inputmode="numeric" maxlength="4" autocomplete="off"></label>
-          <label class="field"><span>Active</span><input id="att-emp-active" type="checkbox" checked></label>
+          <label class="field check-inline"><input id="att-emp-active" type="checkbox" checked><span>Active</span></label>
           <input type="hidden" id="att-emp-id">
           <button type="button" class="btn-primary" onclick="saveAttendanceEmployee()">Save employee</button>
         </div>

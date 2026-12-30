@@ -25,7 +25,7 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .floor-tiles button strong { display: block; font-size: 2rem; color: #1e3a5f; }
 .floor-tiles button.overdue strong { color: #9f1239; }
 #floor-works { font-size: 1.15rem; }
-#floor-works tr.overdue td { background: #ffe4e6; }
+  #floor-works tr.overdue td { background: transparent; }
 @media (max-width: 900px) { .floor-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .audit-note { margin: 0.25rem 0 0.75rem; }
 @media print { .audit-note, .signed-in { display: none !important; } }
@@ -298,10 +298,14 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .nav-group { color: #86A8AA; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; margin: 12px 10px 4px; }
   .sidebar a { color: #B5CDCE; font-size: 14px; padding: 8px 10px; border-radius: 8px; margin-bottom: 2px; }
   .sidebar a:hover { background: #1D4A4E; }
-  .sidebar a.active { background: #FFCD00; color: #0E3438; font-weight: 700; }
-  .content { margin-left: 230px; padding: 26px 24px 20px; background: #CFE5E0; min-width: 0; }
+  .sidebar a:focus { outline: none; background: transparent; }
+  .sidebar a:focus-visible { outline: 2px solid #FFCD00; outline-offset: 1px; }
+  .sidebar a.active, .sidebar a.active:focus, .sidebar a.active:hover { background: #FFCD00; color: #0E3438; font-weight: 700; }
+  .content { margin-left: 230px; padding: 24px 24px 20px; background: #CFE5E0; min-width: 0; }
+  .office-dashboard { margin-top: 16px; }
   .table-scroll { max-width: 100%; }
   .section h1, .record-top h1, .record-top h2 { color: #14302F; font-size: 26px; font-weight: 650; margin: 0; }
+  .section > h1, .section > .page-head { margin-bottom: 16px; }
   h2, h3, .modal-panel h2 { color: #14302F; }
   .page-head { margin: 0 0 16px; }
   .status:empty { display: none; }
@@ -324,7 +328,26 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .form-box > button { width: auto; }
   td { padding: 11px 12px; border-bottom: 1px solid #DCEBE7; border-left: 0; border-right: 0; vertical-align: middle; }
   tr:last-child td { border-bottom: 0; }
-  td.right, th.right, .money, td.money { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.right, th.right, td.money, th.money { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .money { font-variant-numeric: tabular-nums; }
+  span.money { white-space: nowrap; }
+  .hint, p.hint, .hint.money, p.hint.money { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .money h2, div.money, div.money h2 { text-align: left; }
+  th.line-total, td.line-total { padding-right: 28px; }
+  th.line-total + th, td.line-total + td { padding-left: 16px; }
+  #floor-works { border-collapse: collapse; }
+  #floor-works th, #floor-works td { border-left: 0; border-right: 0; }
+  #floor-works td.right, #floor-works td.due, #floor-works th.due { white-space: nowrap; }
+  #floor-works tr.overdue td { background: #FDF6F6; }
+  #floor-works td.desc { white-space: normal; overflow-wrap: anywhere; }
+  label.field.check-inline { flex-direction: row; align-items: center; gap: 8px; }
+  label.field.check-inline input { width: auto; }
+  #attendance-board:has(table), #attendance-employees:has(table), #attendance-hours:has(table), #attendance-reviews:has(table), #attendance-resolutions:has(table), #attendance-leave:has(table), #attendance-holidays:has(table), #attendance-entries:has(table), #attendance-timesheet:has(table), #attendance-audit:has(table) { background: #F4FAF8; border: 1px solid #B5D1CB; border-radius: 14px; padding: 8px 12px 10px; margin-top: 8px; }
+  #attendance table { margin-top: 0; }
+  .record-card .customer-field { grid-column: 1 / -1; }
+  .record-card .typeahead-host, .record-card .typeahead { width: 100%; min-width: 0; }
+  .typeahead-row { flex-wrap: wrap; }
+  .typeahead-desc { min-width: 12rem; flex: 1; }
   input, select, textarea, .typeahead-input { background: white; border: 1px solid #B5D1CB; color: #14302F; border-radius: 8px; }
   .banner, #part-net-banner { background: #EEF6F4; border: 1px solid #B5D1CB; color: #14302F; }
   .floor-board { margin: 0; }
@@ -350,6 +373,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .pill.info { background: #D6E9F5; color: #1B5A85; }
   .pill.neutral { background: #E1E8E7; color: #43575A; }
   .record-top, .record-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+  #order-editor, #quote-editor, #part-editor, #po-detail, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, .record-page, .record-card { scroll-margin-top: 24px; }
   .record-spacer { flex: 1; }
   .record-sub { color: #4F6B6A; }
   .field-grid, .order-details, .form-box.field-grid, .modal-panel.field-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 18px; max-width: none; }
