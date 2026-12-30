@@ -28,7 +28,7 @@ function sample(nowStart) {
 const morning = attendance.melbourneInstant('2026-12-30', '08:00');
 const afternoon = attendance.melbourneInstant('2026-12-30', '15:00');
 const afterEnd = attendance.melbourneInstant('2026-12-30', '17:30');
-const end = attendance.melbourneInstant('2026-12-30', '15:06');
+const end = attendance.melbourneInstant('2026-12-30', '15:21');
 
 test('auto clock-out happens at the working-day end and overtime is not counted', () => {
   const data = sample();
@@ -42,7 +42,7 @@ test('auto clock-out happens at the working-day end and overtime is not counted'
   attendance.clockIn(early, 1, morning);
   attendance.clockOut(early, 1, afternoon, false);
   assert.equal(early.attendance_entries[0].ended_at, afternoon.toISOString());
-  assert.equal(attendance.hoursOf(attendance.attendanceMs(early, early.attendance_entries[0], afternoon)), 7);
+  assert.equal(attendance.hoursOf(attendance.attendanceMs(early, early.attendance_entries[0], afternoon)), 7.1);
 });
 
 test('lazy apply after a restart clocks the employee out at the end time', () => {
@@ -160,6 +160,14 @@ test('the default week is 38 normal hours', () => {
   assert.equal(payload.days[5].is_work_day, false);
   assert.equal(payload.weekly_normal_hours, 38);
   assert.equal(payload.job_cutoff, '18:00');
+  assert.equal(payload.grace_minutes, 15);
+  attendance.saveHours(data, {
+    days: data.working_hours,
+    job_cutoff: '18:00',
+    grace_minutes: 20,
+  }, 'Admin');
+  attendance.saveHours(data, { days: data.working_hours, job_cutoff: '18:00' }, 'Admin');
+  assert.equal(data.attendance_settings.grace_minutes, 20);
 });
 
 test('attendance counts from the start time while the tap time stays stored', () => {
@@ -278,4 +286,116 @@ test('a full missed day can be recorded as leave and a public holiday overrides 
   assert.equal(sheet.days[0].leave.overridden, true);
   attendance.clockIn(data, 1, attendance.melbourneInstant('2026-12-30', '08:00'));
   assert.equal(data.attendance_entries[0].kind, 'work');
+});
+
+function workedOn(data, date, now) {
+  return attendance.dayWorkedHours(data, 1, date, now);
+}
+
+test('clock allowance snaps the first in and last out and leaves gaps and breaks alone', () => {
+  const monday = '2026-12-28';
+  const after = attendance.melbourneInstant(monday, '16:00');
+  const snapped = sample();
+  attendance.clockIn(snapped, 1, attendance.melbourneInstant(monday, '06:40'));
+  attendance.startBreak(snapped, 1, attendance.melbourneInstant(monday, '12:00'));
+  attendance.endBreak(snapped, 1, attendance.melbourneInstant(monday, '12:30'));
+  attendance.clockOut(snapped, 1, attendance.melbourneInstant(monday, '14:55'), false);
+  assert.equal(workedOn(snapped, monday, after), 8.1);
+
+  const longBreak = sample();
+  attendance.clockIn(longBreak, 1, attendance.melbourneInstant(monday, '06:40'));
+  attendance.startBreak(longBreak, 1, attendance.melbourneInstant(monday, '12:00'));
+  attendance.endBreak(longBreak, 1, attendance.melbourneInstant(monday, '12:45'));
+  attendance.clockOut(longBreak, 1, attendance.melbourneInstant(monday, '14:55'), false);
+  assert.equal(workedOn(longBreak, monday, after), 7.85);
+
+  const gap = sample();
+  attendance.clockIn(gap, 1, attendance.melbourneInstant(monday, '06:40'));
+  attendance.clockOut(gap, 1, attendance.melbourneInstant(monday, '10:00'), false);
+  attendance.clockIn(gap, 1, attendance.melbourneInstant(monday, '11:00'));
+  attendance.startBreak(gap, 1, attendance.melbourneInstant(monday, '12:00'));
+  attendance.endBreak(gap, 1, attendance.melbourneInstant(monday, '12:30'));
+  attendance.clockOut(gap, 1, attendance.melbourneInstant(monday, '14:55'), false);
+  assert.equal(workedOn(gap, monday, after), 7.1);
+
+  const edge = sample();
+  attendance.clockIn(edge, 1, attendance.melbourneInstant(monday, '06:15'));
+  attendance.clockOut(edge, 1, attendance.melbourneInstant(monday, '14:51'), false);
+  assert.equal(workedOn(edge, monday, after), 8.6);
+  assert.equal(attendance.reviewList(edge, monday, monday, after).rows.length, 0);
+
+  const lateEdge = sample();
+  attendance.saveEntry(lateEdge, {
+    employee_id: 1,
+    kind: 'work',
+    started_at: attendance.melbourneInstant(monday, '06:45').toISOString(),
+    ended_at: attendance.melbourneInstant(monday, '15:21').toISOString(),
+  }, 'Admin');
+  assert.equal(workedOn(lateEdge, monday, after), 8.6);
+  assert.equal(attendance.reviewList(lateEdge, monday, monday, after).rows.length, 0);
+
+  const outside = sample();
+  attendance.saveEntry(outside, {
+    employee_id: 1,
+    kind: 'work',
+    started_at: attendance.melbourneInstant(monday, '06:14').toISOString(),
+    ended_at: attendance.melbourneInstant(monday, '15:22').toISOString(),
+  }, 'Admin');
+  assert.equal(outside.attendance_entries[0].started_at, attendance.melbourneInstant(monday, '06:14').toISOString());
+  assert.equal(workedOn(outside, monday, after), 8.6);
+  assert.equal(attendance.reviewList(outside, monday, monday, after).rows.length, 1);
+  assert.equal(attendance.leaveSuggestions(outside, monday, monday, attendance.melbourneInstant(monday, '15:10')).rows.length, 0);
+
+  const lateStart = sample();
+  attendance.saveEntry(lateStart, {
+    employee_id: 1,
+    kind: 'work',
+    started_at: attendance.melbourneInstant(monday, '06:46').toISOString(),
+    ended_at: attendance.melbourneInstant(monday, '14:50').toISOString(),
+  }, 'Admin');
+  assert.equal(workedOn(lateStart, monday, after), 8.07);
+  assert.equal(attendance.reviewList(lateStart, monday, monday, after).rows.length, 1);
+});
+
+test('auto clock-out waits until the end plus the allowance and is counted as the scheduled end', () => {
+  const data = sample();
+  attendance.clockIn(data, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
+  attendance.applyRules(data, attendance.melbourneInstant('2026-12-28', '15:20'));
+  assert.equal(data.attendance_entries[0].ended_at, null);
+  attendance.applyRules(data, attendance.melbourneInstant('2026-12-28', '15:21'));
+  assert.equal(data.attendance_entries[0].ended_at, attendance.melbourneInstant('2026-12-28', '15:21').toISOString());
+  assert.equal(data.attendance_entries[0].auto_clock_out, true);
+  assert.equal(workedOn(data, '2026-12-28', attendance.melbourneInstant('2026-12-28', '16:00')), 8.6);
+});
+
+test('a rearranged day and an accepted day change the review and the counted hours', () => {
+  const monday = '2026-12-28';
+  const after = attendance.melbourneInstant(monday, '17:00');
+  const rearranged = sample();
+  attendance.saveReview(rearranged, { employee_id: 1, date: monday, resolution: 'rearranged', start_time: '08:00', end_time: '16:00' }, 'Admin');
+  attendance.clockIn(rearranged, 1, attendance.melbourneInstant(monday, '08:05'));
+  attendance.clockOut(rearranged, 1, attendance.melbourneInstant(monday, '15:50'), false);
+  assert.equal(workedOn(rearranged, monday, after), 8);
+  assert.equal(attendance.daySchedule(rearranged, 1, monday).normal_hours, 7.5);
+  assert.equal(attendance.reviewList(rearranged, monday, monday, after).rows.length, 0);
+
+  const accepted = sample();
+  attendance.clockIn(accepted, 1, attendance.melbourneInstant(monday, '06:50'));
+  attendance.clockOut(accepted, 1, attendance.melbourneInstant(monday, '14:40'), false);
+  const before = workedOn(accepted, monday, after);
+  assert.equal(attendance.reviewList(accepted, monday, monday, after).rows.length, 1);
+  attendance.saveReview(accepted, { employee_id: 1, date: monday, resolution: 'accepted' }, 'Admin');
+  assert.equal(attendance.reviewList(accepted, monday, monday, after).rows.length, 0);
+  assert.equal(workedOn(accepted, monday, after), before);
+  const leave = attendance.leaveSuggestions(accepted, monday, monday, after).rows;
+  assert.equal(leave.length, 1);
+  assert.ok(leave[0].default_hours > 0);
+
+  const zero = sample();
+  zero.attendance_settings.grace_minutes = 0;
+  attendance.clockIn(zero, 1, attendance.melbourneInstant(monday, '06:40'));
+  attendance.clockOut(zero, 1, attendance.melbourneInstant(monday, '14:55'), false);
+  assert.equal(workedOn(zero, monday, after), 8.25);
+  assert.equal(attendance.reviewList(zero, monday, monday, after).rows.length, 1);
+  attendance.applyRules(zero, attendance.melbourneInstant(monday, '15:06'));
 });

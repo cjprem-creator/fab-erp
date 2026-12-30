@@ -83,7 +83,7 @@ test('PIN attempts are rate limited and a lazy board read applies auto clock-out
   const entries = await api('GET', '/api/attendance/entries');
   const work = entries.data.entries.find(row => row.employee_id === created.data.id && row.kind === 'work');
   assert.equal(work.auto_clock_out, true);
-  assert.equal(work.ended_at, attendance.melbourneInstant('2026-12-30', '15:06').toISOString());
+  assert.equal(work.ended_at, attendance.melbourneInstant('2026-12-30', '15:21').toISOString());
   delete process.env.ATTENDANCE_NOW;
 });
 
