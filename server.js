@@ -2565,7 +2565,7 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 
 if (require.main === module) {
   ready.then(() => {
-    app.listen(PORT, '0.0.0.0', () => console.log('APRP running on port ' + PORT));
+    app.listen(PORT, '0.0.0.0', () => console.log('Faber-X running on port ' + PORT));
     setInterval(() => { pollXeroPayments(); }, 15 * 60 * 1000);
     setInterval(() => {
       store.withData(async data => {

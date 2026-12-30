@@ -67,6 +67,7 @@ function status(message, isError) {
   if (!el) return;
   el.textContent = message || '';
   el.className = isError ? 'status error' : 'status';
+  if (message && !isError) markClean();
 }
 
 function canDeleteRecords() {
@@ -203,6 +204,15 @@ function applyRoleNav() {
   document.querySelectorAll('.sidebar [data-menu]').forEach(item => {
     const allowed = MENU_ROLES[item.dataset.menu] || ['admin'];
     item.classList.toggle('hidden', !allowed.includes(role));
+  });
+  document.querySelectorAll('.sidebar [data-group]').forEach(group => {
+    let node = group.nextElementSibling;
+    let any = false;
+    while (node && !node.dataset.group) {
+      if (node.dataset.menu && !node.classList.contains('hidden')) any = true;
+      node = node.nextElementSibling;
+    }
+    group.classList.toggle('hidden', !any);
   });
   const who = document.getElementById('signed-in');
   if (who) {
@@ -370,14 +380,52 @@ function restoreScroll(sectionId, record) {
   requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
+let formDirty = false;
+const RECORD_LIST = { order: 'orders', quote: 'quotes', part: 'parts', bom: 'boms', routing: 'routings', customer: 'customers', supplier: 'suppliers', stock: 'stock', po: 'procurement', mo: 'production', invoice: 'invoices', bill: 'bills', wo: 'works', docket: 'dockets', user: 'users' };
+
+function markClean() { formDirty = false; }
+
+function confirmLeave() {
+  if (!formDirty) return true;
+  if (!confirm('Leave this page and lose unsaved changes?')) return false;
+  formDirty = false;
+  return true;
+}
+
+function pageViews() {
+  return ['customer-modal', 'supplier-modal', 'create-modal', 'flow-modal', 'convert-modal', 'record-modal', 'view-modal']
+    .map(id => document.getElementById(id))
+    .filter(el => el && !el.classList.contains('hidden'));
+}
+
+function syncPageView() {
+  document.body.classList.toggle('page-view', pageViews().length > 0);
+}
+
 function navigate(hash) {
   const next = hash.startsWith('#') ? hash : '#' + hash;
+  if (!confirmLeave()) return;
   if ((location.hash || '#dashboard') === next) return applyRoute();
   location.hash = next;
 }
 
+function listHashFor(hash) {
+  const match = String(hash || '').match(/^#([a-z]+)\//);
+  return match && RECORD_LIST[match[1]] ? '#' + RECORD_LIST[match[1]] : '#dashboard';
+}
+
 function goBack() {
-  if (window.history.length > 1) history.back();
+  if (!confirmLeave()) return;
+  if (pageViews().length) {
+    history.back();
+    return;
+  }
+  if (window.history.length > 1 && history.state && history.state.faber) {
+    history.back();
+    return;
+  }
+  if (/^#[a-z]+\/\d+/.test(location.hash || '')) navigate(listHashFor(location.hash));
+  else if (window.history.length > 1) history.back();
   else navigate('#dashboard');
 }
 
@@ -636,7 +684,7 @@ function paintFloor(data) {
   }
   const tiles = document.getElementById('floor-tiles');
   if (tiles) {
-    tiles.innerHTML = FLOOR_TILES.map(([key, label]) => `<button type="button" class="${key === 'overdue' ? 'overdue' : ''}" data-action="floor-filter" data-bucket="${key}"><strong>${esc((data.counts && data.counts[key]) || 0)}</strong>${esc(label)}</button>`).join('');
+    tiles.innerHTML = FLOOR_TILES.map(([key, label]) => `<button type="button" class="${esc(key)}" data-action="floor-filter" data-bucket="${key}"><strong>${esc((data.counts && data.counts[key]) || 0)}</strong>${esc(label)}</button>`).join('');
   }
   const table = document.getElementById('floor-works');
   if (!table) return;
@@ -1070,7 +1118,7 @@ function poAttachSection(prefix, files) {
       <label class="field"><span>Drive link</span><input id="${prefix}-url" placeholder="https://drive.google.com/file/d/..."><span class="field-error" id="${prefix}-url-error"></span></label>
       <label class="field"><span>Name</span><input id="${prefix}-name" placeholder="Optional label"></label>
       <label class="field"><span>Drive path</span><input id="${prefix}-path" placeholder="G:\\My Drive\\..."></label>
-      <p class="hint">The link opens in Google Drive. The G:\\ path is text you can copy. APRP does not store the file.</p>
+      <p class="hint">The link opens in Google Drive. The G:\\ path is text you can copy. Faber-X does not store the file.</p>
       <p id="${prefix}-error" class="error" role="alert"></p>
       <div class="row-actions">
         <button type="button" class="btn-small" data-action="save-po-file" data-prefix="${prefix}">Save link</button>
@@ -1856,7 +1904,7 @@ function renderPartEditor() {
     <div class="row-actions">
       <h2 style="margin:0">${draft.part_id && draft.number ? esc(draft.number) : 'New part'}</h2>
       <button type="button" data-action="save-part">Save part</button>
-      <button type="button" class="btn-secondary" data-action="close-part">Close</button>
+      <button type="button" class="btn-secondary" data-action="close-part">Back</button>
       ${draft.part_id && canDeleteRecords() ? '<button type="button" class="btn-danger" data-action="delete-part">Delete</button>' : ''}
     </div>
     <div class="banner" id="part-net-banner">Net cost at qty 1 <strong data-testid="part-net-cost">${aud(net.unitCost)}</strong> = BOM ${aud(net.bomCost)} + routing ${aud(net.routingCost)} <span class="hint">(${net.routingMinutes} min)</span></div>
@@ -2094,7 +2142,7 @@ function renderQuote() {
       ${convertBit}
       <button type="button" id="save-quote" data-action="save-quote">Save quote</button>
       ${quote.id ? docActions('quote') : ''}
-      <button type="button" class="btn-secondary" data-action="close-quote">Close</button>
+      <button type="button" class="btn-secondary" data-action="close-quote">Back</button>
       ${quote.id ? deleteButtonHtml('delete-quote', quote.id) : ''}
     </div>
     <div class="inline-row">
@@ -2182,12 +2230,15 @@ function openRecordView(hash, label) {
     frame.src = url;
   }
   modal.classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'record-modal' }, '', location.href);
 }
 
 function closeRecordModal() {
   state.recordModal = null;
   const modal = document.getElementById('record-modal');
   if (modal) modal.classList.add('hidden');
+  syncPageView();
   const editor = document.getElementById('record-editor');
   if (editor) editor.innerHTML = '';
   const pageEditor = document.getElementById('part-editor');
@@ -2661,6 +2712,8 @@ function openCreateFromSearch(host, kind, text) {
   state.createKind = kind;
   renderCreateForm(kind, text);
   modal.classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'create' }, '', location.href);
 }
 
 function closeCreateModal() {
@@ -2669,6 +2722,7 @@ function closeCreateModal() {
   state.createKind = '';
   const modal = document.getElementById('create-modal');
   if (modal) modal.classList.add('hidden');
+  syncPageView();
   const body = document.getElementById('create-body');
   if (body) body.innerHTML = '';
 }
@@ -2784,12 +2838,15 @@ async function openAddCustomerModal(selectId) {
   customerModalSelectId = selectId || 'q-customer';
   clearCustomerForm('qc');
   document.getElementById('customer-modal').classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'customer' }, '', location.href);
   await fillNextCustomerNumber('qc-number');
   document.getElementById('qc-name').focus();
 }
 
 function closeCustomerModal() {
   document.getElementById('customer-modal').classList.add('hidden');
+  syncPageView();
 }
 
 async function saveCustomerFromModal() {
@@ -3845,7 +3902,7 @@ function renderOrder() {
       ${order.id ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
       ${order.id && !floor && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
       ${order.id && !floor ? docActions('order') : ''}
-      <button type="button" class="btn-secondary" data-action="close-order">Close</button>
+      <button type="button" class="btn-secondary" data-action="close-order">Back</button>
       ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
     </div>
     ${quoteLink}
@@ -3924,6 +3981,7 @@ async function saveOrderEditor() {
 function closeConvertModal() {
   const modal = document.getElementById('convert-modal');
   if (modal) modal.classList.add('hidden');
+  syncPageView();
 }
 
 async function openConvertModal(another) {
@@ -3961,6 +4019,8 @@ async function openConvertModal(another) {
     <label class="field"><span>Notes</span><input id="conv-notes" value="${esc(quote.notes || '')}"></label>
     <button type="button" data-action="create-order-from-quote">Create order</button>`;
   document.getElementById('convert-modal').classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'convert' }, '', location.href);
 }
 
 async function createOrderFromQuote() {
@@ -4168,12 +4228,15 @@ async function openAddSupplierModal() {
   fillPartyForm('ns', null);
   fillSupplierExtras('ns', null);
   document.getElementById('supplier-modal').classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'supplier' }, '', location.href);
   await fillNextSupplierNumber('ns-number');
   document.getElementById('ns-name').focus();
 }
 
 function closeSupplierModal() {
   document.getElementById('supplier-modal').classList.add('hidden');
+  syncPageView();
 }
 
 async function saveSupplierFromModal() {
@@ -4711,7 +4774,7 @@ function fillPoEditor(row) {
     actions.innerHTML = `<h2 id="po-form-title" style="margin:0">${row && row.po_number ? esc(row.po_number) : 'New purchase order'}</h2>
       ${floor ? '' : '<button type="button" id="po-save" onclick="addPO()">Save</button>'}
       ${saved && !floor ? docActions('po') : ''}
-      <button type="button" class="btn-secondary" onclick="closePoForm()">Close</button>
+      <button type="button" class="btn-secondary" onclick="closePoForm()">Back</button>
       ${saved && !floor ? deleteButtonHtml('delete-po', row.id) : ''}`;
   }
   if (row && row.id) state.poDocument = row;
@@ -4827,7 +4890,16 @@ document.addEventListener('click', event => {
   if (!new RegExp('^#(' + POPUP_KINDS + ')/\\d+$').test(href)) return;
   if (isEmbed()) return;
   event.preventDefault();
-  openRecordView(href, link.textContent.trim());
+  if (!confirmLeave()) return;
+  readQuoteEditor();
+  readOrderEditor();
+  const editorOpen = ['quote-editor', 'order-editor', 'part-editor', 'stock-record', 'add-po-form'].some(id => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains('hidden');
+  });
+  if (editorOpen) holdReturn = location.hash || '#dashboard';
+  history.pushState({ faber: 'record' }, '', href);
+  applyRoute();
 });
 
 window.addEventListener('message', event => {
@@ -4861,11 +4933,14 @@ function openFlowModal(title, html) {
   document.getElementById('flow-title').textContent = title;
   document.getElementById('flow-body').innerHTML = html;
   modal.classList.remove('hidden');
+  syncPageView();
+  history.pushState({ faber: 'flow' }, '', location.href);
 }
 
 function closeFlowModal() {
   const modal = document.getElementById('flow-modal');
   if (modal) modal.classList.add('hidden');
+  syncPageView();
   const body = document.getElementById('flow-body');
   if (body) body.innerHTML = '';
   state.flow = null;
@@ -5746,7 +5821,7 @@ async function renderDocPrint(kind) {
 function measureDocument(stage) {
   const probe = stage.querySelector('.mm-probe');
   const mm = probe ? probe.getBoundingClientRect().height / 10 : 3.78;
-  const content = mm * (210 - 10 - 14);
+  const content = mm * (210 - 14 - 14);
   const head = stage.querySelector('.doc-head-block');
   const thead = stage.querySelector('thead');
   const tail = stage.querySelector('.doc-tail');
@@ -6615,8 +6690,40 @@ setInterval(() => {
   if (!token || !board || board.classList.contains('hidden')) return;
   loadFloor();
 }, 5 * 60 * 1000);
+let holdReturn = '';
+
+window.addEventListener('popstate', () => {
+  const open = pageViews();
+  if (open.length) {
+    open[open.length - 1].classList.add('hidden');
+    syncPageView();
+  }
+});
+
 window.addEventListener('hashchange', () => {
   if (!token) return;
+  if (holdReturn && (location.hash || '#dashboard') === holdReturn) {
+    holdReturn = '';
+    pageViews().forEach(el => el.classList.add('hidden'));
+    syncPageView();
+    const record = (location.hash || '').match(/^#(order|quote|part|bom|routing|customer|supplier|stock|po|mo|invoice|bill|wo|docket|user)\//);
+    const section = record ? RECORD_SECTION[record[1]] : (location.hash || '#dashboard').slice(1);
+    if (section && document.getElementById(section)) {
+      revealSection(section);
+      setRecordMode(section, true);
+    }
+    return;
+  }
   if (isEmbed()) openFromHash();
   else applyRoute();
+});
+
+document.addEventListener('input', event => {
+  if (!token || !event.target.closest('#app')) return;
+  formDirty = true;
+});
+window.addEventListener('beforeunload', event => {
+  if (!formDirty) return;
+  event.preventDefault();
+  event.returnValue = '';
 });

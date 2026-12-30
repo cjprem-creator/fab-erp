@@ -1,4 +1,4 @@
-// Restore an APRP backup into a database that has already been migrated.
+// Restore a Faber-X backup into a database that has already been migrated.
 // Usage: DATABASE_URL=... node scripts/restore-backup.js <file.json.gz> --confirm [--force]
 const fs = require('fs');
 const backup = require('../lib/backup');

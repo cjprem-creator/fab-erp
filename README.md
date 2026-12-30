@@ -1,4 +1,4 @@
-# APRP
+# Faber-X
 
 Metal fabrication ERP. Weights are kilograms and lengths are millimetres. Quotes are built from parts and numbered GRQ190000, GRQ190001, and so on. The prefix and start are on the Rates page. Each part has a BOM and a routing, and the sell price rolls up from material, labour, subcontract and setup.
 
@@ -61,7 +61,7 @@ The import refuses to run when the database already has parts, customers or quot
 
 ### Restore a backup
 
-An admin can download a consistent snapshot from `GET /api/admin/backup`. The file is gzipped JSON named `aprp-backup-YYYY-MM-DD-HHmm.json.gz` in Australia/Melbourne time. There is no restore button in the app.
+An admin can download a consistent snapshot from `GET /api/admin/backup`. The file is gzipped JSON named `faberx-backup-YYYY-MM-DD-HHmm.json.gz` in Australia/Melbourne time. There is no restore button in the app.
 
 Restore into a database that has already had the schema created (`node server.js` once, or the same migrations). A freshly migrated database still has seed rows (company settings, delivery terms, quote-number settings, and an empty Xero row). Pass `--force` to replace those. The command refuses to write when any other backed-up table already has rows, unless you pass `--force`. It does not change `schema_migrations`.
 
