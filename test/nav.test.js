@@ -33,6 +33,7 @@ test('Time and attendance is a top-level item and Settings replaces Admin', () =
   assert.deepEqual(labels, ['Dashboard', 'Sales', 'Production', 'Purchasing', 'Time &amp; attendance', 'Settings']);
   assert.match(app, /id: 'attendance', label: 'Time & attendance'/);
   assert.match(app, /function canView\(page\)/);
+  assert.match(app, /rates: \['admin'\]/);
   assert.match(app, /closest\('\.top-cats \[data-group\]'\)/);
   assert.match(app, /\.top-cats \[data-menu="/);
 });

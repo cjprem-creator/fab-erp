@@ -1,6 +1,61 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const access = require('../lib/access');
+
+function oldAllowed(role, method, pathName) {
+  if (role === 'admin') return true;
+  const p = String(pathName || '').split('?')[0];
+  if (p === '/api/me' || p === '/api/me/password' || p === '/api/login' || p === '/api/dashboard') return true;
+  if (p === '/api/list-modes' || p.startsWith('/api/saved-views') || p === '/api/refs') return true;
+  if (p === '/api/print/pdf') return true;
+  if (p === '/api/delivery-terms') return method === 'GET';
+  if (p === '/api/company') return method === 'GET';
+  if (p.startsWith('/api/users') || p.startsWith('/api/company') || p.startsWith('/api/xero') || p.startsWith('/api/admin') || p.startsWith('/api/document-numbers') || p.startsWith('/api/google-drive') || p.startsWith('/api/pickup/devices')) return false;
+  if (p.startsWith('/api/attendance') || p.startsWith('/api/employees')) return false;
+  if (p.startsWith('/api/supplier-bills')) return role === 'office';
+  if (p.startsWith('/api/settings/')) return false;
+  if (p.startsWith('/api/rates')) return role === 'office' && method === 'GET';
+  if (p.startsWith('/api/manufacturing-orders')) return role === 'office';
+  if (p.startsWith('/api/workstation-groups') || p.startsWith('/api/product-groups')) {
+    return method === 'GET' || role === 'office';
+  }
+  if (role === 'office') return true;
+  if (method === 'GET' && (p.startsWith('/api/parts') || p.startsWith('/api/boms') || p.startsWith('/api/routings') || p.startsWith('/api/stock') || p.startsWith('/api/product-groups') || p.startsWith('/api/workstation-groups'))) return true;
+  if (p.startsWith('/api/works-orders')) return method === 'GET' || method === 'PUT' || method === 'POST';
+  if (p.startsWith('/api/delivery-dockets') && (method === 'GET' || method === 'POST')) return true;
+  if (method === 'POST' && /^\/api\/orders\/\d+\/delivery-dockets$/.test(p)) return true;
+  if (method === 'GET' && (p === '/api/orders' || p === '/api/orders/lines')) return true;
+  if (method === 'GET' && (p === '/api/purchase-orders' || p === '/api/purchase-orders/lines')) return true;
+  if (method === 'GET' && /^\/api\/purchase-orders\/\d+$/.test(p)) return true;
+  if ((method === 'GET' || method === 'POST') && /^\/api\/purchase-orders\/\d+\/receipts$/.test(p)) return true;
+  if (method === 'GET' && /^\/api\/goods-receipts\/\d+$/.test(p)) return true;
+  if (method === 'GET' && /^\/api\/orders\/\d+$/.test(p)) return true;
+  return false;
+}
+
+function registeredApiRoutes() {
+  const src = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const routes = [];
+  const pattern = /app\.(get|post|put|delete|patch)\('(\/api\/[^']+)'([^)]*)\)/g;
+  let match;
+  while ((match = pattern.exec(src))) {
+    if (!match[3].includes('authenticate') || match[3].includes('authenticatePickup')) continue;
+    routes.push({
+      method: match[1].toUpperCase(),
+      path: match[2].replace(/:[A-Za-z]+/g, '1'),
+    });
+  }
+  return routes;
+}
+
+function expectedDefault(role, method, pathName) {
+  if (pathName === '/api/access-catalog') return false;
+  let ok = oldAllowed(role, method, pathName);
+  if (ok && role === 'workshop' && method === 'POST' && /^\/api\/delivery-dockets\/\d+\/invoice$/.test(pathName)) return false;
+  return ok;
+}
 
 process.env.DATABASE_URL = process.env.PERMISSIONS_DATABASE_URL || 'postgres://fab:fab@127.0.0.1:5432/fab_permissions';
 process.env.JWT_SECRET = 'permissions-test-secret';
@@ -83,6 +138,38 @@ test('role defaults match the current office and workshop access', () => {
   assert.equal(access.allowed({ role: 'office', permissions: null }, 'PUT', '/api/rates/1'), false);
   assert.equal(access.allowed({ role: 'office', permissions: null }, 'GET', '/api/users'), false);
   assert.equal(access.storedPermissions('office', office), null);
+});
+
+test('default office and workshop access matches the previous role rules on every API route', () => {
+  const routes = registeredApiRoutes();
+  assert.ok(routes.length > 80, 'expected the registered API routes');
+  const mismatches = [];
+  for (const role of ['office', 'workshop']) {
+    for (const route of routes) {
+      const actual = access.allowed({ role, permissions: null }, route.method, route.path);
+      const expected = expectedDefault(role, route.method, route.path);
+      if (actual !== expected) mismatches.push(role + ' ' + route.method + ' ' + route.path + ' got ' + actual + ' expected ' + expected);
+    }
+  }
+  assert.deepEqual(mismatches, []);
+  assert.equal(access.allowed({ role: 'workshop', permissions: null }, 'DELETE', '/api/works-orders/1'), false);
+  assert.equal(access.allowed({ role: 'office', permissions: null }, 'POST', '/api/manufacturing-orders'), true);
+  assert.equal(access.allowed({ role: 'office', permissions: null }, 'DELETE', '/api/manufacturing-orders/1'), true);
+  assert.equal(access.allowed({ role: 'office', permissions: null }, 'GET', '/api/settings/quote-numbers'), false);
+  assert.equal(access.allowed({
+    role: 'workshop',
+    permissions: { see_prices: false, pages: { quotes: { view: true, edit: false }, works: { view: true, edit: true }, parts: { view: true, edit: false }, boms: { view: true, edit: false }, routings: { view: true, edit: false }, orders: { view: true, edit: false }, dockets: { view: true, edit: false }, procurement: { view: true, edit: false } } },
+  }, 'DELETE', '/api/works-orders/1'), false);
+});
+
+test('default office and workshop screens keep the previous controls', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /rates: \['admin'\]/);
+  assert.match(app, /production: \['admin'\]/);
+  assert.match(app, /function pageAtDefault\(page\)/);
+  assert.match(app, /currentRole\(\) !== 'admin' && currentRole\(\) !== 'office'/);
+  assert.match(app, /pageAtDefault\('works'\) \? currentRole\(\) === 'workshop'/);
+  assert.match(app, /hideMoney\(\) \? '' : poAttachSection/);
 });
 
 test.describe('permissions api', { concurrency: false }, () => {

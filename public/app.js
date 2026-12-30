@@ -78,12 +78,17 @@ const DELETE_PAGE = {
 };
 
 function canDeleteRecords() {
-  return currentRole() === 'admin' || PAGE_GROUPS.some(group => group.pages.some(page => canEdit(page.id)));
+  const role = currentRole();
+  if (role === 'admin' || role === 'office') return true;
+  return PAGE_GROUPS.some(group => group.pages.some(page => !pageAtDefault(page) && canEdit(page.id)));
 }
 
 function deleteButtonHtml(action, id) {
   const page = DELETE_PAGE[action];
-  if (!id || (page ? !canEdit(page) : !canDeleteRecords())) return '';
+  if (!id) return '';
+  if (page && pageAtDefault(page)) {
+    if (currentRole() !== 'admin' && currentRole() !== 'office') return '';
+  } else if (page ? !canEdit(page) : !canDeleteRecords()) return '';
   return `<button type="button" class="btn-danger" data-action="${action}" data-id="${id}">Delete</button>`;
 }
 
@@ -195,6 +200,50 @@ const PAGE_GROUPS = [
   ] },
 ];
 const MONEY_PAGES = { quotes: true, invoices: true, bills: true, rates: true };
+const MENU_ROLES = {
+  dashboard: ['admin', 'office', 'workshop'],
+  customers: ['admin', 'office'],
+  suppliers: ['admin', 'office'],
+  parts: ['admin', 'office', 'workshop'],
+  boms: ['admin', 'office', 'workshop'],
+  routings: ['admin', 'office', 'workshop'],
+  quotes: ['admin', 'office'],
+  orders: ['admin', 'office', 'workshop'],
+  works: ['admin', 'office', 'workshop'],
+  dockets: ['admin', 'office', 'workshop'],
+  invoices: ['admin', 'office'],
+  stock: ['admin', 'office'],
+  procurement: ['admin', 'office', 'workshop'],
+  bills: ['admin', 'office'],
+  production: ['admin'],
+  attendance: ['admin'],
+  rates: ['admin'],
+  company: ['admin'],
+  xero: ['admin'],
+  pickup: ['admin'],
+  users: ['admin'],
+  password: ['admin', 'office', 'workshop'],
+};
+const ROLE_PAGE_DEFAULTS = {
+  office: {
+    orders: { view: true, edit: true }, customers: { view: true, edit: true }, quotes: { view: true, edit: true },
+    dockets: { view: true, edit: true }, invoices: { view: true, edit: true }, works: { view: true, edit: true },
+    parts: { view: true, edit: true }, boms: { view: true, edit: true }, routings: { view: true, edit: true },
+    production: { view: false, edit: false }, procurement: { view: true, edit: true }, suppliers: { view: true, edit: true },
+    stock: { view: true, edit: true }, bills: { view: true, edit: true }, attendance: { view: false, edit: false },
+    rates: { view: true, edit: false }, company: { view: false, edit: false }, xero: { view: false, edit: false },
+    pickup: { view: false, edit: false },
+  },
+  workshop: {
+    orders: { view: true, edit: false }, customers: { view: false, edit: false }, quotes: { view: false, edit: false },
+    dockets: { view: true, edit: false }, invoices: { view: false, edit: false }, works: { view: true, edit: true },
+    parts: { view: true, edit: false }, boms: { view: true, edit: false }, routings: { view: true, edit: false },
+    production: { view: false, edit: false }, procurement: { view: true, edit: false }, suppliers: { view: false, edit: false },
+    stock: { view: false, edit: false }, bills: { view: false, edit: false }, attendance: { view: false, edit: false },
+    rates: { view: false, edit: false }, company: { view: false, edit: false }, xero: { view: false, edit: false },
+    pickup: { view: false, edit: false },
+  },
+};
 
 let sessionUser = null;
 let accessCatalog = null;
@@ -217,11 +266,25 @@ function hideMoney() {
   return !canSeePrices();
 }
 
+function pageAtDefault(page) {
+  const role = currentRole();
+  if (role === 'admin') return true;
+  const access = currentAccess();
+  const defaults = ROLE_PAGE_DEFAULTS[role] && ROLE_PAGE_DEFAULTS[role][page];
+  const current = access && access.pages && access.pages[page];
+  if (!defaults || !current) return true;
+  return !!current.view === !!defaults.view && !!current.edit === !!defaults.edit;
+}
+
 function canView(page) {
   if (page === 'dashboard' || page === 'password') return true;
   if (page === 'users') return currentRole() === 'admin';
   const access = currentAccess();
   if (access && access.admin) return true;
+  if (pageAtDefault(page)) {
+    const allowed = MENU_ROLES[page] || ['admin'];
+    return allowed.includes(currentRole() || 'admin');
+  }
   if (MONEY_PAGES[page] && !canSeePrices()) return false;
   if (access && access.pages && access.pages[page]) return !!access.pages[page].view;
   return false;
@@ -231,6 +294,10 @@ function canEdit(page) {
   if (page === 'users') return currentRole() === 'admin';
   const access = currentAccess();
   if (access && access.admin) return true;
+  if (pageAtDefault(page)) {
+    if (currentRole() === 'office') return canView(page) && page !== 'rates';
+    return false;
+  }
   if (MONEY_PAGES[page] && !canSeePrices()) return false;
   if (access && access.pages && access.pages[page]) return !!access.pages[page].edit;
   return false;
@@ -255,7 +322,7 @@ function canReceiveGoods() {
 
 function applyRoleNav() {
   const role = currentRole() || 'admin';
-  document.body.classList.toggle('role-workshop', role === 'workshop');
+  document.body.classList.toggle('role-workshop', role === 'workshop' || hideMoney());
   document.body.classList.toggle('hide-money', hideMoney());
   document.querySelectorAll('.app-header [data-menu]').forEach(item => {
     const allowed = canView(item.dataset.menu);
@@ -5495,7 +5562,7 @@ function renderWorksDetail() {
     ${auditNote(wo)}
     <div class="row-actions no-print"><h2 style="margin:0">${esc(wo.number)}</h2><span class="tag">${esc(statusLabel(wo.status))}</span>
       ${canUpdateWorks() && wo.status !== 'cancelled' && wo.status !== 'finished' ? '<button type="button" class="btn-secondary" data-action="cancel-works">Cancel</button>' : ''}
-      ${canCreateDocket() && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
+      ${(pageAtDefault('works') ? currentRole() === 'workshop' : canCreateDocket()) && wo.order_id ? '<button type="button" data-action="docket-from-works">Create delivery docket</button>' : ''}
       ${deleteButtonHtml('delete-works', wo.id)}
     </div>
     <div class="grid-2">
@@ -5610,7 +5677,7 @@ function renderDocketDetail() {
       ${statusPillHtml(docket.status)}
       <span class="record-spacer"></span>
       ${!canEdit('dockets') || docket.signed ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
-      ${canEdit('invoices') ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
+      ${canSeePrices() && (pageAtDefault('dockets') ? currentRole() !== 'workshop' : canEdit('invoices')) ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
       ${docActions('docket')}
       ${docket.signed ? '' : deleteButtonHtml('delete-docket', docket.id)}
     </div>

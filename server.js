@@ -253,7 +253,7 @@ const DELETE_PAGE = {
 function deleteBusinessRecord(type) {
   return async (req, res) => {
     const page = DELETE_PAGE[type];
-    if (!req.user || !page || !access.canEdit(req.user.access || access.publicAccess(req.user), page)) {
+    if (!req.user || !page || !access.allowed(req.user, 'DELETE', req.originalUrl || req.path)) {
       return res.status(403).json({ error: 'You do not have access to that.' });
     }
     await withDb(res, async data => {
