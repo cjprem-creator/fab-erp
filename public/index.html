@@ -67,6 +67,7 @@
         <a href="#rates" data-menu="rates" data-cat="admin">Rates</a>
         <a href="#company" data-menu="company" data-cat="admin">Company</a>
         <a href="#xero" id="nav-xero" data-menu="xero" data-cat="admin" class="hidden">Xero</a>
+        <a href="#pickup" data-menu="pickup" data-cat="admin">Pickup</a>
         <a href="#users" data-menu="users" data-cat="admin">Users</a>
       </nav>
     </header>
@@ -400,6 +401,22 @@
             <button type="button" class="btn-secondary" onclick="syncXeroPayments()">Sync payments now</button>
           </div>
         </div>
+      </section>
+      <section id="pickup" class="section hidden">
+        <h1>Pickup</h1>
+        <p class="hint">Unlock an iPad at <a href="/pickup">/pickup</a>. Collectors sign there. Admin credentials are not kept on the device.</p>
+        <div class="form-box">
+          <h2>Google Drive</h2>
+          <p class="hint">Connect Google Drive once so pickup photos can be stored in the Proof of Delivery folder. The photo button stays hidden until Drive is connected.</p>
+          <p id="drive-status" class="hint"></p>
+          <p id="drive-redirect" class="hint"></p>
+          <p id="drive-message" class="error"></p>
+          <div class="row-actions">
+            <button type="button" class="btn-primary" onclick="connectGoogleDrive()">Connect Google Drive</button>
+          </div>
+        </div>
+        <h2>Unlocked devices</h2>
+        <div id="pickup-devices"></div>
       </section>
       <section id="attendance" class="section hidden">
         <h1>Time &amp; attendance</h1>

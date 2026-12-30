@@ -179,8 +179,12 @@ label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-r
 .doc-lines .num, .doc-lines th.num { text-align: right; white-space: nowrap; }
 .doc-lines tr.section td { font-weight: 700; background: #f7f7f7; }
 .doc-lines tr.grand td { font-size: 8pt; font-weight: 700; background: #ececec; }
-.signs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10pt; margin-top: 8pt; font-size: 7pt; }
+.signs { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 10pt; margin-top: 8pt; font-size: 7pt; }
+.signs > div { min-width: 0; }
+.signs span { display: block; }
 .sign-line { border-bottom: 0.6pt solid #222; height: 14pt; margin-top: 3pt; }
+.sign-value { border-bottom: 0.6pt solid #222; min-height: 14pt; margin-top: 3pt; }
+.sign-image { display: block; height: 32pt; width: 100%; max-width: 100%; object-fit: contain; object-position: left bottom; margin-top: 3pt; }
 .doc-foot { margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
 .doc-foot .thanks { font-weight: 700; }
 .page-num { position: absolute; left: 0; right: 0; bottom: 3mm; text-align: center; font-size: 7pt; }
@@ -433,6 +437,8 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .pill.bad { background: #FBDCDC; color: #A32020; }
   .pill.info { background: #D6E9F5; color: #1B5A85; }
   .pill.neutral { background: #E1E8E7; color: #43575A; }
+  .pickup-proof { margin-top: 16px; }
+  .pickup-signature { display: block; max-width: 360px; width: 100%; background: #fff; border: 1px solid #B5D1CB; border-radius: 8px; }
   .record-top, .record-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
   .record-top { position: sticky; top: var(--app-header-h, 96px); z-index: 6; background: #CFE5E0; padding: 8px 0; }
   .record-top .record-back { flex: none; }

@@ -188,6 +188,7 @@ const MENU_ROLES = {
   rates: ['admin'],
   company: ['admin'],
   xero: ['admin'],
+  pickup: ['admin'],
   users: ['admin'],
   password: ['admin', 'office', 'workshop'],
 };
@@ -282,7 +283,7 @@ async function changePassword() {
   }
 }
 
-const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'bills', 'production', 'attendance', 'rates', 'company', 'xero', 'users', 'password'];
+const SECTIONS = ['dashboard', 'customers', 'suppliers', 'parts', 'boms', 'routings', 'quotes', 'orders', 'works', 'dockets', 'invoices', 'stock', 'procurement', 'bills', 'production', 'attendance', 'rates', 'company', 'xero', 'pickup', 'users', 'password'];
 const scrollMemory = {};
 let routeHash = '';
 
@@ -412,6 +413,10 @@ function showSection(id, options) {
     if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
     loadXero();
   }
+  if (id === 'pickup') {
+    if (currentRole() !== 'admin') { revealSection('dashboard'); return; }
+    loadPickupSettings();
+  }
   if (id === 'dashboard') loadDashboard();
   if (id === 'bills') loadBills();
   if (id === 'orders') {
@@ -492,13 +497,13 @@ function visibleFormRoot(target) {
   if (target) {
     const form = target.closest('.form-box, .editor, .po-editor, .record-page, #quote-editor, #order-editor, #part-editor, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, #po-detail, #mo-detail, #add-po-form');
     if (form && !form.classList.contains('hidden') && !form.closest('.hidden')) return form;
-    if (['rates', 'company', 'xero', 'attendance', 'password'].includes(section.id)) return section;
+    if (['rates', 'company', 'xero', 'pickup', 'attendance', 'password'].includes(section.id)) return section;
     return null;
   }
   const form = [...section.querySelectorAll('.form-box, .editor, .po-editor, .record-page, #quote-editor, #order-editor, #part-editor, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, #po-detail, #mo-detail, #add-po-form')]
     .find(el => !el.classList.contains('hidden') && !el.closest('.hidden'));
   if (form) return form;
-  if (['rates', 'company', 'xero', 'attendance', 'password'].includes(section.id)) return section;
+  if (['rates', 'company', 'xero', 'pickup', 'attendance', 'password'].includes(section.id)) return section;
   return null;
 }
 
@@ -3298,6 +3303,7 @@ async function onClick(event) {
       return openDocketModal();
     }
     if (action === 'save-docket') { await saveDocket(); return; }
+    if (action === 'revoke-pickup') return revokePickupDevice(button.dataset.id);
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
     if (action === 'send-xero') { await sendInvoiceToXero(); return; }
@@ -5476,6 +5482,7 @@ async function loadDockets() {
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_name') },
     { key: 'date', label: 'Date', type: 'date', value: row => formatDateAU(row.docket_date), sortValue: row => row.docket_date || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
+    { key: 'signed', label: 'Signed', value: row => row.signed ? 'Signed' : '' },
     { key: 'packages', label: 'Packages', type: 'number', value: row => row.packages, sortValue: row => Number(row.packages) || 0 },
     { key: 'by', label: 'Delivered by', value: row => row.delivered_by || '' },
     { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -5517,10 +5524,10 @@ function renderDocketDetail() {
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
       ${statusPillHtml(docket.status)}
       <span class="record-spacer"></span>
-      ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
+      ${currentRole() === 'workshop' || docket.signed ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
       ${currentRole() === 'workshop' ? '' : '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>'}
       ${docActions('docket')}
-      ${deleteButtonHtml('delete-docket', docket.id)}
+      ${docket.signed ? '' : deleteButtonHtml('delete-docket', docket.id)}
     </div>
     ${docHead(docket.company, 'Delivery docket', docket.number)}
     ${auditNote(docket)}
@@ -5547,7 +5554,11 @@ function renderDocketDetail() {
     <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
     <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
+    ${docket.signed ? `<div class="pickup-proof"><h2>Pickup signature</h2><p>Collector ${esc(docket.collector_name || docket.delivered_by || '')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}${docket.photo_drive_url ? `<p><a class="drive-link" href="${esc(docket.photo_drive_url)}" target="_blank" rel="noopener">Proof of delivery photo</a></p>` : ''}</div>` : ''}
   </div>`;
+  if (docket.signed) {
+    root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });
+  }
   root.scrollIntoView({ block: 'start' });
 }
 
@@ -5987,6 +5998,11 @@ async function renderDocPrint(kind) {
         unit: line.unit || '',
       })),
       signatures: true,
+      signed: docket.signed && docket.signature_data_url ? {
+        name: docket.collector_name || docket.delivered_by || '',
+        date: docket.signed_at_melbourne || formatDateAU(docket.signed_at),
+        image: docket.signature_data_url,
+      } : null,
     };
   } else if (kind === 'po' && state.poDocument) {
     const po = state.poDocument;
@@ -6333,6 +6349,37 @@ function fillXeroSelect(id, rows, value, valueKey, labelKey) {
   if (value && !options.some(row => row.value === value)) options.unshift({ value, label: value });
   if (!options.length) options.push({ value: value || '', label: value || '' });
   select.innerHTML = options.map(row => '<option value="' + esc(row.value) + '"' + (row.value === value ? ' selected' : '') + '>' + esc(row.label) + '</option>').join('');
+}
+
+async function loadPickupSettings() {
+  try {
+    const [drive, devices] = await Promise.all([api('/google-drive'), api('/pickup/devices')]);
+    const status = document.getElementById('drive-status');
+    const redirect = document.getElementById('drive-redirect');
+    const message = document.getElementById('drive-message');
+    if (status) status.textContent = drive.connected ? ('Connected. Folder: ' + (drive.folder_url || drive.folder_name)) : (drive.configured ? 'Google Drive is not connected.' : 'Set GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET, then connect.');
+    if (redirect) redirect.textContent = 'Redirect URI: ' + (drive.redirect_uri || '') + '. Scope: ' + (drive.scope || '');
+    if (message) message.textContent = drive.last_error || '';
+    const root = document.getElementById('pickup-devices');
+    if (root) {
+      root.innerHTML = (devices || []).length ? `<table class="dense"><thead><tr><th>Device</th><th>Unlocked</th><th>Last used</th><th></th></tr></thead><tbody>${devices.map(device => `<tr><td>${esc(device.label || 'iPad')}</td><td>${esc(device.created_at || '')}</td><td>${esc(device.last_used_at || '')}</td><td>${device.active ? `<button type="button" class="btn-small btn-danger" data-action="revoke-pickup" data-id="${device.id}">Revoke</button>` : 'Revoked'}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">No iPads have been unlocked yet.</p>';
+    }
+  } catch (err) { status(err.message, true); }
+}
+
+async function connectGoogleDrive() {
+  try {
+    const started = await api('/google-drive/connect', { method: 'POST', body: '{}' });
+    if (started.url) location.href = started.url;
+  } catch (err) { status(err.message, true); }
+}
+
+async function revokePickupDevice(id) {
+  try {
+    await api('/pickup/devices/' + id + '/revoke', { method: 'POST', body: '{}' });
+    loadPickupSettings();
+    status('Pickup device revoked');
+  } catch (err) { status(err.message, true); }
 }
 
 async function loadXero() {

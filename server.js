@@ -24,6 +24,8 @@ const receiving = require('./lib/receiving');
 const floor = require('./lib/floor');
 const deletes = require('./lib/deletes');
 const attendance = require('./lib/attendance');
+const pickup = require('./lib/pickup');
+const googleDrive = require('./lib/google-drive');
 const clockSessions = new Map();
 
 const app = express();
@@ -59,6 +61,7 @@ if (process.env.NODE_ENV !== 'test') {
   app.use('/api/me/password', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, max: 5000 }));
 }
+app.use('/api/pickup/unlock', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 
 const dxfUpload = multer({
   storage: multer.memoryStorage(),
@@ -121,6 +124,7 @@ const authenticate = async (req, res, next) => {
 };
 
 const xeroIo = xero.createIo({});
+let driveIo = googleDrive.createIo({});
 let xeroChain = Promise.resolve();
 
 function xeroExclusive(fn) {
@@ -1284,14 +1288,14 @@ function closeClockSession(req) {
   } catch { /* the session is already gone */ }
 }
 
-function presentDocket(data, docket) {
+function presentDocket(data, docket, includeSignature) {
   const order = (data.orders || []).find(row => row.id === docket.order_id);
   const customer = (data.customers || []).find(row => row.id === docket.customer_id);
   const lines = (docket.lines || []).map(line => {
     const item = order && (order.lines || []).find(row => row.id === line.order_item_id);
     return Object.assign({}, line, { ordered_qty: item ? item.quantity : line.quantity });
   });
-  return records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
+  const presented = records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',
     phone: customer ? (customer.phone || '') : '',
     contact: customer ? (customer.contact || '') : '',
@@ -1300,7 +1304,35 @@ function presentDocket(data, docket) {
     purchasing_email: customer ? (customer.purchasing_email || '') : '',
     company: data.company,
     po_files: order ? (order.po_files || []) : [],
+    signed: !!docket.signed_at,
+    signed_at_melbourne: pickup.melbourneStamp(docket.signed_at),
   }));
+  delete presented.signature_png;
+  if (includeSignature && docket.signature_png) {
+    presented.signature_data_url = 'data:image/png;base64,' + docket.signature_png;
+  }
+  return presented;
+}
+
+function bearerToken(req) {
+  return req.headers.authorization?.split(' ')[1] || '';
+}
+
+async function authenticatePickup(req, res, next) {
+  const token = bearerToken(req);
+  if (!token) return res.status(401).json({ error: 'This iPad is not unlocked' });
+  try {
+    const hash = pickup.hashToken(token);
+    let device = null;
+    await store.withRead(async data => {
+      device = (data.pickup_devices || []).find(row => row.token_hash === hash && !row.revoked_at) || null;
+    });
+    if (!device) return res.status(401).json({ error: 'This iPad is not unlocked' });
+    req.pickupDevice = device;
+    next();
+  } catch (err) {
+    res.status(401).json({ error: 'This iPad is not unlocked' });
+  }
 }
 
 function presentInvoice(data, invoice) {
@@ -1422,7 +1454,7 @@ app.get('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
-    res.json(presentDocket(data, docket));
+    res.json(presentDocket(data, docket, true));
   });
 });
 
@@ -1430,6 +1462,7 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
+    if (docket.signed_at) throw records.httpError(409, 'Signed delivery dockets cannot be edited');
     const body = req.body || {};
     ['address', 'customer_po', 'docket_date', 'notes', 'delivered_by', 'delivery_terms'].forEach(key => {
       if (body[key] != null) docket[key] = String(body[key]);
@@ -2561,6 +2594,173 @@ app.delete('/api/attendance/holidays/:id', authenticate, requireAdmin, async (re
   });
 });
 
+app.post('/api/pickup/unlock', async (req, res) => {
+  const { username, password, label } = req.body || {};
+  try {
+    const data = await store.loadState();
+    const user = (data.users || []).find(row => String(row.username || '').toLowerCase() === String(username || '').toLowerCase());
+    if (!user || user.active === false || !bcrypt.compareSync(password || '', user.password)) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+    if ((user.role || 'admin') !== 'admin') return res.status(403).json({ error: 'Admin only' });
+    const token = pickup.newDeviceToken();
+    await store.withData(async next => {
+      next.pickup_devices = next.pickup_devices || [];
+      next.pickup_devices.push({
+        id: records.nextId(next.pickup_devices),
+        token_hash: pickup.hashToken(token),
+        label: String(label || 'iPad').trim() || 'iPad',
+        created_at: new Date().toISOString(),
+        last_used_at: new Date().toISOString(),
+        revoked_at: '',
+        created_by: user.id,
+      });
+    });
+    res.json({ token, drive_connected: !!(data.google_drive && data.google_drive.refresh_token_enc) });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.get('/api/pickup/status', authenticatePickup, async (req, res) => {
+  await withDb(res, async data => {
+    res.json({
+      unlocked: true,
+      drive_connected: !!(data.google_drive && data.google_drive.refresh_token_enc),
+    });
+  });
+});
+
+app.get('/api/pickup/dockets', authenticatePickup, async (req, res) => {
+  await withDb(res, async data => {
+    const query = String(req.query.q || '').trim().toLowerCase();
+    const rows = (data.delivery_dockets || []).filter(pickup.awaitingPickup).map(docket => pickup.listDocket(data, docket));
+    res.json(query ? rows.filter(row => [row.number, row.customer_name, row.order_number].join(' ').toLowerCase().includes(query)) : rows);
+  });
+});
+
+app.get('/api/pickup/dockets/:id', authenticatePickup, async (req, res) => {
+  await withDb(res, async data => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+    if (!docket || !pickup.awaitingPickup(docket)) throw records.httpError(404, 'Delivery docket not found');
+    res.json(pickup.detailDocket(data, docket));
+  });
+});
+
+app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) => {
+  const body = req.body || {};
+  const collector = String(body.collector_name || '').trim();
+  if (!collector) return res.status(400).json({ error: 'Enter the collector name' });
+  let signature;
+  let photo = null;
+  try {
+    signature = pickup.readSignature(body.signature);
+    if (body.photo) photo = pickup.readPhoto(body.photo);
+  } catch (err) {
+    return sendError(res, err);
+  }
+  let uploaded = null;
+  if (photo) {
+    try {
+      let settings;
+      await store.withRead(async data => { settings = Object.assign({}, data.google_drive || pickup.blankDrive()); });
+      if (!settings.refresh_token_enc) throw records.httpError(400, 'Google Drive is not connected');
+      const docketNumber = await new Promise((resolve, reject) => {
+        store.withRead(async data => {
+          const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+          if (!docket) reject(records.httpError(404, 'Delivery docket not found'));
+          else resolve(docket.number || ('docket-' + docket.id));
+        }).catch(reject);
+      });
+      uploaded = await googleDrive.uploadPhoto(driveIo, settings, docketNumber + '.jpg', photo);
+      await store.withData(async data => {
+        data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive, {
+          folder_id: settings.folder_id,
+          folder_url: settings.folder_url,
+        });
+      });
+    } catch (err) {
+      const status = err.status || 502;
+      return res.status(status).json({ error: err.message || 'Photo upload failed', retry: true });
+    }
+  }
+  await withDb(res, async data => {
+    const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+    if (!docket) throw records.httpError(404, 'Delivery docket not found');
+    if (docket.signed_at || docket.status === 'delivered' || docket.status === 'cancelled') {
+      throw records.httpError(409, 'This docket has already been signed');
+    }
+    docket.collector_name = collector;
+    docket.delivered_by = collector;
+    docket.signature_png = signature;
+    docket.signed_at = new Date().toISOString();
+    docket.status = 'delivered';
+    if (uploaded) {
+      docket.photo_drive_url = uploaded.url;
+      docket.photo_drive_id = uploaded.id;
+    }
+    const device = (data.pickup_devices || []).find(row => row.id === req.pickupDevice.id);
+    if (device) device.last_used_at = new Date().toISOString();
+    const order = (data.orders || []).find(row => row.id === docket.order_id);
+    if (order) fulfilment.rollupOrder(data, order);
+    fulfilment.refreshInvoiceDeliveryDates(data, docket.order_id);
+    res.json({ ok: true, number: docket.number, signed_at: docket.signed_at });
+  });
+});
+
+app.get('/api/pickup/devices', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json((data.pickup_devices || []).map(pickup.publicDevice));
+  });
+});
+
+app.post('/api/pickup/devices/:id/revoke', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    const device = (data.pickup_devices || []).find(row => row.id === Number(req.params.id));
+    if (!device) throw records.httpError(404, 'Pickup device not found');
+    device.revoked_at = new Date().toISOString();
+    res.json(pickup.publicDevice(device));
+  });
+});
+
+app.get('/api/google-drive', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    res.json(googleDrive.publicView(data.google_drive));
+  });
+});
+
+app.post('/api/google-drive/connect', authenticate, requireAdmin, async (req, res) => {
+  await withDb(res, async data => {
+    data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive);
+    const begun = googleDrive.beginConnect(data.google_drive);
+    res.json({ url: begun.url });
+  });
+});
+
+app.get('/api/google-drive/callback', async (req, res) => {
+  try {
+    let settings;
+    await store.withData(async data => { settings = Object.assign(pickup.blankDrive(), data.google_drive); });
+    if (!settings.oauth_state || settings.oauth_state !== String(req.query.state || '')) {
+      res.status(400).type('text').send('Google Drive connection was not completed.');
+      return;
+    }
+    const access = await googleDrive.exchangeCode(driveIo, settings, req.query.code || '');
+    await googleDrive.ensureFolder(driveIo, settings, access);
+    await store.withData(async data => { data.google_drive = settings; });
+    res.redirect('/#pickup');
+  } catch (err) {
+    console.error('Google Drive callback failed', err && err.message);
+    try {
+      await store.withData(async data => {
+        data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive, { last_error: 'Reconnect', oauth_state: '' });
+      });
+    } catch (saveErr) { /* ignore */ }
+    res.redirect('/#pickup');
+  }
+});
+
+app.get('/pickup', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pickup.html')));
 app.get('/clock', (req, res) => res.sendFile(path.join(__dirname, 'public', 'clock.html')));
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
@@ -2582,4 +2782,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, ready, store, ensureAdminUser };
+module.exports = { app, ready, store, ensureAdminUser, setDriveIo(io) { driveIo = io || googleDrive.createIo({}); } };
