@@ -6374,15 +6374,24 @@ function leaveCodeOptions(selected) {
 }
 
 async function loadAttendanceReviews() {
-  const from = document.getElementById('att-leave-from').value;
-  const to = document.getElementById('att-leave-to').value || from;
-  const data = await api('/attendance/reviews?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  const data = await api('/attendance/reviews');
   state.attendanceReviews = data;
-  const rows = (data.rows || []).map(row => '<tr><td>' + esc(formatDateAU(row.date)) + '</td><td>' + esc(row.employee_name) + '</td><td>' + esc(row.scheduled_start + '–' + row.scheduled_end) + '</td><td>' + esc(melbourneStampAU(row.first_in)) + '</td><td>' + esc(row.last_out ? melbourneStampAU(row.last_out) : 'Open') + '</td><td><button type="button" class="btn-small" onclick="acceptAttendanceReview(' + row.employee_id + ', \'' + row.date + '\')">Accept actual times</button></td></tr>').join('');
+  const rows = (data.rows || []).map((row, index) => '<tr><td>' + esc(formatDateAU(row.date)) + '</td><td>' + esc(row.employee_name) + '</td><td>' + esc(row.scheduled_start + '–' + row.scheduled_end) + '</td><td>' + esc(melbourneStampAU(row.first_in)) + '</td><td>' + esc(row.last_out ? melbourneStampAU(row.last_out) : 'Open') + '</td><td><button type="button" class="btn-small" onclick="acceptAttendanceReview(' + row.employee_id + ', \'' + row.date + '\')">Accept actual times</button> <button type="button" class="btn-small" onclick="fillAttendanceReview(' + index + ')">Rearrange</button></td></tr>').join('');
   document.getElementById('attendance-reviews').innerHTML = '<table class="dense"><thead><tr><th>Date</th><th>Employee</th><th>Scheduled</th><th>First in</th><th>Last out</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="6">No days need review.</td></tr>') + '</tbody></table>';
   document.getElementById('attendance-resolutions').innerHTML = '<table class="dense"><thead><tr><th>Date</th><th>Employee</th><th>Resolution</th><th></th></tr></thead><tbody>' +
     ((data.resolutions || []).map(row => '<tr><td>' + esc(formatDateAU(row.date)) + '</td><td>' + esc(row.employee_name) + '</td><td>' + esc(row.resolution === 'rearranged' ? ('Rearranged ' + row.start_time + '–' + row.end_time) : 'Accepted actual times') + '</td><td><button type="button" class="btn-small btn-danger" onclick="deleteAttendanceReview(' + row.id + ')">Remove</button></td></tr>').join('') || '<tr><td colspan="4">No day resolutions.</td></tr>') +
     '</tbody></table>';
+}
+
+function fillAttendanceReview(index) {
+  const row = ((state.attendanceReviews && state.attendanceReviews.rows) || [])[index];
+  if (!row) return;
+  document.getElementById('att-review-employee').value = row.employee_id;
+  document.getElementById('att-review-date').value = row.date;
+  document.getElementById('att-review-start').value = row.scheduled_start;
+  document.getElementById('att-review-end').value = row.scheduled_end;
+  document.getElementById('att-review-out').value = '';
+  document.getElementById('att-review-date').scrollIntoView({ block: 'center' });
 }
 
 async function acceptAttendanceReview(employeeId, date) {

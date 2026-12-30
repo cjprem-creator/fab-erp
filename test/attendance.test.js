@@ -368,6 +368,21 @@ test('auto clock-out waits until the end plus the allowance and is counted as th
   assert.equal(workedOn(data, '2026-12-28', attendance.melbourneInstant('2026-12-28', '16:00')), 8.6);
 });
 
+test('an unresolved review day from a previous week is still returned', () => {
+  const data = sample();
+  attendance.saveEntry(data, {
+    employee_id: 1,
+    kind: 'work',
+    started_at: attendance.melbourneInstant('2026-12-21', '06:46').toISOString(),
+    ended_at: attendance.melbourneInstant('2026-12-21', '14:50').toISOString(),
+  }, 'Admin');
+  const later = attendance.melbourneInstant('2026-12-30', '16:00');
+  const all = attendance.reviewList(data, '', '', later);
+  assert.equal(all.rows.length, 1);
+  assert.equal(all.rows[0].date, '2026-12-21');
+  assert.equal(attendance.reviewList(data, '2026-12-28', '2027-01-03', later).rows.length, 0);
+});
+
 test('a rearranged day and an accepted day change the review and the counted hours', () => {
   const monday = '2026-12-28';
   const after = attendance.melbourneInstant(monday, '17:00');
@@ -386,6 +401,7 @@ test('a rearranged day and an accepted day change the review and the counted hou
   assert.equal(attendance.reviewList(accepted, monday, monday, after).rows.length, 1);
   attendance.saveReview(accepted, { employee_id: 1, date: monday, resolution: 'accepted' }, 'Admin');
   assert.equal(attendance.reviewList(accepted, monday, monday, after).rows.length, 0);
+
   assert.equal(workedOn(accepted, monday, after), before);
   const leave = attendance.leaveSuggestions(accepted, monday, monday, after).rows;
   assert.equal(leave.length, 1);
