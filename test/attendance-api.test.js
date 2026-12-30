@@ -83,6 +83,31 @@ test('PIN attempts are rate limited and a lazy board read applies auto clock-out
   const entries = await api('GET', '/api/attendance/entries');
   const work = entries.data.entries.find(row => row.employee_id === created.data.id && row.kind === 'work');
   assert.equal(work.auto_clock_out, true);
-  assert.equal(work.ended_at, attendance.melbourneInstant('2026-12-30', '16:00').toISOString());
+  assert.equal(work.ended_at, attendance.melbourneInstant('2026-12-30', '15:06').toISOString());
   delete process.env.ATTENDANCE_NOW;
+});
+
+test('working hours default to the 38 hour week and leave APIs are admin only', async () => {
+  const hours = await api('GET', '/api/attendance/hours');
+  assert.equal(hours.status, 200, JSON.stringify(hours.data));
+  assert.equal(hours.data.weekly_normal_hours, 38);
+  assert.equal(hours.data.days[0].start_time, '06:30');
+  assert.equal(hours.data.days[0].end_time, '15:06');
+  assert.equal(hours.data.days[0].unpaid_break_min, 30);
+  assert.equal(hours.data.days[4].end_time, '12:06');
+  assert.equal(hours.data.job_cutoff, '18:00');
+
+  const created = await api('POST', '/api/users', {
+    username: 'office.leave', full_name: 'Office Leave', email: 'office.leave@example.com', role: 'office', password: 'office-pass-1',
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  const login = await api('POST', '/api/login', { username: 'office.leave', password: 'office-pass-1' }, false);
+  assert.equal(login.status, 200, JSON.stringify(login.data));
+  const office = login.data.token;
+  for (const path of ['/api/attendance/leave/suggestions', '/api/attendance/leave', '/api/attendance/holidays', '/api/attendance/hours']) {
+    const denied = await api('GET', path, null, office);
+    assert.equal(denied.status, 403, path);
+  }
+  const deniedPost = await api('POST', '/api/attendance/holidays', { date: '2026-12-25', name: 'Christmas' }, office);
+  assert.equal(deniedPost.status, 403);
 });

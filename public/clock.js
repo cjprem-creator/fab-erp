@@ -8,6 +8,7 @@
   let pin = '';
   let token = '';
   let status = null;
+  let pinBusy = false;
 
   function show(which) {
     names.classList.toggle('hidden', which !== 'names');
@@ -63,23 +64,58 @@
     show('actions');
   }
 
-  async function login() {
-    setError('');
-    const res = await fetch('/api/clock/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employee_id: employee.id, pin }),
-    });
-    const data = await res.json();
+  function pinVisible() {
+    return !pinBox.classList.contains('hidden');
+  }
+
+  function goBack() {
+    if (pinBusy) return;
+    employee = null;
+    pin = '';
+    loadNames();
+  }
+
+  function addDigit(digit) {
+    if (pinBusy || !pinVisible()) return;
+    if (pin.length < 4) pin += digit;
+    renderPin();
+    if (pin.length === 4) login();
+  }
+
+  function clearPin() {
+    if (pinBusy) return;
     pin = '';
     renderPin();
-    if (!res.ok) {
-      setError(data.error || 'PIN is not correct');
-      return;
+  }
+
+  function submitPin() {
+    if (pinBusy || pin.length !== 4) return;
+    login();
+  }
+
+  async function login() {
+    if (pinBusy) return;
+    pinBusy = true;
+    setError('');
+    try {
+      const res = await fetch('/api/clock/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ employee_id: employee.id, pin }),
+      });
+      const data = await res.json();
+      pin = '';
+      renderPin();
+      if (!res.ok) {
+        setError(data.error || 'PIN is not correct');
+        return;
+      }
+      token = data.token;
+      status = data.status;
+      renderActions();
+    } finally {
+      pinBusy = false;
     }
-    token = data.token;
-    status = data.status;
-    renderActions();
   }
 
   async function act(action) {
@@ -120,19 +156,42 @@
     button.type = 'button';
     button.textContent = label;
     button.addEventListener('click', () => {
-      if (label === 'Clear') pin = '';
-      else if (label === 'OK') { if (pin.length === 4) login(); }
-      else if (pin.length < 4) pin += label;
-      renderPin();
-      if (pin.length === 4 && label !== 'OK') login();
+      if (label === 'Clear') clearPin();
+      else if (label === 'OK') submitPin();
+      else addDigit(label);
     });
     pad.appendChild(button);
   });
 
-  document.getElementById('clock-cancel').addEventListener('click', () => {
-    employee = null;
-    pin = '';
-    loadNames();
+  document.getElementById('clock-cancel').addEventListener('click', goBack);
+
+  document.addEventListener('keydown', event => {
+    if (!pinVisible()) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    const digit = event.key >= '0' && event.key <= '9' ? event.key
+      : (/^Numpad[0-9]$/.test(event.code) ? event.code.slice(6) : '');
+    if (digit) {
+      event.preventDefault();
+      addDigit(digit);
+      return;
+    }
+    if (event.key === 'Backspace') {
+      event.preventDefault();
+      if (!pinBusy) {
+        pin = pin.slice(0, -1);
+        renderPin();
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      goBack();
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitPin();
+    }
   });
 
   document.getElementById('clock-wo').addEventListener('change', fillJobs);

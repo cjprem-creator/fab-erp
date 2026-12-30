@@ -375,6 +375,20 @@
         <div id="attendance-hours"></div>
         <label class="field"><span>Forgotten job cut-off</span><input id="att-cutoff" type="time" value="18:00"></label>
         <button type="button" onclick="saveAttendanceHours()">Save working hours</button>
+        <h2>Leave</h2>
+        <div class="inline-row">
+          <label class="field"><span>From</span><input id="att-leave-from" type="date"></label>
+          <label class="field"><span>To</span><input id="att-leave-to" type="date"></label>
+          <button type="button" onclick="loadAttendanceLeave()">Show leave</button>
+        </div>
+        <div id="attendance-leave"></div>
+        <h2>Public holidays</h2>
+        <div id="attendance-holidays"></div>
+        <div class="form-box">
+          <label class="field"><span>Date</span><input id="att-holiday-date" type="date"></label>
+          <label class="field"><span>Name</span><input id="att-holiday-name" autocomplete="off"></label>
+          <button type="button" onclick="saveAttendanceHoliday()">Add public holiday</button>
+        </div>
         <h2>Timesheet</h2>
         <div class="inline-row">
           <label class="field"><span>Employee</span><select id="att-sheet-employee"></select></label>
