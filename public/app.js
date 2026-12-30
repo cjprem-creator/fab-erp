@@ -480,13 +480,49 @@ const RECORD_LIST = { order: 'orders', quote: 'quotes', part: 'parts', bom: 'bom
 
 function markClean() { formDirty = false; viewDirty = false; }
 
+function markFormDirty() {
+  if (pageViews().length) viewDirty = true;
+  else formDirty = true;
+}
+
+function visibleFormRoot(target) {
+  const open = pageViews();
+  if (open.length) {
+    const modal = open[open.length - 1];
+    if (!target || modal.contains(target)) return modal;
+    return null;
+  }
+  const section = (target && target.closest && target.closest('.section')) || document.querySelector('#app .section:not(.hidden)');
+  if (!section || section.classList.contains('hidden') || section.id === 'dashboard') return null;
+  if (target) {
+    const form = target.closest('.form-box, .editor, .po-editor, .record-page, #quote-editor, #order-editor, #part-editor, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, #po-detail, #mo-detail, #add-po-form');
+    if (form && !form.classList.contains('hidden') && !form.closest('.hidden')) return form;
+    if (['rates', 'company', 'xero', 'attendance', 'password'].includes(section.id)) return section;
+    return null;
+  }
+  const form = [...section.querySelectorAll('.form-box, .editor, .po-editor, .record-page, #quote-editor, #order-editor, #part-editor, #invoice-detail, #docket-detail, #works-detail, #bill-detail, #stock-record, #po-detail, #mo-detail, #add-po-form')]
+    .find(el => !el.classList.contains('hidden') && !el.closest('.hidden'));
+  if (form) return form;
+  if (['rates', 'company', 'xero', 'attendance', 'password'].includes(section.id)) return section;
+  return null;
+}
+
 function confirmLeave() {
-  const dirty = pageViews().length ? viewDirty : formDirty;
+  const root = visibleFormRoot();
+  const dirty = !!root && (pageViews().length ? viewDirty : formDirty);
   if (!dirty) return true;
   if (!confirm('Leave this page and lose unsaved changes?')) return false;
   if (pageViews().length) viewDirty = false;
   else formDirty = false;
   return true;
+}
+
+function noteFormEvent(event) {
+  if (!token || !event.target || !event.target.closest || !event.target.closest('#app')) return;
+  if (event.isTrusted === false) return;
+  const root = visibleFormRoot(event.target);
+  if (!Dirty.countsAsFormEdit(event.target, root)) return;
+  markFormDirty();
 }
 
 function pageViews() {
@@ -728,6 +764,7 @@ async function applyRoute() {
   if (!token || isEmbed()) return;
   captureScroll();
   const hash = location.hash || '#dashboard';
+  if (routeHash && routeHash !== hash) markClean();
   routeHash = hash;
   syncNewDraftKeep(hash);
   if (hash === '#quote/new') return sectionAllowed('quotes') ? openNewQuote() : showSection('dashboard');
@@ -1040,7 +1077,7 @@ function bindRecordSearches(root) {
         supplier: 'Supplier number or name',
       })[kind] || 'Type to search',
       search: q => searchRecords(kind, q),
-      onPick: item => onSearchPick(host, item),
+      onPick: item => { markFormDirty(); onSearchPick(host, item); },
       createLabel: query => {
         const noun = ({
           customer: 'customer',
@@ -1071,36 +1108,6 @@ async function loadCustomers() {
     { key: 'abn', label: 'ABN', value: row => row.abn || '' },
     { key: 'contact_started', label: 'Contact started', type: 'date', value: row => formatDateAU(row.contact_started), sortValue: row => row.contact_started || '' },
     { key: 'next_contact', label: 'Next contact', type: 'date', value: row => formatDateAU(row.next_contact), sortValue: row => row.next_contact || '' },
-    { key: 'account_manager', label: 'Account manager', value: row => row.account_manager || '' },
-    { key: 'web', label: 'Web', value: row => row.web || '' },
-    { key: 'shipping_address', label: 'Shipping address', value: row => row.shipping_address || '' },
-    { key: 'trade_credit_limit', label: 'Trade credit limit', type: 'number', value: row => row.trade_credit_limit === '' || row.trade_credit_limit == null ? '' : row.trade_credit_limit, sortValue: row => Number(row.trade_credit_limit) || 0 },
-    { key: 'available_credit', label: 'Available credit', type: 'number', value: row => row.available_credit === '' || row.available_credit == null ? '' : row.available_credit, sortValue: row => Number(row.available_credit) || 0 },
-    { key: 'tax_rate', label: 'Tax rate', type: 'number', value: row => row.tax_rate === '' || row.tax_rate == null ? '' : row.tax_rate, sortValue: row => Number(row.tax_rate) || 0 },
-    { key: 'default_discount', label: 'Default discount', type: 'number', value: row => row.default_discount === '' || row.default_discount == null ? '' : row.default_discount, sortValue: row => Number(row.default_discount) || 0 },
-    { key: 'unallocated_prepayments', label: 'Unallocated prepayments', type: 'number', value: row => row.unallocated_prepayments === '' || row.unallocated_prepayments == null ? '' : row.unallocated_prepayments, sortValue: row => Number(row.unallocated_prepayments) || 0 },
-    { key: 'b2b_portal', label: "B2B customer's portal", value: row => row.b2b_portal || '' },
-    { key: 'billing_first_name', label: 'First name', value: row => row.billing_first_name || '' },
-    { key: 'billing_last_name', label: 'Last name', value: row => row.billing_last_name || '' },
-    { key: 'billing_company', label: 'Address company name', value: row => row.billing_company || '' },
-    { key: 'billing_line1', label: 'First line of address', value: row => row.billing_line1 || '' },
-    { key: 'billing_line2', label: 'Second line of address', value: row => row.billing_line2 || '' },
-    { key: 'billing_city', label: 'City', value: row => row.billing_city || '' },
-    { key: 'billing_state', label: 'State', value: row => row.billing_state || '' },
-    { key: 'billing_postal_code', label: 'Postal code', value: row => row.billing_postal_code || '' },
-    { key: 'billing_country', label: 'Country', value: row => row.billing_country || '' },
-    { key: 'billing_phone', label: 'Address phone', value: row => row.billing_phone || '' },
-    { key: 'shipping_first_name', label: 'First name (Shipping)', value: row => row.shipping_first_name || '' },
-    { key: 'shipping_last_name', label: 'Last name (Shipping)', value: row => row.shipping_last_name || '' },
-    { key: 'shipping_company', label: 'Address company name (Shipping)', value: row => row.shipping_company || '' },
-    { key: 'shipping_line1', label: 'First line of address (Shipping)', value: row => row.shipping_line1 || '' },
-    { key: 'shipping_line2', label: 'Second line of address (Shipping)', value: row => row.shipping_line2 || '' },
-    { key: 'shipping_city', label: 'City (Shipping)', value: row => row.shipping_city || '' },
-    { key: 'shipping_state', label: 'State (Shipping)', value: row => row.shipping_state || '' },
-    { key: 'shipping_postal_code', label: 'Postal Code (Shipping)', value: row => row.shipping_postal_code || '' },
-    { key: 'shipping_country', label: 'Country (Shipping)', value: row => row.shipping_country || '' },
-    { key: 'shipping_phone', label: 'Address phone (Shipping)', value: row => row.shipping_phone || '' },
-    { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.customers, row => '#customer/' + row.id, views);
 }
 
@@ -1472,6 +1479,7 @@ async function fillNextCustomerNumber(inputId) {
 }
 
 async function showAddCustomer() {
+  markClean();
   setRecordMode('customers', true);
   state.editingCustomerId = null;
   const form = document.getElementById('add-customer-form');
@@ -1496,10 +1504,8 @@ function cancelCustomerForm() {
   document.getElementById('add-customer-form').classList.add('hidden');
   syncPartyDeleteButton('c-delete', false);
   setRecordMode('customers', false);
-  if (leavingRecord) {
-    formDirty = false;
-    goBack();
-  }
+  markClean();
+  if (leavingRecord) goBack();
 }
 
 async function deleteCurrentCustomer() {
@@ -1983,6 +1989,7 @@ function closePart() {
   state.partDraft = null;
   const editor = document.getElementById('part-editor');
   if (editor) { editor.classList.add('hidden'); editor.innerHTML = ''; }
+  markClean();
 }
 
 function showPartEditor() {
@@ -3892,6 +3899,7 @@ async function loadStock() {
 function closeAddStock() {
   hideEl('add-stock-form');
   setRecordMode('stock', false);
+  markClean();
 }
 
 function showAddStock() {
@@ -4268,6 +4276,7 @@ function renderInvoiceDetail(row) {
 function closeAddInvoice() {
   hideEl('add-invoice-form');
   setRecordMode('invoices', false);
+  markClean();
 }
 
 function showAddInvoice() {
@@ -4354,10 +4363,8 @@ function cancelSupplierForm() {
   document.getElementById('add-supplier-form').classList.add('hidden');
   syncPartyDeleteButton('sup-delete', false);
   setRecordMode('suppliers', false);
-  if (leavingRecord) {
-    formDirty = false;
-    goBack();
-  }
+  markClean();
+  if (leavingRecord) goBack();
 }
 
 async function deleteCurrentSupplier() {
@@ -4662,10 +4669,8 @@ function closePoForm() {
   hideEl('add-po-form');
   hideEl('po-detail');
   setRecordMode('procurement', false);
-  if (leavingRecord) {
-    formDirty = false;
-    goBack();
-  }
+  markClean();
+  if (leavingRecord) goBack();
 }
 
 async function loadPOs() {
@@ -5062,6 +5067,7 @@ function renderMoDetail(row) {
 function closeAddMO() {
   hideEl('add-mo-form');
   setRecordMode('production', false);
+  markClean();
 }
 
 async function showAddMO() {
@@ -6449,10 +6455,8 @@ function cancelUserForm() {
   editingUserId = null;
   document.getElementById('user-form').classList.add('hidden');
   setRecordMode('users', false);
-  if (leavingRecord) {
-    formDirty = false;
-    goBack();
-  }
+  markClean();
+  if (leavingRecord) goBack();
 }
 
 function fillUserForm(row) {
@@ -6978,13 +6982,12 @@ window.addEventListener('hashchange', () => {
   else applyRoute();
 });
 
-document.addEventListener('input', event => {
-  if (!token || !event.target.closest('#app')) return;
-  if (pageViews().length && event.target.closest('.modal')) viewDirty = true;
-  else formDirty = true;
-});
+document.addEventListener('input', noteFormEvent);
+document.addEventListener('change', noteFormEvent);
 window.addEventListener('beforeunload', event => {
-  if (!formDirty && !viewDirty) return;
+  const root = visibleFormRoot();
+  const dirty = !!root && (pageViews().length ? viewDirty : formDirty);
+  if (!dirty) return;
   event.preventDefault();
   event.returnValue = '';
 });

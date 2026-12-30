@@ -115,6 +115,46 @@ test('opened records keep a Back control in the page markup', () => {
   assert.match(html, /closeAddMO\(\)/);
 });
 
+test('a saved CRM view that still names columns after Next contact does not hide rows', () => {
+  const columns = [
+    { key: 'number', value: row => row.number },
+    { key: 'name', value: row => row.name },
+    { key: 'contact', value: row => row.contact },
+    { key: 'company', value: row => row.company },
+    { key: 'phone', value: row => row.phone },
+    { key: 'status', value: row => row.status },
+    { key: 'abn', value: row => row.abn },
+    { key: 'contact_started', value: row => row.contact_started },
+    { key: 'next_contact', value: row => row.next_contact },
+  ];
+  const next = Lists.adaptSettings({
+    filters: { account_manager: 'Sam', created: '2026', name: 'Harbour' },
+    sortKey: 'account_manager',
+    hidden: ['account_manager', 'web', 'created', 'phone'],
+  }, columns);
+  assert.equal(next.filters.account_manager, undefined);
+  assert.equal(next.filters.created, undefined);
+  assert.equal(next.filters.name, 'Harbour');
+  assert.equal(next.sortKey, '');
+  assert.deepEqual(next.hidden, ['phone']);
+  const rows = Lists.apply([
+    { name: 'Harbour Gates', account_manager: 'Sam', created: '2026-01-01' },
+    { name: 'Other', account_manager: 'Lee', created: '2025-01-01' },
+  ], columns, next);
+  assert.deepEqual(rows.map(row => row.name), ['Harbour Gates']);
+});
+
+test('the CRM list stops at Next contact and the customer form keeps the later fields', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  const list = app.slice(app.indexOf('async function loadCustomers'), app.indexOf('const PARTY_FIELDS'));
+  assert.match(list, /key: 'next_contact'/);
+  assert.equal(list.includes("key: 'account_manager'"), false);
+  assert.equal(list.includes("key: 'created'"), false);
+  assert.equal(list.includes("key: 'web'"), false);
+  assert.match(app, /\['account_manager', 'Account manager', 'text'\]/);
+  assert.match(app, /\['shipping_phone', 'Address phone \(Shipping\)', 'text'\]/);
+});
+
 test('a saved view that still names the removed Folder column does not break', () => {
   const next = Lists.adaptSettings({
     filters: { folder: 'Drive', name: 'Harbour' },
