@@ -309,6 +309,21 @@ function syncMenu(sectionId) {
   stickTableHeads();
 }
 
+function stickyTopFor(table, headerBottom) {
+  let top = headerBottom;
+  const host = table.closest('.section, .modal') || document;
+  host.querySelectorAll('.record-top').forEach(bar => {
+    if (!bar.getClientRects().length) return;
+    const position = getComputedStyle(bar).position;
+    if (position !== 'sticky' && position !== 'fixed') return;
+    if (!(bar.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+    const rect = bar.getBoundingClientRect();
+    if (rect.height < 1) return;
+    if (rect.bottom > top) top = rect.bottom;
+  });
+  return top;
+}
+
 function stickTableHeads() {
   const app = document.getElementById('app');
   const header = document.querySelector('.app-header');
@@ -324,11 +339,12 @@ function stickTableHeads() {
       return;
     }
     thead.style.transform = '';
+    const stickTop = stickyTopFor(table, headerBottom);
     const tableRect = table.getBoundingClientRect();
     const headH = thead.getBoundingClientRect().height;
     let offset = 0;
-    if (tableRect.bottom > headerBottom && tableRect.top < headerBottom && tableRect.bottom - headH > headerBottom) {
-      offset = headerBottom - tableRect.top;
+    if (tableRect.bottom > stickTop && tableRect.top < stickTop && tableRect.bottom - headH > stickTop) {
+      offset = stickTop - tableRect.top;
     }
     thead.style.transform = offset ? 'translateY(' + offset + 'px)' : '';
     thead.classList.toggle('is-stuck', offset > 0);

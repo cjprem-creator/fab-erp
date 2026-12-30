@@ -22,6 +22,7 @@
     let timer = null;
     let choosing = false;
 
+    if (host._typeaheadMenu && host._typeaheadMenu.parentNode === document.body) host._typeaheadMenu.remove();
     host.innerHTML = `<div class="typeahead">
       <div class="typeahead-row">
         <input type="text" class="typeahead-input" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" placeholder="${esc(opts.placeholder || 'Type to search')}" value="${esc(label)}">
@@ -34,8 +35,13 @@
     const descEl = host.querySelector('.typeahead-desc');
     const hidden = hiddenId ? host.querySelector('input[type="hidden"]') : null;
     const menu = host.querySelector('.typeahead-menu');
+    host._typeaheadMenu = menu;
 
     function place() {
+      if (!host.isConnected) {
+        menu.remove();
+        return;
+      }
       const rect = input.getBoundingClientRect();
       menu.style.left = rect.left + 'px';
       menu.style.top = (rect.bottom + 2) + 'px';
@@ -46,7 +52,12 @@
       open = isOpen;
       input.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
       menu.classList.toggle('hidden', !isOpen);
-      if (isOpen) place();
+      if (isOpen) {
+        if (menu.parentNode !== document.body) document.body.appendChild(menu);
+        place();
+      } else if (!host.isConnected) {
+        menu.remove();
+      }
     }
 
     function hasCreate() {
