@@ -186,6 +186,7 @@ test('leave defaults match the early-finish examples', () => {
   assert.equal(mondayRows.length, 1);
   assert.equal(mondayRows[0].worked_hours, 5);
   assert.equal(mondayRows[0].default_hours, 3.1);
+  assert.equal(mondayRows[0].reason, 'Early finish');
 
   const withBreak = sample();
   attendance.clockIn(withBreak, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
@@ -195,6 +196,7 @@ test('leave defaults match the early-finish examples', () => {
   const breakRows = attendance.leaveSuggestions(withBreak, '2026-12-28', '2026-12-28', attendance.melbourneInstant('2026-12-28', '16:00')).rows;
   assert.equal(breakRows[0].worked_hours, 6.6);
   assert.equal(breakRows[0].default_hours, 1.5);
+  assert.equal(breakRows[0].reason, 'Early finish');
 
   const friday = sample();
   attendance.clockIn(friday, 1, attendance.melbourneInstant('2027-01-01', '06:30'));
@@ -202,6 +204,54 @@ test('leave defaults match the early-finish examples', () => {
   const fridayRows = attendance.leaveSuggestions(friday, '2027-01-01', '2027-01-01', attendance.melbourneInstant('2027-01-01', '13:00')).rows;
   assert.equal(fridayRows[0].worked_hours, 4);
   assert.equal(fridayRows[0].default_hours, 1.6);
+  assert.equal(fridayRows[0].reason, 'Early finish');
+});
+
+test('short days are listed only after the end time, including time away and late starts', () => {
+  const afterEnd = attendance.melbourneInstant('2026-12-28', '16:00');
+  const steppedOut = sample();
+  attendance.clockIn(steppedOut, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
+  attendance.clockOut(steppedOut, 1, attendance.melbourneInstant('2026-12-28', '08:00'), false);
+  attendance.clockIn(steppedOut, 1, attendance.melbourneInstant('2026-12-28', '10:00'));
+  attendance.startBreak(steppedOut, 1, attendance.melbourneInstant('2026-12-28', '12:00'));
+  attendance.endBreak(steppedOut, 1, attendance.melbourneInstant('2026-12-28', '12:30'));
+  const steppedRows = attendance.leaveSuggestions(steppedOut, '2026-12-28', '2026-12-28', afterEnd).rows;
+  assert.equal(steppedRows.length, 1);
+  assert.equal(steppedRows[0].worked_hours, 6.1);
+  assert.equal(steppedRows[0].default_hours, 2);
+  assert.equal(steppedRows[0].reason, 'Time away');
+
+  const longBreak = sample();
+  attendance.clockIn(longBreak, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
+  attendance.startBreak(longBreak, 1, attendance.melbourneInstant('2026-12-28', '08:00'));
+  attendance.endBreak(longBreak, 1, attendance.melbourneInstant('2026-12-28', '10:00'));
+  attendance.startBreak(longBreak, 1, attendance.melbourneInstant('2026-12-28', '12:00'));
+  attendance.endBreak(longBreak, 1, attendance.melbourneInstant('2026-12-28', '12:30'));
+  const breakRows = attendance.leaveSuggestions(longBreak, '2026-12-28', '2026-12-28', afterEnd).rows;
+  assert.equal(breakRows[0].worked_hours, 6.1);
+  assert.equal(breakRows[0].default_hours, 2);
+  assert.equal(breakRows[0].reason, 'Time away');
+
+  const midday = sample();
+  attendance.clockIn(midday, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
+  attendance.clockOut(midday, 1, attendance.melbourneInstant('2026-12-28', '08:00'), false);
+  const during = attendance.leaveSuggestions(midday, '2026-12-28', '2026-12-28', attendance.melbourneInstant('2026-12-28', '09:00')).rows;
+  assert.equal(during.length, 0);
+
+  const late = sample();
+  attendance.clockIn(late, 1, attendance.melbourneInstant('2026-12-28', '08:00'));
+  const lateRows = attendance.leaveSuggestions(late, '2026-12-28', '2026-12-28', afterEnd).rows;
+  assert.equal(lateRows.length, 1);
+  assert.equal(lateRows[0].reason, 'Late start');
+  assert.equal(lateRows[0].worked_hours, 7.1);
+  assert.equal(lateRows[0].default_hours, 1);
+
+  const full = sample();
+  attendance.clockIn(full, 1, attendance.melbourneInstant('2026-12-28', '06:30'));
+  attendance.startBreak(full, 1, attendance.melbourneInstant('2026-12-28', '12:00'));
+  attendance.endBreak(full, 1, attendance.melbourneInstant('2026-12-28', '12:30'));
+  const fullRows = attendance.leaveSuggestions(full, '2026-12-28', '2026-12-28', afterEnd).rows;
+  assert.equal(fullRows.length, 0);
 });
 
 test('a full missed day can be recorded as leave and a public holiday overrides it', () => {
