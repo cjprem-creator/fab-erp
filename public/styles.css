@@ -310,18 +310,19 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .sidebar a:focus-visible { outline: 2px solid #FFCD00; outline-offset: 1px; }
   .sidebar a.active, .sidebar a.active:focus, .sidebar a.active:hover { background: #FFCD00; color: #0E3438; font-weight: 700; }
   .app-header { position: sticky; top: 0; z-index: 40; background: #0E3438; color: #F4FAF8; }
-  .top-bar { display: flex; align-items: center; gap: 18px; padding: 10px 20px; }
+  .top-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
   .top-brand { display: flex; align-items: center; gap: 10px; flex: none; }
   .top-brand img { width: 36px; height: auto; }
   .top-brand h2 { margin: 0; color: #F4FAF8; font-size: 18px; }
-  .top-cats { display: flex; align-items: center; gap: 6px; flex: 1; flex-wrap: wrap; }
+  .top-cats { display: flex; align-items: center; gap: 4px; flex: 1; flex-wrap: wrap; min-width: 0; }
   .top-cats a, .top-cats button, .page-row a, .user-menu-btn, .user-menu-panel a, .user-menu-panel button { background: transparent; border: 0; color: #B5CDCE; font: inherit; font-weight: 600; padding: 7px 12px; border-radius: 8px; text-decoration: none; cursor: pointer; }
+  .top-cats a, .top-cats button { white-space: nowrap; padding: 7px 10px; }
   .top-cats a:hover, .top-cats button:hover, .page-row a:hover, .user-menu-btn:hover { background: #1D4A4E; color: #F4FAF8; }
   .top-cats a.active, .top-cats button.active, .page-row a.active { background: #FFCD00; color: #0E3438; }
   .page-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 20px 10px; background: #0E3438; border-top: 1px solid #1D4A4E; }
   .page-row[hidden] { display: none; }
-  .user-menu { position: relative; margin-left: auto; }
-  .user-menu-btn { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-menu { position: relative; margin-left: auto; flex: none; }
+  .user-menu-btn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .user-menu-panel { position: absolute; right: 0; top: calc(100% + 6px); min-width: 180px; background: #F4FAF8; border: 1px solid #B5D1CB; border-radius: 10px; padding: 6px; display: grid; z-index: 50; }
   .user-menu-panel.hidden { display: none; }
   .user-menu-panel a, .user-menu-panel button { color: #14302F; text-align: left; }
@@ -479,6 +480,10 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .app-footer { margin: 0; color: #4F6B6A; font-size: 12px; text-align: center; }
   .login-container .app-footer { color: #4F6B6A; }
   #app .app-footer { margin-left: 0; padding: 8px 24px 16px; }
+  @media (min-width: 1280px) {
+    .top-bar { flex-wrap: nowrap; }
+    .top-cats { flex-wrap: nowrap; }
+  }
   @media (max-width: 1100px) {
     .field-grid, .order-details, .form-box.field-grid, .modal-panel.field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }

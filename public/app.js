@@ -293,18 +293,18 @@ function revealSection(id) {
 }
 
 function syncMenu(sectionId) {
+  const topLink = document.querySelector('.top-cats [data-menu="' + sectionId + '"]');
   const page = document.querySelector('#page-row [data-menu="' + sectionId + '"]');
-  const cat = sectionId === 'dashboard' ? 'dashboard' : (page && page.dataset.cat) || '';
+  const cat = (topLink && topLink.dataset.cat) || (page && page.dataset.cat) || '';
   document.querySelectorAll('.top-cats [data-cat]').forEach(item => {
     item.classList.toggle('active', item.dataset.cat === cat);
   });
   document.querySelectorAll('#page-row [data-menu]').forEach(link => {
-    const show = cat && cat !== 'dashboard' && link.dataset.cat === cat && !link.classList.contains('role-hidden');
     link.hidden = link.dataset.cat !== cat;
     link.classList.toggle('active', link.dataset.menu === sectionId);
   });
   const row = document.getElementById('page-row');
-  if (row) row.hidden = !cat || cat === 'dashboard';
+  if (row) row.hidden = !cat || !!topLink;
   const header = document.querySelector('.app-header');
   if (header) document.documentElement.style.setProperty('--app-header-h', header.offsetHeight + 'px');
   layoutTableScrolls();
@@ -6946,10 +6946,10 @@ function melbourneIso(local) {
 }
 
 document.addEventListener('click', event => {
-  const cat = event.target.closest && event.target.closest('.top-cats [data-cat]');
-  if (cat && cat.dataset.cat !== 'dashboard') {
+  const cat = event.target.closest && event.target.closest('.top-cats [data-group]');
+  if (cat) {
     event.preventDefault();
-    const first = firstVisiblePage(cat.dataset.cat);
+    const first = firstVisiblePage(cat.dataset.group);
     if (first) navigate('#' + first);
     return;
   }
