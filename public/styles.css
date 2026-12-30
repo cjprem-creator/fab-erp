@@ -184,7 +184,10 @@ label.field textarea { padding: 0.45rem 0.5rem; border: 1px solid #ddd; border-r
 .signs span { display: block; }
 .sign-line { border-bottom: 0.6pt solid #222; height: 14pt; margin-top: 3pt; }
 .sign-value { border-bottom: 0.6pt solid #222; min-height: 14pt; margin-top: 3pt; }
-.sign-image { display: block; height: 32pt; width: 100%; max-width: 100%; object-fit: contain; object-position: left bottom; margin-top: 3pt; }
+.signs.signed { align-items: end; }
+.sign-slot { border-bottom: 0.8pt solid #222; min-height: 42pt; display: flex; align-items: flex-end; margin-top: 3pt; }
+.sign-text { padding-bottom: 2pt; }
+.sign-image { display: block; height: 38pt; width: auto; max-width: 100%; object-fit: contain; object-position: left bottom; }
 .doc-foot { margin-top: 8pt; font-size: 7pt; line-height: 1.25; }
 .doc-foot .thanks { font-weight: 700; }
 .page-num { position: absolute; left: 0; right: 0; bottom: 3mm; text-align: center; font-size: 7pt; }
@@ -437,8 +440,13 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .pill.bad { background: #FBDCDC; color: #A32020; }
   .pill.info { background: #D6E9F5; color: #1B5A85; }
   .pill.neutral { background: #E1E8E7; color: #43575A; }
-  .pickup-proof { margin-top: 16px; }
-  .pickup-signature { display: block; max-width: 360px; width: 100%; background: #fff; border: 1px solid #B5D1CB; border-radius: 8px; }
+  .pickup-proof { margin: 0 0 16px; }
+  .pickup-proof h2 { margin: 0 0 8px; font-size: 16px; }
+  .pickup-proof-grid { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 12px 18px; align-items: end; }
+  .pickup-signature { display: block; max-width: 280px; width: 100%; background: #fff; border: 1px solid #B5D1CB; border-radius: 8px; }
+  .record-page.is-locked input,
+  .record-page.is-locked textarea,
+  .record-page.is-locked select { background: #EEF6F4; color: #14302F; border-color: #D5E3DF; opacity: 1; }
   .record-top, .record-sub { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
   .record-top { position: sticky; top: var(--app-header-h, 96px); z-index: 6; background: #CFE5E0; padding: 8px 0; }
   .record-top .record-back { flex: none; }

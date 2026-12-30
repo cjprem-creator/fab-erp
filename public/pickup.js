@@ -8,6 +8,7 @@
 
   function show(id) {
     ['pickup-unlock', 'pickup-list', 'pickup-sign'].forEach(name => $(name).classList.toggle('hidden', name !== id));
+    document.body.classList.toggle('signing', id === 'pickup-sign');
     document.body.classList.remove('drawing');
   }
 
@@ -127,7 +128,7 @@
     state.photo = '';
     $('pickup-docket-title').textContent = state.current.number;
     $('pickup-docket-meta').textContent = [state.current.customer_name, state.current.order_number].filter(Boolean).join(' · ');
-    $('pickup-lines').innerHTML = (state.current.lines || []).map(line => `<li><strong>${escapeHtml(line.part_number)}</strong> ${escapeHtml(line.part_name)}<br>${escapeHtml(line.quantity)} ${escapeHtml(line.unit)}</li>`).join('');
+    $('pickup-lines').innerHTML = (state.current.lines || []).map(line => `<li><span><strong>${escapeHtml(line.part_number)}</strong> ${escapeHtml(line.part_name)}</span><span class="line-qty">${escapeHtml(line.quantity)} ${escapeHtml(line.unit)}</span></li>`).join('');
     $('pickup-collector').value = '';
     $('pickup-photo-status').textContent = '';
     $('pickup-photo-fail').classList.add('hidden');

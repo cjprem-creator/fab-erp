@@ -23,13 +23,13 @@ function chunk(type, data) {
 }
 
 function makePng(ink) {
-  const width = 16;
-  const height = 16;
+  const width = 48;
+  const height = 48;
   const raw = [];
   for (let y = 0; y < height; y++) {
     raw.push(0);
     for (let x = 0; x < width; x++) {
-      const dark = ink && x > 3 && x < 12 && y > 6 && y < 10;
+      const dark = ink && x > 16 && x < 30 && y > 20 && y < 26;
       raw.push(dark ? 20 : 255, dark ? 40 : 255, dark ? 40 : 255, 255);
     }
   }
@@ -53,6 +53,11 @@ test('blank signatures are rejected and inked signatures are accepted', () => {
   assert.equal(typeof pickup.readSignature(signed), 'string');
   assert.equal(pickup.pngHasInk(makePng(false)), false);
   assert.equal(pickup.pngHasInk(makePng(true)), true);
+  const cropped = Buffer.from(pickup.readSignature(signed), 'base64');
+  const before = pickup.decodePng(makePng(true));
+  const after = pickup.decodePng(cropped);
+  assert.ok(after.width < before.width);
+  assert.ok(after.height < before.height);
 });
 
 test('awaiting pickup excludes delivered and cancelled dockets', () => {

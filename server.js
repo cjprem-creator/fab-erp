@@ -2691,10 +2691,10 @@ app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) =>
       throw records.httpError(409, 'This docket has already been signed');
     }
     docket.collector_name = collector;
-    docket.delivered_by = collector;
     docket.signature_png = signature;
     docket.signed_at = new Date().toISOString();
     docket.status = 'delivered';
+    if (req.pickupDevice && req.pickupDevice.created_by) data._actor = req.pickupDevice.created_by;
     if (uploaded) {
       docket.photo_drive_url = uploaded.url;
       docket.photo_drive_id = uploaded.id;
@@ -2741,7 +2741,7 @@ app.get('/api/google-drive/callback', async (req, res) => {
   try {
     let settings;
     await store.withData(async data => { settings = Object.assign(pickup.blankDrive(), data.google_drive); });
-    if (!settings.oauth_state || settings.oauth_state !== String(req.query.state || '')) {
+    if (!xero.safeEqual(settings.oauth_state, req.query.state || '') || !req.query.code) {
       res.status(400).type('text').send('Google Drive connection was not completed.');
       return;
     }
