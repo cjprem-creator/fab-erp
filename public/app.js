@@ -2422,6 +2422,14 @@ function orderProductCell(line) {
   return `<div class="order-product">${top}<span class="po-item-desc">${desc}</span></div>`;
 }
 
+function orderLineDue(line, order) {
+  return (line && line.due_date) || (order && order.due_date) || '';
+}
+
+function orderLineLocked(line) {
+  return Number(line && line.delivered) > 0 || Number(line && line.invoiced) > 0;
+}
+
 function partPageLink(id, label) {
   const text = label == null || label === '' ? '—' : label;
   if (!id) return esc(text);
@@ -3593,24 +3601,14 @@ async function onClick(event) {
     if (action === 'add-order-line' && state.order) {
       readOrderEditor();
       const line = emptyOrderLine();
-      line.editing = true;
+      line.due_date = null;
       state.order.lines.push(line);
-      return renderOrder();
-    }
-    if (action === 'edit-order-line' && state.order) {
-      readOrderEditor();
-      const line = state.order.lines[Number(button.dataset.row)];
-      if (line) line.editing = true;
-      return renderOrder();
-    }
-    if (action === 'done-order-line' && state.order) {
-      readOrderEditor();
-      const line = state.order.lines[Number(button.dataset.row)];
-      if (line) line.editing = false;
       return renderOrder();
     }
     if (action === 'remove-order-line' && state.order) {
       readOrderEditor();
+      const line = state.order.lines[Number(button.dataset.row)];
+      if (line && orderLineLocked(line)) return;
       state.order.lines.splice(Number(button.dataset.row), 1);
       if (!state.order.lines.length) state.order.lines.push(emptyOrderLine());
       return renderOrder();
@@ -4108,7 +4106,7 @@ async function loadOrders() {
 }
 
 function emptyOrderLine() {
-  return { part_id: null, part_number: '', part_name: '', quantity: 1, unit_price: 0, line_total: 0, editing: false };
+  return { part_id: null, part_number: '', part_name: '', quantity: 1, unit_price: 0, line_total: 0, due_date: null };
 }
 
 function showNewOrder() {
@@ -4124,7 +4122,6 @@ async function openNewOrder() {
   newDraftKeep.order = false;
   if (!reuse) {
     const first = emptyOrderLine();
-    first.editing = true;
     state.order = { id: null, customer_id: '', due_date: '', customer_po: '', notes: '', lines: [first], po_files: [] };
   }
   document.getElementById('order-editor').classList.remove('hidden');
@@ -4163,38 +4160,40 @@ function renderOrder() {
   if (!order || !root) return;
   root.classList.remove('hidden');
   const customer = namedCustomer(order.customer_id, order);
-  const floor = !canEdit('orders');
+  const floor = !canEdit('orders') || hideMoney();
   const money = !hideMoney();
   const lines = (order.lines || []).map((line, index) => {
     const total = orderLineAmount(line);
+    const locked = orderLineLocked(line);
+    const due = orderLineDue(line, order);
+    const inherit = !line.due_date || line.due_date === order.due_date;
     if (floor) {
       return `<tr>
         <td>${orderProductCell(line)}</td>
         <td>${esc(line.quantity)}</td>
         ${money ? `<td class="right">${aud(line.unit_price || 0)}</td><td class="right line-total">${aud(total)}</td>` : `<td>${esc(line.delivered || 0)}</td>`}
-        <td>${esc(formatDateAU(order.due_date) || '—')}</td>
+        <td>${esc(formatDateAU(due) || '—')}</td>
       </tr>`;
     }
-    if (line.editing) {
-      return `<tr>
-        <td><div class="typeahead-host" data-search="part" data-split="name" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div><span class="po-item-desc" id="ol-${index}-desc">${esc(currentPartDescription(line))}</span></td>
-        <td><input id="ol-${index}-qty" type="number" step="any" min="0" value="${esc(line.quantity)}"></td>
-        <td><input id="ol-${index}-price" type="number" step="0.01" value="${esc(line.unit_price)}"></td>
-        <td class="right">${aud(total)}</td>
-        <td>${esc(formatDateAU(order.due_date) || '—')}</td>
-        <td class="row-actions">
-          <button type="button" class="btn-small" data-action="done-order-line" data-row="${index}">Done</button>
-          <button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">Remove</button>
-        </td>
-      </tr>`;
-    }
+    const product = locked || line.part_id
+      ? orderProductCell(line)
+      : `<div class="typeahead-host" data-search="part" data-split="name" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div>`;
+    const qty = locked
+      ? esc(line.quantity)
+      : `<input id="ol-${index}-qty" class="ol-qty" data-row="${index}" type="number" step="any" min="0" value="${esc(line.quantity)}">`;
+    const price = !money ? '' : (locked
+      ? `<td class="right">${aud(line.unit_price || 0)}</td><td class="right line-total">${aud(total)}</td>`
+      : `<td><input id="ol-${index}-price" class="ol-price" data-row="${index}" type="number" step="0.01" value="${esc(line.unit_price)}"></td><td class="right line-total" id="ol-${index}-total">${aud(total)}</td>`);
+    const dueCell = locked
+      ? esc(formatDateAU(due) || '—')
+      : `<input id="ol-${index}-due" class="ol-due" data-row="${index}" data-line-due="1" data-inherit="${inherit ? '1' : '0'}" type="date" value="${esc(due)}">`;
+    const remove = locked ? '' : `<button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">Remove</button>`;
     return `<tr>
-      <td>${orderProductCell(line)}</td>
-      <td class="right">${esc(line.quantity)}</td>
-      <td class="right">${aud(line.unit_price || 0)}</td>
-      <td class="right line-total">${aud(total)}</td>
-      <td>${esc(formatDateAU(order.due_date) || '—')}</td>
-      <td><button type="button" class="btn-small btn-secondary" data-action="edit-order-line" data-row="${index}" aria-label="Edit line">Edit</button></td>
+      <td>${product}</td>
+      <td class="${locked ? 'right' : ''}">${qty}</td>
+      ${price}
+      <td>${dueCell}</td>
+      <td class="row-actions">${remove}</td>
     </tr>`;
   }).join('');
   const quoteLink = canView('quotes') && order.quote_id
@@ -4210,7 +4209,9 @@ function renderOrder() {
     ? (money
       ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th>'
       : '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>')
-    : '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th><th></th>';
+    : (money
+      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th><th></th>'
+      : '<th>Product</th><th class="right">Qty</th><th>Due date</th><th></th>');
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
       <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"><p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p></label>
@@ -4227,9 +4228,9 @@ function renderOrder() {
       <h1>${order.order_number ? esc(order.order_number) : 'New order'}</h1>
       ${statusPillHtml(order.status || 'confirmed')}
       <span class="record-spacer"></span>
+      ${floor ? '' : '<button type="button" class="btn-primary" data-action="save-order">Save order</button>'}
       ${order.id && !floor ? docActions('order') : ''}
       ${order.id && !floor ? deleteButtonHtml('delete-order', order.id) : ''}
-      ${floor ? '' : '<button type="button" class="btn-primary" data-action="save-order">Save order</button>'}
     </div>
     <div class="record-sub">
       ${quoteLink || '<span></span>'}
@@ -4251,7 +4252,7 @@ function renderOrder() {
     </div>
     <div class="record-card">
       <h3>Items</h3>
-      <div class="table-scroll"><table class="dense"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
+      <div class="table-scroll"><table class="dense order-lines-table"><thead><tr>${lineHead}</tr></thead><tbody>${lines}</tbody></table></div>
       ${floor ? '' : '<button type="button" class="btn-secondary" data-action="add-order-line">+ Add line</button>'}
       <div id="order-totals"></div>
       ${related}
@@ -4259,6 +4260,7 @@ function renderOrder() {
   </div>`;
   if (money) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
+  bindOrderLineEditors(root);
 }
 
 function readOrderEditor() {
@@ -4280,11 +4282,45 @@ function readOrderEditor() {
     const part = document.getElementById('ol-' + index + '-part');
     const qty = document.getElementById('ol-' + index + '-qty');
     const price = document.getElementById('ol-' + index + '-price');
+    const dueDate = document.getElementById('ol-' + index + '-due');
     if (part) line.part_id = part.value ? Number(part.value) : null;
     if (qty) line.quantity = Number(qty.value);
     if (price) line.unit_price = Number(price.value) || 0;
+    if (dueDate) line.due_date = (!dueDate.value || dueDate.value === order.due_date) ? null : dueDate.value;
     line.line_total = orderLineAmount(line);
   });
+}
+
+function bindOrderLineEditors(root) {
+  if (!root) return;
+  const main = document.getElementById('ord-due');
+  root.querySelectorAll('.ol-qty, .ol-price').forEach(input => {
+    input.addEventListener('input', () => refreshOrderLineTotals());
+  });
+  root.querySelectorAll('[data-line-due]').forEach(input => {
+    input.addEventListener('change', () => {
+      const header = main ? main.value : '';
+      input.dataset.inherit = (!input.value || input.value === header) ? '1' : '0';
+    });
+  });
+  if (main) {
+    main.addEventListener('change', () => {
+      root.querySelectorAll('[data-line-due]').forEach(input => {
+        if (input.dataset.inherit === '1') input.value = main.value;
+      });
+    });
+  }
+}
+
+function refreshOrderLineTotals() {
+  const order = state.order;
+  if (!order) return;
+  readOrderEditor();
+  (order.lines || []).forEach((line, index) => {
+    const cell = document.getElementById('ol-' + index + '-total');
+    if (cell) cell.textContent = aud(orderLineAmount(line));
+  });
+  if (!hideMoney()) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
 }
 
 async function saveOrderEditor() {
@@ -4301,10 +4337,12 @@ async function saveOrderEditor() {
     row_version: order.row_version,
     po_files: poFilesForSubmit('po'),
     lines: order.lines.map(line => ({
+      id: line.id || undefined,
       part_id: line.part_id,
       quantity: line.quantity,
-      unit_price: line.unit_price,
+      unit_price: hideMoney() ? undefined : line.unit_price,
       quote_item_id: line.quote_item_id,
+      due_date: line.due_date || null,
     })),
   };
   const saved = order.id
@@ -5346,12 +5384,12 @@ function openReleaseModal() {
       <td>${esc(line.part_number || '')}</td>
       <td>${esc(line.part_name || '')}</td>
       <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(outstanding)}"></td>
-      <td><input class="flow-due" type="date" value="${esc(line.due_date || order.due_date || '')}"></td>
+      <td><input class="flow-due" type="date" value="${esc(orderLineDue(line, order))}"></td>
       <td>${esc(outstanding)}</td>
     </tr>`;
   }).join('');
   openFlowModal('Release to production', `
-    <p class="hint">Each ticked line becomes its own works order. Quantity defaults to what is still outstanding. The due date defaults to the order due date. Releasing more than the outstanding quantity asks you to confirm.</p>
+    <p class="hint">Each ticked line becomes its own works order. Quantity defaults to what is still outstanding. The due date defaults to the line due date. Releasing more than the outstanding quantity asks you to confirm.</p>
     <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Due date</th><th>Outstanding</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
     <div class="row-actions">
@@ -5374,6 +5412,7 @@ async function openDocketModal() {
       <td>${esc(line.part_name || '')}</td>
       <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(qty)}"></td>
       <td>${esc(line.unit || 'pcs')}</td>
+      <td>${esc(formatDateAU(orderLineDue(line, order)) || '—')}</td>
       <td>${esc(qty)}</td>
     </tr>`;
   }).join('');
@@ -5388,7 +5427,7 @@ async function openDocketModal() {
     </div>
     <label class="field"><span>Delivery address</span><textarea id="dd-address">${esc(order.customer_address || '')}</textarea></label>
     <label class="field"><span>Notes</span><input id="dd-notes" placeholder="Notes"></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Finished, not delivered</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Due date</th><th>Finished, not delivered</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
     <div class="row-actions">
       <button type="button" data-action="submit-flow">Create delivery docket</button>
@@ -5669,6 +5708,7 @@ function renderDocketDetail() {
     <td>${esc(line.part_name || '')}</td>
     <td>${esc(line.quantity)}</td>
     <td>${esc(line.unit || '')}</td>
+    <td>${esc(formatDateAU(line.due_date) || '—')}</td>
   </tr>`).join('');
   root.innerHTML = `<div class="record-page${docket.signed ? ' is-locked' : ''}">
     <div class="record-top no-print">
@@ -5706,7 +5746,7 @@ function renderDocketDetail() {
     </div>
     <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Due date</th></tr></thead><tbody>${lines}</tbody></table></div>
   </div>`;
   if (docket.signed || !canEdit('dockets')) {
     root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });
@@ -6026,7 +6066,7 @@ async function renderDocPrint(kind) {
     const rows = (order.lines || []).filter(line => line.part_id || line.part_number).map(line => {
       const total = orderLineAmount(line);
       subtotal += total;
-      return { part: line.part_number || '', description: currentPartDescription(line), delivery: formatDateAU(order.due_date), qty: line.quantity, price: line.unit_price, total };
+      return { part: line.part_number || '', description: currentPartDescription(line), delivery: formatDateAU(orderLineDue(line, order)), qty: line.quantity, price: line.unit_price, total };
     });
     const totals = Costing.documentTotals([subtotal]);
     model = {
@@ -6141,6 +6181,7 @@ async function renderDocPrint(kind) {
         { key: 'ordered', label: 'Ordered', align: 'right' },
         { key: 'delivered', label: 'Delivered', align: 'right' },
         { key: 'unit', label: 'Unit' },
+        { key: 'due', label: 'Due date' },
       ],
       rows: (docket.lines || []).map(line => ({
         part: line.part_number || '',
@@ -6148,6 +6189,7 @@ async function renderDocPrint(kind) {
         ordered: line.ordered_qty == null ? '' : line.ordered_qty,
         delivered: line.quantity,
         unit: line.unit || '',
+        due: formatDateAU(line.due_date),
       })),
       signatures: true,
       signed: docket.signed && docket.signature_data_url ? {
