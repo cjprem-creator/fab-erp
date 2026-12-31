@@ -5443,8 +5443,14 @@ function orderDeliveriesSection(order) {
   </div>`;
 }
 
+let creatingOrderDocketInvoice = false;
 async function createInvoiceFromOrderDocket(docketId) {
-  if (!docketId || !canInvoiceFromDocket()) return;
+  if (!docketId || !canInvoiceFromDocket() || creatingOrderDocketInvoice) return;
+  if (orderHasUnsavedChanges()) {
+    status('Save your changes to the sales order first.', true);
+    return;
+  }
+  creatingOrderDocketInvoice = true;
   try {
     const saved = await api('/delivery-dockets/' + docketId + '/invoice', {
       method: 'POST',
@@ -5457,6 +5463,8 @@ async function createInvoiceFromOrderDocket(docketId) {
     }
   } catch (err) {
     status(err.message, true);
+  } finally {
+    creatingOrderDocketInvoice = false;
   }
 }
 
@@ -6224,7 +6232,8 @@ function invoiceSheet(row) {
   const adminLines = locked && isAdmin();
   const lines = invoiceLineRows(row, locked);
   const lock = locked ? ' disabled' : '';
-  const xeroNote = locked && invoiceHasXeroMarker(row)
+  const xeroApproved = row.xero_status === 'AUTHORISED' || row.xero_status === 'PAID';
+  const xeroNote = (locked || xeroApproved) && invoiceHasXeroMarker(row)
     ? '<p class="hint xero-skip-note">Xero is not updated.</p>'
     : '';
   const dockets = (row.docket_numbers && row.docket_numbers.length)
@@ -6363,11 +6372,16 @@ async function saveInvoice() {
       lines: readInvoiceLines(),
     });
   } else if (isAdmin()) {
-    payload.lines = readInvoiceLines().map(line => ({
+    const lines = readInvoiceLines().map(line => ({
       id: line.id,
       quantity: line.quantity,
       unit_price: line.unit_price,
     }));
+    const changed = lines.some(line => {
+      const previous = (invoice.lines || []).find(row => Number(row.id) === Number(line.id));
+      return !previous || Number(previous.quantity) !== line.quantity || Number(previous.unit_price || 0) !== line.unit_price;
+    });
+    if (changed) payload.lines = lines;
   }
   state.invoice = await api('/invoices/' + invoice.id, { method: 'PUT', body: JSON.stringify(payload) });
   renderInvoiceDetail(state.invoice);
