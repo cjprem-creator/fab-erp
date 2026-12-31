@@ -256,6 +256,7 @@ test('list columns keep ids, dates, money and statuses fitted and truncate names
   const lists = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.match(lists, /title="/);
   assert.equal(lists.includes('FIT_WIDTH'), false);
+  assert.match(lists, /const keepContent = kind !== 'flex' \|\| th\.dataset\.sort === 'works_orders';/);
 });
 
 test('short columns take their content width and leftover goes to long text', () => {
@@ -319,4 +320,33 @@ test('list rows are not marked as whole-row open targets', () => {
   const source = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.equal(source.includes('data-open'), false);
   assert.equal(/onOpen\(event\)/.test(source), false);
+});
+
+test('list tables show money as a figure and keep AUD on detail pages and print', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  const lists = require('fs').readFileSync(require('path').join(__dirname, '../public/document-lists.js'), 'utf8');
+  const print = require('fs').readFileSync(require('path').join(__dirname, '../public/print.js'), 'utf8');
+  assert.match(app, /function listMoney\(value\)/);
+  assert.match(app, /return n\.toLocaleString\('en-AU', \{ minimumFractionDigits: 2, maximumFractionDigits: 2 \}\);/);
+  assert.match(app, /aud: listMoney/);
+  assert.match(app, /value: row => listMoney\(row\.net_cost\)/);
+  assert.match(app, /value: row => listMoney\(row\.subtotal \|\| 0\)/);
+  assert.match(app, /value: row => listMoney\(row\.total \|\| 0\)/);
+  assert.match(app, /value: row => listMoney\(row\.amount_paid \|\| 0\)/);
+  assert.match(app, /function aud\(value\) \{\n  const n = Costing\.round2\(value\);\n  return 'AUD ' \+ n\.toLocaleString/);
+  assert.match(app, /<span data-testid="quote-total">\$\{aud\(totals\.total\)\}<\/span>/);
+  assert.match(lists, /show: row => h\.aud\(row\.total \|\| 0\)/);
+  assert.match(print, /return 'AUD ' \+ amount\.toLocaleString/);
+  assert.equal(app.includes("value: row => aud(row.total"), false);
+  assert.equal(app.includes("value: row => aud(row.net_cost)"), false);
+});
+
+test('users without prices still lose money and PO attached columns on the orders list', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /function withoutMoneyColumns\(columns\)/);
+  assert.match(app, /column\.key !== 'yet_to_invoice'/);
+  assert.match(app, /function withoutPoColumns\(columns\)/);
+  assert.match(app, /if \(hideMoney\(\)\) next = withoutMoneyColumns\(next\);/);
+  assert.match(app, /if \(hideMoney\(\)\) next = withoutPoColumns\(next\);/);
+  assert.match(app, /poAttached: row => hideMoney\(\) \? ''/);
 });

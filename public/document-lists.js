@@ -54,34 +54,37 @@
     };
   }
 
+  function orderPoAttached(h) {
+    return { key: 'po_attached', label: 'PO attached', type: 'status', value: row => (row.po_files && row.po_files.length) ? 'Yes' : 'No', html: row => h.poAttached(row) };
+  }
+
+  function orderQuoteNumber(h) {
+    return { key: 'quote', label: 'QN', value: row => row.quote_number || '', html: row => h.quoteLink(row) };
+  }
+
   function orderSets(h) {
     return {
       collated: [
-        { key: 'number', label: 'Order', value: row => row.order_number || '', html: row => h.recordLink('order', row.id, row.order_number) },
-        { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
-        { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
-        text('customer_po', 'Customer PO', row => row.customer_po),
-        { key: 'po_attached', label: 'PO attached', type: 'status', value: row => (row.po_files && row.po_files.length) ? 'Yes' : 'No', html: row => h.poAttached(row) },
-        customerText('customer_number', 'Customer number', 'customer_number', h),
-        customerText('customer_name', 'Customer name', 'customer_name', h),
-        { key: 'quote', label: 'Quote', value: row => row.quote_number || '', html: row => h.quoteLink(row) },
-        { key: 'production_status', label: 'Production status', type: 'status', value: row => row.production_status || '' },
-        { key: 'invoice_status', label: 'Invoice status', type: 'status', value: row => row.invoice_status || '' },
-        { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
+        { key: 'number', label: 'SO number', value: row => row.order_number || '', html: row => h.recordLink('order', row.id, row.order_number) },
+        customerText('customer_name', 'Customer', 'customer_name', h),
+        Object.assign(text('customer_po', 'Customer PO', row => row.customer_po), { kind: 'code' }),
+        { key: 'due', label: 'Due date', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
+        { key: 'lines', label: 'Total lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
         money('total', 'Total ex GST', { show: row => h.aud(row.total || 0), sort: row => row.total }),
         money('yet_to_invoice', 'Yet to invoice', { show: row => h.aud(row.yet_to_invoice || 0), sort: row => row.yet_to_invoice }),
+        { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
+        customerText('customer_number', 'Customer number', 'customer_number', h),
+        { key: 'production_status', label: 'Production status', type: 'status', value: row => row.production_status || '' },
+        { key: 'invoice_status', label: 'Invoice status', type: 'status', value: row => row.invoice_status || '' },
+        orderPoAttached(h),
+        orderQuoteNumber(h),
       ],
       lines: [
-        { key: 'number', label: 'Order', value: row => row.number || '', html: row => h.recordLink('order', row.id, row.number) },
-        { key: 'line_no', label: 'Line #', type: 'number', value: row => row.line_no, sortValue: row => Number(row.line_no) || 0 },
-        { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => h.partLink(row, 'part_number') },
+        { key: 'number', label: 'SO number', value: row => row.number || '', html: row => h.recordLink('order', row.id, row.number) },
+        customerText('customer_name', 'Customer', 'customer_name', h),
+        Object.assign(text('customer_po', 'Customer PO', row => row.customer_po), { kind: 'code' }),
+        { key: 'part_number', label: 'AP number', kind: 'id', value: row => row.part_number || '', html: row => h.partLink(row, 'part_number') },
         { key: 'description', label: 'Description', value: row => row.description || '', html: row => h.partLink(row, 'description') },
-        { key: 'quantity', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
-        text('unit', 'Unit', row => row.unit),
-        money('unit_price', 'Unit price', { show: row => h.aud(row.unit_price || 0), sort: row => row.unit_price }),
-        money('line_total', 'Line total ex GST', { show: row => h.aud(row.line_total || 0), sort: row => row.line_total }),
-        { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
-        { key: 'released', label: 'Released', type: 'number', value: row => row.released || 0, sortValue: row => Number(row.released) || 0 },
         {
           key: 'works_orders',
           label: 'WO',
@@ -93,6 +96,11 @@
             return list.map(wo => h.recordLink('wo', wo.id, wo.number || '')).join(', ');
           },
         },
+        { key: 'quantity', label: 'Qty', type: 'number', value: row => row.quantity, sortValue: row => Number(row.quantity) || 0 },
+        { key: 'line_no', label: 'Line #', type: 'number', value: row => row.line_no, sortValue: row => Number(row.line_no) || 0 },
+        money('unit_price', 'Unit price', { show: row => h.aud(row.unit_price || 0), sort: row => row.unit_price }),
+        money('line_total', 'Line total ex GST', { show: row => h.aud(row.line_total || 0), sort: row => row.line_total }),
+        { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         { key: 'finished', label: 'Finished', type: 'number', value: row => row.finished || 0, sortValue: row => Number(row.finished) || 0 },
         { key: 'delivered', label: 'Delivered', type: 'number', value: row => row.delivered || 0, sortValue: row => Number(row.delivered) || 0 },
         { key: 'invoiced', label: 'Invoiced', type: 'number', value: row => row.invoiced || 0, sortValue: row => Number(row.invoiced) || 0 },
@@ -100,9 +108,9 @@
         { key: 'production_status', label: 'Production status', type: 'status', value: row => row.production_status || '' },
         { key: 'invoice_status', label: 'Invoice status', type: 'status', value: row => row.invoice_status || '' },
         customerText('customer_number', 'Customer number', 'customer_number', h),
-        customerText('customer_name', 'Customer name', 'customer_name', h),
-        text('customer_po', 'Customer PO', row => row.customer_po),
         { key: 'created', label: 'Created', type: 'date', value: row => h.date(row.created_at), sortValue: row => row.created_at || '' },
+        orderPoAttached(h),
+        orderQuoteNumber(h),
       ],
     };
   }

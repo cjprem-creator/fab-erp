@@ -413,6 +413,8 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   @media screen {
     table.list-table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
     table.list-table th, table.list-table td { padding: 8px 7px; font-size: 13px; line-height: 1.35; min-width: 0; }
+    table#orders-table.list-table.orders-collated-compact th, table#orders-table.list-table.orders-collated-compact td { padding-left: 4px; padding-right: 4px; }
+    table#orders-table.list-table.orders-collated-compact tr.filters th { padding-left: 6px; padding-right: 6px; }
     table.list-table thead tr:first-child th { white-space: normal; overflow: visible; text-overflow: clip; font-size: 12px; }
     table.list-table tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     table.list-table tbody td a, table.list-table tbody td .pill, table.list-table tbody td .tag { max-width: 100%; }

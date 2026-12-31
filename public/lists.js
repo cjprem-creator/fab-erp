@@ -251,7 +251,7 @@
   const HEAD_FONT = '650 12px system-ui, -apple-system, sans-serif';
   const PILL_FONT = '600 12px system-ui, -apple-system, sans-serif';
   const CELL_PAD = 18;
-  const FLEX_MIN = 56;
+  const FLEX_MIN = 128;
   const KIND_FLOOR = { id: 52, code: 56, phone: 64, date: 86, num: 40, status: 64, fit: 72, due: 88, flex: FLEX_MIN };
 
   function textPx(text, font) {
@@ -386,13 +386,20 @@
     const wrap = table.closest('.table-scroll') || table.parentElement;
     const heads = [...table.querySelectorAll('thead tr:first-child th')];
     if (!heads.length) return;
+    const compact = table.id === 'orders-table' && table._list && table._list.rowMode !== 'lines';
+    if (table.id === 'orders-table') table.classList.toggle('orders-collated-compact', !!compact);
+    const paddingSaving = compact ? 6 : 0;
     const wrapStyle = wrap ? getComputedStyle(wrap) : null;
     const avail = wrap ? wrap.clientWidth - parseFloat(wrapStyle.paddingLeft || 0) - parseFloat(wrapStyle.paddingRight || 0) : 0;
+    const preserve = th => th.dataset.sort === 'works_orders'
+      || (table.id === 'orders-table' && (th.dataset.sort === 'customer_name' || th.dataset.sort === 'description'));
     const columns = heads.map((th, index) => {
       const found = [...th.classList].find(name => name.indexOf('col-') === 0);
       const kind = found ? found.slice(4) : 'flex';
-      const need = columnNeed(table, index, kind);
-      const keepContent = th.dataset.sort === 'works_orders';
+      const rawNeed = columnNeed(table, index, kind);
+      const filter = table.querySelectorAll('tr.filters th')[index];
+      const need = compact ? Math.max((KIND_FLOOR[kind] || 48), filterNeed(filter), rawNeed - paddingSaving) : rawNeed;
+      const keepContent = kind !== 'flex' || preserve(th);
       return { kind, need, floor: keepContent ? need : (KIND_FLOOR[kind] || 48) };
     });
     const plan = planColumnWidths(columns, avail);
@@ -410,7 +417,7 @@
     const body = table.tBodies && table.tBodies[0];
     if (body) {
       heads.forEach((th, index) => {
-        if (refined[index].kind === 'flex' && th.dataset.sort !== 'works_orders') return;
+        if (refined[index].kind === 'flex' && !preserve(th)) return;
         let need = refined[index].need;
         for (let r = 0; r < body.rows.length; r++) {
           const row = body.rows[r];
@@ -421,7 +428,7 @@
           if (button) need = Math.max(need, Math.ceil(button.getBoundingClientRect().width + CELL_PAD));
         }
         refined[index].need = need;
-        if (th.dataset.sort === 'works_orders') refined[index].floor = need;
+        if (refined[index].kind !== 'flex' || preserve(th)) refined[index].floor = need;
       });
     }
     const next = planColumnWidths(refined, avail);
