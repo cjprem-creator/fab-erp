@@ -5614,19 +5614,23 @@ function deliveredExcludingDocket(line, docket, allowed) {
 }
 
 function worksCoverPlan(works, need) {
-  let remaining = Math.max(0, Number(need) || 0);
-  return (works || []).slice().sort((a, b) => Number(a.id) - Number(b.id)).map(wo => {
+  const sorted = (works || []).slice().sort((a, b) => Number(a.id) - Number(b.id));
+  const finished = sorted.reduce((sum, wo) => sum + (Number(wo.finished_qty) || 0), 0);
+  let remaining = Math.max(0, Math.round(((Number(need) || 0) - finished) * 100) / 100);
+  return sorted.map(wo => {
     const quantity = Number(wo.quantity) || 0;
-    const target = Math.min(quantity, remaining);
-    remaining = Math.max(0, Math.round((remaining - target) * 100) / 100);
+    const current = Number(wo.finished_qty) || 0;
+    const add = Math.min(Math.max(0, quantity - current), remaining);
+    remaining = Math.max(0, Math.round((remaining - add) * 100) / 100);
+    const target = Math.round((current + add) * 100) / 100;
     return {
       id: wo.id,
       number: wo.number || '',
       quantity,
-      finished_qty: Number(wo.finished_qty) || 0,
+      finished_qty: current,
       row_version: wo.row_version,
       target,
-      short: (Number(wo.finished_qty) || 0) + 1e-9 < target,
+      short: current + 1e-9 < target,
     };
   });
 }
@@ -5673,7 +5677,7 @@ function docketLineIssues(order, lines, docket) {
 function docketWarnHtml(issues, canFinish) {
   const over = (issues || []).filter(issue => !issue.no_works);
   const missing = (issues || []).filter(issue => issue.no_works);
-  const shortLines = over.flatMap(issue => (issue.unfinished || []).map(row => {
+  const shortLines = over.flatMap(issue => ((issue.unfinished && issue.unfinished.length) ? issue.unfinished : (issue.plan || [])).map(row => {
     const name = row.number || 'Works order';
     return `<p>${esc(name)}: ${esc(row.finished_qty || 0)} finished, ${esc(issue.quantity)} on this docket.</p>`;
   }));
@@ -5740,11 +5744,11 @@ function openDocketFinishedQtyModal() {
   if (!body || !modal) return;
   body.innerHTML = `
     <div class="table-scroll"><table class="dense"><thead><tr><th>WO</th><th>Quantity</th><th>Current finished</th><th>Finished qty</th></tr></thead><tbody>
-      ${rows.map(row => `<tr data-wo="${row.id}">
+      ${rows.map(row => `<tr data-wo="${row.id}" data-row-version="${esc(row.row_version || '')}">
         <td>${esc(row.number || '')}</td>
         <td>${esc(row.quantity)}</td>
         <td>${esc(row.finished_qty || 0)}</td>
-        <td><input class="docket-finished-qty" type="number" step="any" min="0" max="${esc(row.quantity)}" value="${esc(row.target)}"></td>
+        <td><input class="docket-finished-qty" type="number" step="any" min="${esc(isAdmin() ? 0 : row.finished_qty)}" max="${esc(row.quantity)}" value="${esc(row.target)}"></td>
       </tr>`).join('') || '<tr><td colspan="4">No works orders to update</td></tr>'}
     </tbody></table></div>
     <p id="docket-finished-warn" class="error"></p>
@@ -5818,10 +5822,12 @@ async function saveDocketFinishedQty() {
   const works_orders = [];
   document.querySelectorAll('#docket-finished-modal tr[data-wo]').forEach(row => {
     const input = row.querySelector('.docket-finished-qty');
-    works_orders.push({
+    const entry = {
       id: Number(row.dataset.wo),
-      finished_qty: input ? Number(input.value) : 0,
-    });
+      finished_qty: input && input.value.trim() !== '' ? Number(input.value) : '',
+    };
+    if (row.dataset.rowVersion) entry.row_version = Number(row.dataset.rowVersion);
+    works_orders.push(entry);
   });
   try {
     const saved = await api('/works-orders/finished-qty', {
@@ -6152,10 +6158,13 @@ async function saveWorksFinishedQty() {
   const wo = state.worksOrder;
   if (!wo || !isAdmin()) return;
   try {
+    const value = document.getElementById('wo-admin-finished-qty').value.trim();
+    if (value === '') throw new Error('Finished quantity is required');
     state.worksOrder = await api('/works-orders/' + wo.id + '/finished-qty', {
       method: 'POST',
       body: JSON.stringify({
-        finished_qty: Number(document.getElementById('wo-admin-finished-qty').value),
+        finished_qty: Number(value),
+
         row_version: wo.row_version,
       }),
     });
