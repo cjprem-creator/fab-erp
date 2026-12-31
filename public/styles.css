@@ -531,3 +531,41 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
     .field-grid .span-2, .order-details .span-2, label.field.span-2 { grid-column: auto; }
   }
 }
+
+/* The docket quantity warnings must appear as pop-ups over the docket screen. */
+@media screen {
+  #docket-warn-modal, #docket-finished-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    margin: 0;
+    box-sizing: border-box;
+  }
+  #docket-finished-modal { z-index: 95; }
+  #docket-warn-modal.hidden, #docket-finished-modal.hidden { display: none !important; }
+  #docket-warn-modal > .modal-backdrop, #docket-finished-modal > .modal-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+  }
+  #docket-warn-modal > .modal-panel, #docket-finished-modal > .modal-panel {
+    position: relative;
+    box-sizing: border-box;
+    width: min(560px, 100%);
+    max-height: calc(100vh - 2rem);
+    overflow: auto;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+  }
+  #docket-finished-modal > .modal-panel { width: min(720px, 100%); }
+}
+
+@media screen {
+  #docket-warn-body { display: grid; gap: 0.75rem; line-height: 1.4; }
+  #docket-warn-body .row-actions { margin-top: 0.25rem; }
+  #docket-finished-body { display: grid; gap: 0.75rem; }
+}
