@@ -256,7 +256,43 @@ test('list columns keep ids, dates, money and statuses fitted and truncate names
   const lists = require('fs').readFileSync(require('path').join(__dirname, '../public/lists.js'), 'utf8');
   assert.match(lists, /title="/);
   assert.equal(lists.includes('FIT_WIDTH'), false);
-  assert.match(lists, /const keepContent = kind !== 'flex' \|\| th\.dataset\.sort === 'works_orders';/);
+  assert.match(lists, /const keepContent = kind !== 'flex' \|\| preserve\(th\);/);
+  assert.match(lists, /th\.dataset\.sort === 'description'/);
+  assert.equal(lists.includes("th.dataset.sort === 'customer_name'"), false);
+  assert.match(css, /table#orders-table\.list-table td\.col-customer \{[\s\S]*white-space: nowrap;[\s\S]*overflow: hidden;[\s\S]*text-overflow: ellipsis;/);
+  assert.match(css, /max-width: 6\.15rem;/);
+});
+
+test('a saved orders view still hides columns after Production status moves', () => {
+  const DocumentLists = require('../public/document-lists');
+  const helpers = {
+    aud: value => String(value),
+    date: value => value || '',
+    recordLink: () => '',
+    customerLink: () => '',
+    partLink: () => '',
+    quoteLink: () => '',
+    poAttached: () => '',
+  };
+  const orders = DocumentLists.orderSets(helpers);
+  const collated = Lists.adaptSettings({
+    mode: 'collated',
+    hidden: ['created', 'customer_number', 'invoice_status', 'production_status'],
+    sortKey: 'production_status',
+    filters: { production_status: 'In production' },
+  }, orders.collated);
+  assert.deepEqual(collated.hidden, ['created', 'customer_number', 'invoice_status', 'production_status']);
+  assert.equal(collated.sortKey, 'production_status');
+  assert.equal(collated.filters.production_status, 'In production');
+  const lines = Lists.adaptSettings({
+    mode: 'lines',
+    hidden: ['line_no', 'unit_price', 'production_status'],
+    sortKey: 'customer_name',
+  }, orders.lines);
+  assert.deepEqual(lines.hidden, ['line_no', 'unit_price', 'production_status']);
+  assert.equal(lines.sortKey, 'customer_name');
+  assert.equal(Lists.columnKind(orders.collated.find(column => column.key === 'customer_name')), 'customer');
+  assert.equal(Lists.columnKind(orders.lines.find(column => column.key === 'description')), 'flex');
 });
 
 test('short columns take their content width and leftover goes to long text', () => {

@@ -419,6 +419,22 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
     table.list-table tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     table.list-table tbody td a, table.list-table tbody td .pill, table.list-table tbody td .tag { max-width: 100%; }
     table.list-table th.col-flex, table.list-table td.col-flex { width: auto; }
+    table#orders-table.list-table th.col-customer,
+    table#orders-table.list-table td.col-customer {
+      width: 6.15rem;
+      max-width: 6.15rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    table#orders-table.list-table td.col-customer a {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: bottom;
+    }
     table.list-table tr.filters th { overflow: hidden; padding: 6px 6px 8px; }
     table.list-table tr.filters input, table.list-table tr.filters select { width: 100%; min-width: 0; max-width: 100%; padding: 4px 5px; font-size: 12px; }
     table.list-table .date-filter { min-width: 0; gap: 3px; }

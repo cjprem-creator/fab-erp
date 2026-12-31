@@ -252,7 +252,13 @@
   const PILL_FONT = '600 12px system-ui, -apple-system, sans-serif';
   const CELL_PAD = 18;
   const FLEX_MIN = 128;
-  const KIND_FLOOR = { id: 52, code: 56, phone: 64, date: 86, num: 40, status: 64, fit: 72, due: 88, flex: FLEX_MIN };
+  const CUSTOMER_SAMPLE = 'Raven Tanks';
+  const KIND_FLOOR = { id: 52, code: 56, phone: 64, date: 86, num: 40, status: 64, fit: 72, due: 88, flex: FLEX_MIN, customer: 72 };
+
+  function customerColumnWidth(compact) {
+    const pad = compact ? CELL_PAD - 6 : CELL_PAD;
+    return Math.ceil(textPx(CUSTOMER_SAMPLE, CELL_FONT) + pad);
+  }
 
   function textPx(text, font) {
     const value = String(text || '');
@@ -392,10 +398,14 @@
     const wrapStyle = wrap ? getComputedStyle(wrap) : null;
     const avail = wrap ? wrap.clientWidth - parseFloat(wrapStyle.paddingLeft || 0) - parseFloat(wrapStyle.paddingRight || 0) : 0;
     const preserve = th => th.dataset.sort === 'works_orders'
-      || (table.id === 'orders-table' && (th.dataset.sort === 'customer_name' || th.dataset.sort === 'description'));
+      || (table.id === 'orders-table' && th.dataset.sort === 'description');
+    const customerWidth = table.id === 'orders-table' ? customerColumnWidth(compact) : 0;
     const columns = heads.map((th, index) => {
       const found = [...th.classList].find(name => name.indexOf('col-') === 0);
       const kind = found ? found.slice(4) : 'flex';
+      if (kind === 'customer' && customerWidth) {
+        return { kind, need: customerWidth, floor: customerWidth };
+      }
       const rawNeed = columnNeed(table, index, kind);
       const filter = table.querySelectorAll('tr.filters th')[index];
       const need = compact ? Math.max((KIND_FLOOR[kind] || 48), filterNeed(filter), rawNeed - paddingSaving) : rawNeed;
@@ -417,6 +427,7 @@
     const body = table.tBodies && table.tBodies[0];
     if (body) {
       heads.forEach((th, index) => {
+        if (refined[index].kind === 'customer') return;
         if (refined[index].kind === 'flex' && !preserve(th)) return;
         let need = refined[index].need;
         for (let r = 0; r < body.rows.length; r++) {
@@ -455,7 +466,10 @@
         const kind = columnKind(column);
         const align = column.type === 'number' ? ' right' : '';
         const title = String(cellValue(column, row) == null ? '' : cellValue(column, row));
-        const bodyHtml = !column.html && column.type === 'status' ? statusPill(cellValue(column, row)) : (column.html ? column.html(row) : esc(cellValue(column, row)));
+        let bodyHtml = !column.html && column.type === 'status' ? statusPill(cellValue(column, row)) : (column.html ? column.html(row) : esc(cellValue(column, row)));
+        if (kind === 'customer' && title && bodyHtml.indexOf(' title=') === -1) {
+          bodyHtml = bodyHtml.replace(/<a\b/, '<a title="' + esc(title) + '"');
+        }
         return `<td class="col-${kind}${align}" title="${esc(title)}">${bodyHtml}</td>`;
       }).join('');
       return `<tr>${cells}</tr>`;
