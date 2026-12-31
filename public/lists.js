@@ -234,6 +234,8 @@
   function columnKind(column) {
     const key = String((column && column.key) || '');
     if (!column) return 'flex';
+    if (column.kind) return column.kind;
+    if (key === 'works_orders') return 'id';
     if (column.type === 'status' || key === 'status' || key === 'xero' || key === 'po_attached') return 'status';
     if (column.type === 'date' || key === 'due' || key === 'created' || key === 'date' || /(?:^|_)(?:date|due|created)$/.test(key)) return 'date';
     if (column.type === 'number' || /(?:^|_)(?:qty|quantity|lines|line_no|packages|revision|cost|price|total|gst|subtotal|invoice)$/.test(key) || key === 'lines' || key === 'yet_to_invoice') return 'num';
@@ -389,7 +391,9 @@
     const columns = heads.map((th, index) => {
       const found = [...th.classList].find(name => name.indexOf('col-') === 0);
       const kind = found ? found.slice(4) : 'flex';
-      return { kind, need: columnNeed(table, index, kind), floor: KIND_FLOOR[kind] || 48 };
+      const need = columnNeed(table, index, kind);
+      const keepContent = th.dataset.sort === 'works_orders';
+      return { kind, need, floor: keepContent ? need : (KIND_FLOOR[kind] || 48) };
     });
     const plan = planColumnWidths(columns, avail);
     function applyWidths(widths, tight) {
@@ -406,7 +410,7 @@
     const body = table.tBodies && table.tBodies[0];
     if (body) {
       heads.forEach((th, index) => {
-        if (refined[index].kind === 'flex') return;
+        if (refined[index].kind === 'flex' && th.dataset.sort !== 'works_orders') return;
         let need = refined[index].need;
         for (let r = 0; r < body.rows.length; r++) {
           const row = body.rows[r];
@@ -417,6 +421,7 @@
           if (button) need = Math.max(need, Math.ceil(button.getBoundingClientRect().width + CELL_PAD));
         }
         refined[index].need = need;
+        if (th.dataset.sort === 'works_orders') refined[index].floor = need;
       });
     }
     const next = planColumnWidths(refined, avail);

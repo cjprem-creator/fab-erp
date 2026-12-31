@@ -173,7 +173,7 @@ test('default office and workshop screens keep the previous controls', () => {
   assert.match(app, /function orderInvoicesSection/);
   assert.match(app, /Total \(inc GST\)/);
   assert.match(app, /No invoices yet/);
-  const invoicesFn = app.slice(app.indexOf('function orderInvoicesSection'), app.indexOf('function relatedLinks'));
+  const invoicesFn = app.slice(app.indexOf('function orderInvoicesSection'), app.indexOf('function lineWorksList'));
   assert.equal(/ex GST/i.test(invoicesFn), false);
 });
 

@@ -1411,7 +1411,7 @@ function presentDocket(data, docket, includeSignature) {
       allowed,
       due_date: item ? (item.due_date || (order && order.due_date) || '') : '',
       works_orders: item ? (data.works_orders || []).filter(row => row.order_item_id === item.id).map(row => ({
-        id: row.id, number: row.number, status: row.status, quantity: row.quantity, finished_qty: row.finished_qty, order_item_id: row.order_item_id,
+        id: row.id, number: row.number, status: row.status, quantity: row.quantity, finished_qty: row.finished_qty, order_item_id: row.order_item_id, row_version: row.row_version,
       })) : [],
     });
   });
@@ -1566,8 +1566,55 @@ app.post('/api/works-orders/:id/finish', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
     if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.assertWorksQtyChangeAllowed(wo, Number((req.body || {}).quantity) || 0, req.user);
     fulfilment.finishWorksOrder(data, wo, req.body || {});
     res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/:id/reopen', authenticate, async (req, res) => {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.reopenWorksOrder(data, wo, req.body || {});
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/:id/finished-qty', authenticate, async (req, res) => {
+  if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    const payload = req.body || {};
+    if (payload.finished_qty != null && payload.finished_qty !== '' && !Number.isFinite(Number(payload.finished_qty))) {
+      throw records.httpError(400, 'Enter a valid finished quantity');
+    }
+    fulfilment.setWorksFinishedQty(data, wo, payload);
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/finished-qty', authenticate, async (req, res) => {
+  if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const updated = fulfilment.saveWorksFinishedQty(data, req.body || {}, req.user);
+    const orderId = updated[0] && updated[0].order_id;
+    const order = orderId ? (data.orders || []).find(row => row.id === orderId) : null;
+    res.json({
+      works_orders: updated.map(wo => presentWorks(data, wo)),
+      order: order ? presentOrder(data, order) : null,
+    });
   });
 });
 

@@ -84,15 +84,13 @@
         { key: 'released', label: 'Released', type: 'number', value: row => row.released || 0, sortValue: row => Number(row.released) || 0 },
         {
           key: 'works_orders',
-          label: 'Works orders',
-          value: row => (row.works_orders || []).map(wo => (wo.number || '') + (wo.status ? ' (' + (h.status ? h.status(wo.status) : wo.status) + ')' : '')).join(', '),
+          label: 'WO',
+          kind: 'id',
+          value: row => (row.works_orders || []).map(wo => wo.number || '').filter(Boolean).join(', '),
           html: row => {
             const list = row.works_orders || [];
             if (!list.length) return '';
-            return list.map(wo => {
-              const label = (wo.number || '') + (wo.status ? ' (' + (h.status ? h.status(wo.status) : wo.status) + ')' : '');
-              return h.recordLink('wo', wo.id, label);
-            }).join(', ');
+            return list.map(wo => h.recordLink('wo', wo.id, wo.number || '')).join(', ');
           },
         },
         { key: 'finished', label: 'Finished', type: 'number', value: row => row.finished || 0, sortValue: row => Number(row.finished) || 0 },

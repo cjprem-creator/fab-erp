@@ -243,6 +243,42 @@ test('admin can change paid invoice line qty and price without rewriting the ord
   assert.equal(presented.invoice_status, 'Part invoiced');
 });
 
+test('admin can reopen a finished works order and finished qty stays inside quantity and delivered bounds', () => {
+  const data = sample();
+  const order = data.orders[0];
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  wo.number = 'WO00001';
+  fulfilment.finishWorksOrder(data, wo, { quantity: 10, finished_at: '2026-12-01' });
+  assert.equal(wo.status, 'finished');
+  assert.equal(wo.finished_at, '2026-12-01');
+  const finishedVersion = Number(wo.row_version) || 1;
+  fulfilment.reopenWorksOrder(data, wo, {});
+  assert.equal(wo.status, 'in_progress');
+  assert.equal(wo.finished_at, '');
+  assert.equal(wo.finished_qty, 10);
+  assert.equal(wo.row_version, finishedVersion + 1);
+  assert.equal(order.status, 'in_production');
+  fulfilment.setWorksFinishedQty(data, wo, { finished_qty: 6 });
+  assert.equal(wo.finished_qty, 6);
+  assert.equal(wo.status, 'in_progress');
+  assert.equal(wo.finished_at, '');
+  fulfilment.setWorksFinishedQty(data, wo, { finished_qty: 10 });
+  assert.equal(wo.status, 'finished');
+  fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 4 }] });
+  assert.throws(
+    () => fulfilment.setWorksFinishedQty(data, wo, { finished_qty: 3 }),
+    err => err.status === 400 && /already delivered/.test(err.message)
+  );
+  assert.throws(
+    () => fulfilment.setWorksFinishedQty(data, wo, { finished_qty: 11 }),
+    err => err.status === 400 && /works order quantity/.test(err.message)
+  );
+  fulfilment.setWorksFinishedQty(data, wo, { finished_qty: 4 });
+  assert.equal(wo.finished_qty, 4);
+  assert.equal(wo.status, 'in_progress');
+  assert.equal(wo.finished_at, '');
+});
+
 test('with a delivery, the sales order invoice defaults to the delivered quantity that is not yet invoiced', () => {
   const data = sample();
   const order = data.orders[0];
