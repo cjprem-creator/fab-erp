@@ -295,6 +295,11 @@ function canSeePrices() {
   return currentRole() === 'admin' || currentRole() === 'office';
 }
 
+function isAdmin() {
+  const access = currentAccess();
+  return !!(access && access.admin) || currentRole() === 'admin';
+}
+
 function hideMoney() {
   return !canSeePrices();
 }
@@ -343,6 +348,14 @@ function workshopActions() {
 
 function canCreateDocket() {
   return canEdit('dockets') || (workshopActions() && canView('dockets'));
+}
+
+function canInvoiceFromDocket() {
+  return canSeePrices() && (pageAtDefault('dockets') ? currentRole() !== 'workshop' : canEdit('invoices'));
+}
+
+function invoiceHasXeroMarker(row) {
+  return !!(row && (row.xero_invoice_id || String(row.xero_status || '').trim() || String(row.last_synced_at || '').trim()));
 }
 
 function canUpdateWorks() {
@@ -3492,6 +3505,7 @@ async function onClick(event) {
     }
     if (action === 'save-docket') { await saveDocket(); return; }
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
+    if (action === 'invoice-order-docket') { await createInvoiceFromOrderDocket(button.dataset.id); return; }
     if (action === 'save-invoice') { await saveInvoice(); return; }
     if (action === 'send-xero') { await sendInvoiceToXero(); return; }
     if (action === 'add-invoice-line' && state.invoice && !invoiceIsLocked(state.invoice)) {
@@ -4205,6 +4219,8 @@ function renderOrder() {
   const lines = (order.lines || []).map((line, index) => {
     const total = orderLineAmount(line);
     const locked = orderLineLocked(line);
+    const adminQtyPrice = locked && isAdmin() && !floor;
+    const qtyPriceLocked = locked && !adminQtyPrice;
     const due = orderLineDue(line, order);
     const inherit = !line.due_date || line.due_date === order.due_date;
     if (floor) {
@@ -4219,10 +4235,10 @@ function renderOrder() {
     const product = locked || line.part_id
       ? orderProductCell(line)
       : `<div class="typeahead-host" data-search="part" data-split="name" data-hidden-id="ol-${index}-part" data-row="${index}" data-field="order-part" data-value="${esc(line.part_id || '')}"></div>`;
-    const qty = locked
+    const qty = qtyPriceLocked
       ? esc(line.quantity)
       : `<input id="ol-${index}-qty" class="ol-qty" data-row="${index}" type="number" step="any" min="0" value="${esc(line.quantity)}">`;
-    const price = !money ? '' : (locked
+    const price = !money ? '' : (qtyPriceLocked
       ? `<td class="right">${aud(line.unit_price || 0)}</td><td class="right line-total">${aud(total)}</td>`
       : `<td><input id="ol-${index}-price" class="ol-price" data-row="${index}" type="number" step="0.01" value="${esc(line.unit_price)}"></td><td class="right line-total" id="ol-${index}-total">${aud(total)}</td>`);
     const dueCell = locked
@@ -4231,7 +4247,7 @@ function renderOrder() {
     const remove = locked ? '' : `<button type="button" class="btn-small btn-danger" data-action="remove-order-line" data-row="${index}">Remove</button>`;
     return `<tr>
       <td>${product}</td>
-      <td class="${locked ? 'right' : ''}">${qty}</td>
+      <td class="${qtyPriceLocked ? 'right' : ''}">${qty}</td>
       ${price}
       <td>${dueCell}</td>
       ${order.id ? `<td>${lineWorksHtml(order, line)}</td>` : ''}
@@ -4298,6 +4314,7 @@ function renderOrder() {
       ${related}
     </div>
     ${orderInvoicesSection(order)}
+    ${orderDeliveriesSection(order)}
   </div>`;
   if (money) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
@@ -5395,6 +5412,54 @@ function orderInvoicesSection(order) {
   </div>`;
 }
 
+function orderDeliveriesSection(order) {
+  if (!order || !order.id) return '';
+  const rows = order.delivery_dockets || [];
+  const showInvoice = canInvoiceFromDocket();
+  const body = rows.length
+    ? rows.map(row => {
+      const number = row.number || 'Delivery docket';
+      const docketLink = canView('dockets') ? recordAnchor('docket', row.id, number) : esc(number);
+      const invoiced = !!(row.invoiced || row.invoice_id);
+      const invoiceNumber = row.invoice_number || '';
+      const invoiceCell = invoiced
+        ? ('Invoiced ' + (canView('invoices') && row.invoice_id ? recordAnchor('invoice', row.invoice_id, invoiceNumber || 'Invoice') : esc(invoiceNumber || '')).trim())
+        : 'Not invoiced';
+      const create = showInvoice && !invoiced
+        ? `<button type="button" class="btn-small btn-secondary" data-action="invoice-order-docket" data-id="${row.id}">Create invoice</button>`
+        : '';
+      return `<tr>
+        <td>${docketLink}</td>
+        <td>${esc(formatDateAU(row.docket_date) || '—')}</td>
+        <td>${statusPillHtml(row.status || 'draft')}</td>
+        <td>${invoiceCell}</td>
+        ${showInvoice ? `<td class="row-actions">${create}</td>` : ''}
+      </tr>`;
+    }).join('')
+    : `<tr><td colspan="${showInvoice ? 5 : 4}">No deliveries yet</td></tr>`;
+  return `<div class="record-card" id="order-deliveries">
+    <h3>Deliveries</h3>
+    <div class="table-scroll"><table class="dense order-deliveries-table"><thead><tr><th>Docket</th><th>Date</th><th>Status</th><th>Invoice status</th>${showInvoice ? '<th></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>
+  </div>`;
+}
+
+async function createInvoiceFromOrderDocket(docketId) {
+  if (!docketId || !canInvoiceFromDocket()) return;
+  try {
+    const saved = await api('/delivery-dockets/' + docketId + '/invoice', {
+      method: 'POST',
+      body: JSON.stringify({ invoice_date: todayInput() }),
+    });
+    status('Created invoice ' + saved.invoice_number);
+    if (state.order && state.order.id) {
+      state.order = await api('/orders/' + state.order.id);
+      renderOrder();
+    }
+  } catch (err) {
+    status(err.message, true);
+  }
+}
+
 function relatedLinks(rows, kind, label) {
   if (!rows || !rows.length) return '<span class="hint">None yet</span>';
   return rows.map(row => recordAnchor(kind, row.id, label(row) + (row.status ? ' (' + statusLabel(row.status) + ')' : ''))).join(', ');
@@ -5985,7 +6050,9 @@ function renderDocketDetail() {
   const root = document.getElementById('docket-detail');
   if (!root || !docket) return;
   root.classList.remove('hidden');
-  const canEditLines = canEdit('dockets') && !docket.signed;
+  const signedAdminQty = !!(docket.signed && isAdmin());
+  const canEditLines = (canEdit('dockets') && !docket.signed) || signedAdminQty;
+  const canSaveDocket = canEdit('dockets') && (!docket.signed || signedAdminQty);
   const lines = (docket.lines || []).map(line => `<tr>
     <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
     <td>${esc(line.part_name || '')}</td>
@@ -5996,14 +6063,14 @@ function renderDocketDetail() {
     <td>${esc(line.unit || '')}</td>
     <td>${esc(formatDateAU(line.due_date) || '—')}</td>
   </tr>`).join('');
-  root.innerHTML = `<div class="record-page${docket.signed ? ' is-locked' : ''}">
+  root.innerHTML = `<div class="record-page${docket.signed && !signedAdminQty ? ' is-locked' : ''}">
     <div class="record-top no-print">
       ${backButtonHtml()}
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
       ${statusPillHtml(docket.status)}
       <span class="record-spacer"></span>
-      ${!canEdit('dockets') || docket.signed ? '' : '<button type="button" class="btn-primary" data-action="save-docket">Save</button>'}
-      ${canSeePrices() && (pageAtDefault('dockets') ? currentRole() !== 'workshop' : canEdit('invoices')) ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
+      ${canSaveDocket ? '<button type="button" class="btn-primary" data-action="save-docket">Save</button>' : ''}
+      ${canInvoiceFromDocket() ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
       ${docActions('docket')}
       ${docket.signed ? '' : deleteButtonHtml('delete-docket', docket.id)}
     </div>
@@ -6037,7 +6104,10 @@ function renderDocketDetail() {
     <div id="docket-finish-host"></div>
   </div>`;
   if (docket.signed || !canEdit('dockets')) {
-    root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });
+    root.querySelectorAll('input, textarea, select').forEach(el => {
+      if (signedAdminQty && el.classList.contains('docket-line-qty')) return;
+      el.disabled = true;
+    });
   }
   root.scrollIntoView({ block: 'start' });
 }
@@ -6048,23 +6118,26 @@ async function saveDocket() {
   const warn = document.getElementById('docket-warn');
   if (warn) warn.textContent = '';
   hideDocketFinishPrompt();
-  const payload = {
-    row_version: docket.row_version,
-    docket_date: document.getElementById('docket-date').value,
-    customer_po: document.getElementById('docket-po').value,
-    packages: Number(document.getElementById('docket-packages').value) || 0,
-    delivered_by: document.getElementById('docket-by').value,
-    delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
-    status: document.getElementById('docket-status').value,
-    address: document.getElementById('docket-address').value,
-    notes: document.getElementById('docket-notes').value,
-  };
+  const signedAdminQty = !!(docket.signed && isAdmin());
+  const payload = signedAdminQty
+    ? { row_version: docket.row_version }
+    : {
+      row_version: docket.row_version,
+      docket_date: document.getElementById('docket-date').value,
+      customer_po: document.getElementById('docket-po').value,
+      packages: Number(document.getElementById('docket-packages').value) || 0,
+      delivered_by: document.getElementById('docket-by').value,
+      delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
+      status: document.getElementById('docket-status').value,
+      address: document.getElementById('docket-address').value,
+      notes: document.getElementById('docket-notes').value,
+    };
   const lines = currentDocketDraftLines();
   const qtyChanged = lines.some(line => {
     const previous = (docket.lines || []).find(row => Number(row.id) === Number(line.id));
     return !previous || Number(previous.quantity) !== Number(line.quantity);
   });
-  if (qtyChanged) {
+  if (qtyChanged || signedAdminQty) {
     payload.lines = lines;
     if (!state.order || Number(state.order.id) !== Number(docket.order_id)) {
       try { state.order = await api('/orders/' + docket.order_id); } catch (err) { /* line checks still use the docket payload */ }
@@ -6112,8 +6185,9 @@ function invoiceIsLocked(row) {
 }
 
 function invoiceLineRows(row, locked) {
+  const adminLines = locked && isAdmin();
   return (row.lines || []).map((line, index) => {
-    if (locked) {
+    if (locked && !adminLines) {
       return `<tr>
         <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
         <td>${esc(line.part_name || '')}</td>
@@ -6121,6 +6195,16 @@ function invoiceLineRows(row, locked) {
         <td>${esc(line.unit || '')}</td>
         <td class="right">${aud(line.unit_price || 0)}</td>
         <td class="right">${aud(line.line_total || 0)}</td>
+      </tr>`;
+    }
+    if (adminLines) {
+      return `<tr data-row="${index}" data-id="${line.id || ''}" data-admin-lines="1">
+        <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
+        <td>${esc(line.part_name || '')}</td>
+        <td><input class="inv-line inv-qty" type="number" step="any" min="0" value="${esc(line.quantity)}" aria-label="Quantity"></td>
+        <td>${esc(line.unit || '')}</td>
+        <td><input class="inv-line inv-price" type="number" step="0.01" value="${esc(line.unit_price || 0)}" aria-label="Unit price"></td>
+        <td class="right inv-line-total">${aud(line.line_total || 0)}</td>
       </tr>`;
     }
     return `<tr data-row="${index}" data-id="${line.id || ''}">
@@ -6137,8 +6221,12 @@ function invoiceLineRows(row, locked) {
 
 function invoiceSheet(row) {
   const locked = invoiceIsLocked(row);
+  const adminLines = locked && isAdmin();
   const lines = invoiceLineRows(row, locked);
   const lock = locked ? ' disabled' : '';
+  const xeroNote = locked && invoiceHasXeroMarker(row)
+    ? '<p class="hint xero-skip-note">Xero is not updated.</p>'
+    : '';
   const dockets = (row.docket_numbers && row.docket_numbers.length)
     ? (row.docket_ids || []).map((id, index) => recordAnchor('docket', id, row.docket_numbers[index] || 'Docket')).join(', ')
     : 'Not delivered';
@@ -6163,7 +6251,9 @@ function invoiceSheet(row) {
       <p>Dockets ${dockets}</p>
       ${hideMoney() ? '' : `<div><strong>Customer PO files</strong>${poFileRows(row.po_files, false)}</div>`}
     </div>
-    ${locked ? '<p class="hint">This invoice is paid. Change the status away from Paid to edit it.</p>' : ''}
+    ${locked && !adminLines ? '<p class="hint">This invoice is paid. Change the status away from Paid to edit it.</p>' : ''}
+    ${adminLines ? '<p class="hint">Admin can edit quantity and unit price on this paid invoice.</p>' : ''}
+    ${xeroNote}
     <div class="inline-row">
       <label class="field"><span>Status</span><select id="invoice-status">
         ${row.order_id ? '' : `<option value="unpaid" ${row.status === 'unpaid' ? 'selected' : ''}>Unpaid</option>`}
@@ -6193,20 +6283,31 @@ function invoiceSheet(row) {
 }
 
 function readInvoiceLines() {
-  return Array.from(document.querySelectorAll('#invoice-lines tr[data-row]')).map(row => ({
-    id: row.dataset.id ? Number(row.dataset.id) : null,
-    part_number: row.querySelector('.inv-part').value,
-    part_name: row.querySelector('.inv-desc').value,
-    quantity: Number(row.querySelector('.inv-qty').value),
-    unit: row.querySelector('.inv-unit').value,
-    unit_price: Number(row.querySelector('.inv-price').value),
-    line_total: Costing.round2((Number(row.querySelector('.inv-qty').value) || 0) * (Number(row.querySelector('.inv-price').value) || 0)),
-  }));
+  return Array.from(document.querySelectorAll('#invoice-lines tr[data-row]')).map(row => {
+    const qty = Number(row.querySelector('.inv-qty').value);
+    const price = Number(row.querySelector('.inv-price').value);
+    const part = row.querySelector('.inv-part');
+    const desc = row.querySelector('.inv-desc');
+    const unit = row.querySelector('.inv-unit');
+    return {
+      id: row.dataset.id ? Number(row.dataset.id) : null,
+      part_number: part ? part.value : '',
+      part_name: desc ? desc.value : '',
+      quantity: qty,
+      unit: unit ? unit.value : 'pcs',
+      unit_price: price,
+      line_total: Costing.round2((qty || 0) * (price || 0)),
+    };
+  });
 }
 
 function readInvoiceEditor() {
   const invoice = state.invoice;
-  if (!invoice || invoiceIsLocked(invoice)) return;
+  if (!invoice || (invoiceIsLocked(invoice) && !isAdmin())) return;
+  if (invoiceIsLocked(invoice) && isAdmin()) {
+    if (document.querySelector('#invoice-lines tr[data-row]')) invoice.lines = readInvoiceLines();
+    return;
+  }
   const value = id => { const el = document.getElementById(id); return el ? el.value : ''; };
   invoice.due_date = value('invoice-due');
   invoice.invoice_date = value('invoice-date');
@@ -6261,6 +6362,12 @@ async function saveInvoice() {
       notes: invoice.notes,
       lines: readInvoiceLines(),
     });
+  } else if (isAdmin()) {
+    payload.lines = readInvoiceLines().map(line => ({
+      id: line.id,
+      quantity: line.quantity,
+      unit_price: line.unit_price,
+    }));
   }
   state.invoice = await api('/invoices/' + invoice.id, { method: 'PUT', body: JSON.stringify(payload) });
   renderInvoiceDetail(state.invoice);

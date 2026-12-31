@@ -125,6 +125,11 @@ test('order lines inherit a null due date and keep an edited line date', async (
 
   const deliveredId = released.data[0].order_item_id;
   const current = await api('GET', '/api/orders/' + created.data.id);
+  const officeUser = await api('POST', '/api/users', {
+    username: 'office.lines', full_name: 'Office Lines', role: 'office', password: 'office-lines-1',
+  });
+  assert.equal(officeUser.status, 200, JSON.stringify(officeUser.data));
+  const officeLogin = await api('POST', '/api/login', { username: 'office.lines', password: 'office-lines-1' }, false);
   const locked = await api('PUT', '/api/orders/' + created.data.id, {
     customer_id: customer.data.id,
     due_date: '2026-12-20',
@@ -136,7 +141,7 @@ test('order lines inherit a null due date and keep an edited line date', async (
       unit_price: line.unit_price,
       due_date: line.due_date,
     })),
-  });
+  }, officeLogin.data.token);
   assert.equal(locked.status, 400);
   assert.match(locked.data.error, /delivered or invoiced/);
 });

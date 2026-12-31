@@ -106,6 +106,8 @@ h2 { margin: 1.25rem 0 0.6rem; color: #1e3a5f; font-size: 1.15rem; }
 .order-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1.25rem; margin: 0.75rem 0; }
 .order-product { display: flex; gap: 0.45rem; align-items: baseline; flex-wrap: nowrap; }
 .order-lines-table td { white-space: nowrap; }
+.order-invoices-table td, .order-deliveries-table td { white-space: nowrap; }
+.xero-skip-note { margin: 0.35rem 0 0.6rem; }
 .order-lines-table input[type="date"] { min-width: 8.6rem; }
 .order-lines-table input[type="number"] { min-width: 4.5rem; max-width: 7rem; }
 .order-lines-table .typeahead-host { min-width: 12rem; }
