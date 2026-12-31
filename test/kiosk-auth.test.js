@@ -58,6 +58,15 @@ test.after(async () => {
 
 test.describe('kiosk users', { concurrency: false }, () => {
 
+test('kiosk branding is hidden until the iPad is signed in', async () => {
+  const clock = await call('GET', '/api/clock/branding');
+  assert.equal(clock.status, 401);
+  const pickup = await call('GET', '/api/pickup/branding');
+  assert.equal(pickup.status, 401);
+  const publicBrand = await call('GET', '/api/company/branding');
+  assert.equal(publicBrand.status, 404);
+});
+
 test('kiosk sign-in returns 401 for bad credentials', async () => {
   const clock = await call('POST', '/api/clock/signin', { username: 'clock.ipad', password: 'wrong' });
   assert.equal(clock.status, 401);

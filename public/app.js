@@ -184,6 +184,7 @@ async function login() {
     applyRoleNav();
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
+    await loadSignedInBranding();
     await reloadRefs();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     await applyRoute();
@@ -1016,6 +1017,13 @@ async function loadRefs(force) {
   state.refsLoading = pending;
   try { await pending; }
   finally { if (state.refsLoading === pending) state.refsLoading = null; }
+}
+
+async function loadSignedInBranding() {
+  try {
+    state.company = await api('/company');
+    if (typeof applyCompanyBranding === 'function') applyCompanyBranding(state.company);
+  } catch (err) { /* the header keeps the default logo if company details cannot be read */ }
 }
 
 async function reloadRefs() {
@@ -8041,7 +8049,7 @@ if (token) {
     if (showKioskBlock(sessionUser)) return;
     applyRoleNav();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
-    return applyRoute();
+    return loadSignedInBranding().then(() => applyRoute());
   });
   start.catch(() => {});
 }
