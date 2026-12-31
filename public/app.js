@@ -499,7 +499,41 @@ function syncMenu(sectionId) {
   if (row) row.hidden = !cat || !!topLink;
   const header = document.querySelector('.app-header');
   if (header) document.documentElement.style.setProperty('--app-header-h', header.offsetHeight + 'px');
+  if (phoneLayout()) {
+    document.querySelectorAll('#page-row [data-menu]').forEach(link => {
+      if (!link.classList.contains('role-hidden') && !link.classList.contains('hidden')) link.hidden = false;
+    });
+    if (row) row.hidden = false;
+  }
+  labelStackedTables();
   layoutTableScrolls();
+}
+
+function phoneLayout() {
+  return window.matchMedia && window.matchMedia('(max-width: 600px)').matches;
+}
+
+function setNavOpen(open) {
+  document.body.classList.toggle('nav-open', !!open);
+  const toggle = document.getElementById('nav-toggle');
+  const scrim = document.getElementById('nav-scrim');
+  if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (scrim) scrim.hidden = !open;
+  if (open) {
+    const cats = document.querySelector('.top-cats');
+    if (cats) document.documentElement.style.setProperty('--phone-cats-h', cats.offsetHeight + 'px');
+  }
+}
+
+function labelStackedTables(root) {
+  (root || document).querySelectorAll('table').forEach(table => {
+    const heads = [...table.querySelectorAll('thead tr:first-child th')].map(th => String(th.textContent || '').replace(/[▲▼]/g, '').trim());
+    table.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.cells].forEach((cell, index) => {
+        if (heads[index]) cell.setAttribute('data-label', heads[index]);
+      });
+    });
+  });
 }
 
 function stickyTopFor(table, headerBottom) {
@@ -522,6 +556,7 @@ function layoutTableScrolls() {
   const app = document.getElementById('app');
   const header = document.querySelector('.app-header');
   if (!app || app.classList.contains('hidden') || !header) return;
+  if (phoneLayout()) labelStackedTables(app);
   const headerBottom = header.getBoundingClientRect().bottom;
   document.querySelectorAll('#app .table-scroll').forEach(wrap => {
     const table = wrap.querySelector('table');
@@ -7997,11 +8032,21 @@ function melbourneIso(local) {
 }
 
 document.addEventListener('click', event => {
+  const navToggle = event.target.closest && event.target.closest('#nav-toggle');
+  if (navToggle) {
+    setNavOpen(!document.body.classList.contains('nav-open'));
+    return;
+  }
+  if (event.target.closest && event.target.closest('#nav-scrim')) {
+    setNavOpen(false);
+    return;
+  }
   const cat = event.target.closest && event.target.closest('.top-cats [data-group]');
   if (cat) {
     event.preventDefault();
     const first = firstVisiblePage(cat.dataset.group);
     if (first) navigate('#' + first);
+    if (phoneLayout()) setNavOpen(false);
     return;
   }
   const menuLink = event.target.closest && event.target.closest('.app-header a[href^="#"]');
@@ -8010,7 +8055,17 @@ document.addEventListener('click', event => {
     const panel = document.getElementById('user-menu-panel');
     if (panel) panel.classList.add('hidden');
     navigate(menuLink.getAttribute('href'));
+    if (phoneLayout()) setNavOpen(false);
     return;
+  }
+  const card = event.target.closest && event.target.closest('table.list-table tbody tr, .record-card table tbody tr, .record-page table tbody tr');
+  if (phoneLayout() && card && !event.target.closest('a, button, input, select, textarea, label')) {
+    const link = card.querySelector('a[href^="#"]');
+    if (link) {
+      event.preventDefault();
+      navigate(link.getAttribute('href'));
+      return;
+    }
   }
   const userBtn = event.target.closest && event.target.closest('#user-menu-btn');
   const panel = document.getElementById('user-menu-panel');
@@ -8069,6 +8124,7 @@ window.addEventListener('popstate', () => {
 });
 
 window.addEventListener('hashchange', () => {
+  if (phoneLayout()) setNavOpen(false);
   if (!token) return;
   leftStartPage = true;
   if (holdReturn && (location.hash || '#dashboard') === holdReturn) {

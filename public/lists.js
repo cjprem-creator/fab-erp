@@ -386,9 +386,31 @@
     return { widths, tight };
   }
 
+  function phoneList() {
+    return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 600px)').matches;
+  }
+
+  function labelListCells(table) {
+    if (!table) return;
+    const heads = [...table.querySelectorAll('thead tr:first-child th')].map(th => String(th.textContent || '').replace(/[▲▼]/g, '').trim());
+    table.querySelectorAll('tbody tr').forEach(row => {
+      [...row.cells].forEach((cell, index) => {
+        if (heads[index]) cell.setAttribute('data-label', heads[index]);
+        else cell.removeAttribute('data-label');
+      });
+    });
+  }
+
   function fitList(table) {
     if (!table || typeof window === 'undefined') return;
     table.classList.add('list-table');
+    labelListCells(table);
+    if (phoneList()) {
+      table.style.minWidth = '';
+      table.querySelectorAll('thead th').forEach(th => { th.style.width = ''; });
+      if (typeof layoutTableScrolls === 'function') layoutTableScrolls();
+      return;
+    }
     const wrap = table.closest('.table-scroll') || table.parentElement;
     const heads = [...table.querySelectorAll('thead tr:first-child th')];
     if (!heads.length) return;
@@ -474,6 +496,7 @@
       }).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
+    labelListCells(table);
     fitList(table);
   }
 
@@ -524,7 +547,7 @@
     const options = (spec.views || []).map(view => `<option value="${esc(view.id)}"${String(view.id) === String(spec.viewId) ? ' selected' : ''}>${esc(view.name)}${view.is_default ? ' (default)' : ''}</option>`).join('');
     const mode = spec.settings.mode === 'lines' ? 'lines' : 'collated';
     const toggle = spec.columnSets ? `<div class="mode-toggle" role="group" aria-label="List layout"><button type="button" data-mode="collated" class="${mode === 'collated' ? 'active' : ''}" aria-pressed="${mode === 'collated'}">Collated</button><button type="button" data-mode="lines" class="${mode === 'lines' ? 'active' : ''}" aria-pressed="${mode === 'lines'}">By line item</button></div>` : '';
-    tools.innerHTML = `${toggle}<label>View <select class="view-pick" aria-label="Saved views"><option value="">Current filters</option>${options}</select></label>
+    tools.innerHTML = `${toggle}<button type="button" class="phone-filters" data-filters-toggle aria-expanded="${table.classList.contains('filters-open') ? 'true' : 'false'}">Filters</button><label>View <select class="view-pick" aria-label="Saved views"><option value="">Current filters</option>${options}</select></label>
       <input class="view-name" placeholder="View name" value="${esc(nameValue)}" aria-label="View name">
       <button type="button" class="btn-small" data-view="save">Save view</button>
       <button type="button" class="btn-small btn-secondary" data-view="rename">Rename</button>
@@ -708,6 +731,15 @@
     document.addEventListener('click', event => {
       onSort(event);
       onViewClick(event);
+      const filterToggle = event.target.closest && event.target.closest('[data-filters-toggle]');
+      if (filterToggle) {
+        const tools = filterToggle.closest('.list-toolbar');
+        const table = tools && tools.nextElementSibling;
+        if (table) {
+          const open = table.classList.toggle('filters-open');
+          filterToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+      }
     });
   }
 
@@ -814,6 +846,7 @@ if (!table._list.touched) {
         if (row.children[column.index]) row.children[column.index].classList.toggle('col-hidden', hide);
       });
     });
+    labelListCells(table);
   }
 
   function attachStatic(table, spec) {
