@@ -16,18 +16,19 @@
   <header class="pickup-band">
     <img src="/img/aston-logo-light.png" alt="Aston Precision">
     <h1 class="wordmark">FABER-<span class="x">X</span></h1>
+    <button type="button" id="pickup-logout" class="kiosk-logout hidden">Log out</button>
   </header>
   <main id="pickup-app">
     <p class="pickup-sub">Pickup signing</p>
     <p id="pickup-error" class="pickup-error" role="alert"></p>
     <p id="pickup-ok" class="pickup-ok" role="status"></p>
 
-    <section id="pickup-unlock">
-      <h2>Unlock this iPad</h2>
-      <p>An admin unlocks the device once. The admin login is not kept on the iPad.</p>
+    <section id="pickup-signin">
+      <h2>Sign in</h2>
+      <p>Sign in with the Pickup user for this iPad. Dockets stay hidden until then.</p>
       <label>Username <input id="pickup-user" autocomplete="username"></label>
       <label>Password <input id="pickup-pass" type="password" autocomplete="current-password"></label>
-      <button type="button" id="pickup-unlock-btn">Unlock</button>
+      <button type="button" id="pickup-signin-btn">Sign in</button>
     </section>
 
     <section id="pickup-list" class="hidden">

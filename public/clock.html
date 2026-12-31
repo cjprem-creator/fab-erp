@@ -11,12 +11,20 @@
   <header class="clock-band">
     <img src="/img/aston-logo-light.png" alt="Aston Precision">
     <h1 class="wordmark">FABER-<span class="x">X</span></h1>
+    <button type="button" id="clock-logout" class="kiosk-logout hidden">Log out</button>
   </header>
   <main id="clock-app">
     <p class="clock-sub">Time clock</p>
     <p id="clock-now" class="clock-now"></p>
     <p id="clock-error" class="clock-error" role="alert"></p>
-    <section id="clock-names"></section>
+    <section id="clock-signin">
+      <h2>Sign in</h2>
+      <p>Sign in with the Clock user for this iPad. Employee names stay hidden until then.</p>
+      <label>Username <input id="clock-user" autocomplete="username"></label>
+      <label>Password <input id="clock-pass" type="password" autocomplete="current-password"></label>
+      <button type="button" id="clock-signin-btn">Sign in</button>
+    </section>
+    <section id="clock-names" class="hidden"></section>
     <section id="clock-pin" class="hidden">
       <h2 id="clock-who"></h2>
       <p>Enter your 4-digit PIN</p>
