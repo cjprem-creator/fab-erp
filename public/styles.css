@@ -608,7 +608,7 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
 
 /* Phone layout only. Desktop and iPad at 768px and up stay unchanged. */
 @media screen and (max-width: 600px) {
-  html, body { overflow-x: hidden; max-width: 100%; }
+  html, body { overflow-x: clip; max-width: 100%; }
   .login-box { width: min(360px, calc(100vw - 24px)); }
   .nav-toggle {
     display: inline-flex;
@@ -784,4 +784,41 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   table.list-table tbody td[data-label=""]::before,
   table.list-table tbody td:not([data-label])::before { content: none; }
   .floor-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Keep phone form fields large enough to prevent iOS zoom. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+  .list-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .list-toolbar > .mode-toggle,
+  .list-toolbar > .phone-filters,
+  .list-toolbar > label,
+  .list-toolbar > .view-name,
+  .list-toolbar > .columns-menu { grid-column: 1 / -1; }
+  .list-toolbar .columns-menu input[type="checkbox"] { width: auto; }
+  .login-box .password-toggle,
+  .login-box .password-toggle:hover {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .login-box .password-field input { min-height: 48px; }
+
+
+  table#orders-table.list-table th.col-customer { width: 100% !important; max-width: none !important; }
+  table#orders-table.list-table td.col-customer { max-width: none !important; }
+  table.list-table.filters-open thead tr.filters th input,
+  table.list-table.filters-open thead tr.filters th select { width: 100%; max-width: 100%; }
+  table.list-table tbody td::before,
+  .record-card table tbody td::before,
+  .record-page table tbody td::before,
+  #order-editor table tbody td::before,
+  #docket-detail table tbody td::before { grid-column: 1; text-align: left; }
+  table#orders-table.list-table td.col-customer a {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

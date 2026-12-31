@@ -945,7 +945,19 @@ if (!table._list.touched) {
     listening = true;
     document.addEventListener('input', onAnyFilter);
     document.addEventListener('change', event => { onColumnToggle(event); onPick(event); });
-    document.addEventListener('click', event => { onStaticSort(event); onSort(event); onViewClick(event); onModeClick(event); });
+    document.addEventListener('click', event => {
+      onStaticSort(event); onSort(event); onViewClick(event); onModeClick(event);
+      const filterToggle = event.target.closest && event.target.closest('[data-filters-toggle]');
+      if (filterToggle) {
+        const tools = filterToggle.closest('.list-toolbar');
+        const next = tools && tools.nextElementSibling;
+        const table = next && (next.matches('table') ? next : next.querySelector('table'));
+        if (table) {
+          const open = table.classList.toggle('filters-open');
+          filterToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+      }
+    });
   }
   // listen() was used above; point it at the combined listener.
   function listen() { listenBoth(); }
