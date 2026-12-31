@@ -12,8 +12,9 @@
     const text = String(value || '');
     let tone = 'neutral';
     if (/overdue|cancel|unpaid/i.test(text)) tone = 'bad';
-    else if (/progress|production|partial|ready|sent|dispatch/i.test(text)) tone = 'info';
-    else if (/finish|deliver|paid|received|accept|invoice|confirm/i.test(text)) tone = 'good';
+    else if (/^not invoiced$/i.test(text) || /^not started$/i.test(text)) tone = 'neutral';
+    else if (/part invoiced|progress|production|partial|ready|sent|dispatch/i.test(text)) tone = 'info';
+    else if (/complete|finish|deliver|paid|received|accept|fully invoiced|invoice|confirm/i.test(text)) tone = 'good';
     return '<span class="pill ' + tone + '">' + esc(text) + '</span>';
   }
 
@@ -33,6 +34,22 @@
     return value == null ? '' : value;
   }
 
+  function mapOldOrderStatus(value) {
+    const text = String(value || '').trim();
+    if (!text) return null;
+    const key = text.toLowerCase().replace(/[_-]+/g, ' ');
+    if (key === 'invoiced' || key === 'fully invoiced') return { key: 'invoice_status', value: 'Fully invoiced' };
+    if (key === 'part invoiced' || key === 'partly invoiced') return { key: 'invoice_status', value: 'Part invoiced' };
+    if (key === 'not invoiced') return { key: 'invoice_status', value: 'Not invoiced' };
+    if (key === 'confirmed' || key === 'not started') return { key: 'production_status', value: 'Not started' };
+    if (key === 'in production') return { key: 'production_status', value: 'In production' };
+    if (key === 'ready' || key === 'ready for delivery' || key === 'completed') return { key: 'production_status', value: 'Completed' };
+    if (key === 'part delivered' || key === 'partly delivered') return { key: 'production_status', value: 'In production' };
+    if (key === 'delivered') return { key: 'production_status', value: 'Delivered' };
+    if (key === 'cancelled' || key === 'canceled') return { key: 'production_status', value: 'Cancelled' };
+    return { key: 'production_status', value: text };
+  }
+
   function adaptSettings(settings, columns) {
     const state = normalized(settings);
     const keys = new Set((columns || []).map(column => column.key));
@@ -42,6 +59,7 @@
       if (key === 'customer' && keys.has('customer_name')) return 'customer_name';
       if (key === 'supplier' && keys.has('supplier_name')) return 'supplier_name';
       if ((key === 'part' || key === 'lines' || key === 'product') && keys.has('part_number')) return 'part_number';
+      if (key === 'status' && !keys.has('status') && keys.has('production_status')) return 'production_status';
       return '';
     }
     state.sortKey = mapKey(state.sortKey);
@@ -54,6 +72,11 @@
         return;
       }
       const value = String(state.filters[key] || '');
+      if (base === 'status' && !keys.has('status') && (keys.has('production_status') || keys.has('invoice_status'))) {
+        const mapped = mapOldOrderStatus(value);
+        if (mapped && keys.has(mapped.key)) filters[suffix ? mapped.key + suffix[0] : mapped.key] = mapped.value;
+        return;
+      }
       if (base === 'customer' || base === 'supplier') {
         const numberKey = base === 'customer' ? 'customer_number' : 'supplier_number';
         const nameKey = base === 'customer' ? 'customer_name' : 'supplier_name';
@@ -78,6 +101,8 @@
       } else if (key === 'part' || key === 'lines' || key === 'product') {
         if (keys.has('part_number')) hidden.push('part_number');
         if (keys.has('description')) hidden.push('description');
+      } else if (key === 'status' && !keys.has('status') && keys.has('production_status')) {
+        hidden.push('production_status');
       }
     });
     state.hidden = hidden;
@@ -211,7 +236,7 @@
     if (!column) return 'flex';
     if (column.type === 'status' || key === 'status' || key === 'xero' || key === 'po_attached') return 'status';
     if (column.type === 'date' || key === 'due' || key === 'created' || key === 'date' || /(?:^|_)(?:date|due|created)$/.test(key)) return 'date';
-    if (column.type === 'number' || /(?:^|_)(?:qty|quantity|lines|line_no|packages|revision|cost|price|total|gst|subtotal)$/.test(key) || key === 'lines') return 'num';
+    if (column.type === 'number' || /(?:^|_)(?:qty|quantity|lines|line_no|packages|revision|cost|price|total|gst|subtotal|invoice)$/.test(key) || key === 'lines' || key === 'yet_to_invoice') return 'num';
     if (key === 'actions') return 'fit';
     if (key === 'phone') return 'phone';
     if (key === 'sku' || key === 'bom' || key === 'routing' || key === 'code') return 'code';

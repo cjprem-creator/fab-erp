@@ -75,6 +75,9 @@ test('an order line carries progress quantities and a purchase line uses the mat
   assert.equal(orders[0].description, 'Plate');
   assert.equal(orders[0].released, 0);
   assert.equal(orders[0].invoiced, 0);
+  assert.equal(orders[0].yet_to_invoice, 40);
+  assert.equal(orders[0].production_status, 'Not started');
+  assert.equal(orders[0].invoice_status, 'Not invoiced');
   assert.equal(orders[0].due_date, '2026-12-18');
   assert.equal(orders[0].customer_id, 2);
   assert.equal(orders[0].customer_number, 'CN1');
@@ -121,7 +124,12 @@ test('identifying list columns are links and value columns stay plain text', () 
   assert.equal(orders.lines.find(column => column.key === 'unit_price').html, undefined);
   assert.equal(orders.lines.find(column => column.key === 'line_total').html, undefined);
   assert.equal(orders.lines.find(column => column.key === 'due').html, undefined);
-  assert.equal(orders.lines.find(column => column.key === 'status').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'production_status').html, undefined);
+  assert.equal(orders.lines.find(column => column.key === 'invoice_status').html, undefined);
+  assert.equal(orders.collated.some(column => column.key === 'status'), false);
+  assert.equal(orders.lines.some(column => column.key === 'status'), false);
+  assert.equal(orders.collated.some(column => column.key === 'yet_to_invoice'), true);
+  assert.equal(orders.lines.some(column => column.key === 'yet_to_invoice'), true);
 
   assert.match(purchase.collated.find(column => column.key === 'number').html(po), /href="#po\/4"/);
   assert.match(purchase.collated.find(column => column.key === 'supplier_number').html(po), /href="#supplier\/7"/);

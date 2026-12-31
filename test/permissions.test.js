@@ -170,6 +170,11 @@ test('default office and workshop screens keep the previous controls', () => {
   assert.match(app, /currentRole\(\) !== 'admin' && currentRole\(\) !== 'office'/);
   assert.match(app, /pageAtDefault\('works'\) \? currentRole\(\) === 'workshop'/);
   assert.match(app, /hideMoney\(\) \? '' : poAttachSection/);
+  assert.match(app, /function orderInvoicesSection/);
+  assert.match(app, /Total \(inc GST\)/);
+  assert.match(app, /No invoices yet/);
+  const invoicesFn = app.slice(app.indexOf('function orderInvoicesSection'), app.indexOf('function relatedLinks'));
+  assert.equal(/ex GST/i.test(invoicesFn), false);
 });
 
 test.describe('permissions api', { concurrency: false }, () => {
@@ -271,6 +276,10 @@ test('money pages need see prices, and PO files are stripped without prices', as
   const found = keysOf(seen.data);
   assert.equal(found.has('unit_price'), false);
   assert.equal(found.has('drive_url'), false);
+  assert.equal(found.has('yet_to_invoice'), false);
+  assert.equal(found.has('invoices'), false);
+  assert.equal(seen.data.invoice_status, 'Not invoiced');
+  assert.equal(seen.data.production_status, 'Not started');
   const attach = await call('POST', '/api/orders/' + order.data.id + '/po-files', {
     name: 'Nope', drive_url: 'https://drive.google.com/file/d/zzz',
   }, token);

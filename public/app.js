@@ -833,7 +833,7 @@ function documentListPath(moduleName, mode) {
 }
 
 function withoutMoneyColumns(columns) {
-  return (columns || []).filter(column => !/price|cost|total|gst|margin|markup|discount/i.test(column.key || ''));
+  return (columns || []).filter(column => column.key !== 'yet_to_invoice' && !/price|cost|total|gst|margin|markup|discount/i.test(column.key || ''));
 }
 
 function withoutPoColumns(columns) {
@@ -4231,11 +4231,9 @@ function renderOrder() {
   const quoteLink = canView('quotes') && order.quote_id
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
-  const invoiceLinks = canView('invoices') ? `<p><strong>Invoices</strong> ${relatedLinks(order.invoices, 'invoice', row => row.invoice_number)}</p>` : '';
   const related = order.id ? `<div class="related-docs">
       <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
       <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
-      ${invoiceLinks}
     </div>` : '';
   const lineHead = floor
     ? (money
@@ -4289,6 +4287,7 @@ function renderOrder() {
       <div id="order-totals"></div>
       ${related}
     </div>
+    ${orderInvoicesSection(order)}
   </div>`;
   if (money) paintMoneyTotals('order-totals', (order.lines || []).map(orderLineAmount));
   bindRecordSearches(root);
@@ -5364,6 +5363,27 @@ window.addEventListener('message', event => {
   if (event.data.type !== 'aprp-part-saved' || !event.data.part) return;
   applySavedPartToOpenQuote(event.data.part);
 });
+
+function orderInvoicesSection(order) {
+  if (!order || !order.id || hideMoney()) return '';
+  const rows = order.invoices || [];
+  const body = rows.length
+    ? rows.map(row => {
+      const number = row.invoice_number || 'Invoice';
+      const link = canView('invoices') ? recordAnchor('invoice', row.id, number) : esc(number);
+      return `<tr>
+        <td>${link}</td>
+        <td>${esc(formatDateAU(row.invoice_date || row.created_at) || '—')}</td>
+        <td class="right">${aud(row.total || 0)}</td>
+        <td>${statusPillHtml(row.status || 'draft')}</td>
+      </tr>`;
+    }).join('')
+    : '<tr><td colspan="4">No invoices yet</td></tr>';
+  return `<div class="record-card" id="order-invoices">
+    <h3>Invoices</h3>
+    <div class="table-scroll"><table class="dense order-invoices-table"><thead><tr><th>Invoice</th><th>Date</th><th class="right">Total (inc GST)</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>
+  </div>`;
+}
 
 function relatedLinks(rows, kind, label) {
   if (!rows || !rows.length) return '<span class="hint">None yet</span>';

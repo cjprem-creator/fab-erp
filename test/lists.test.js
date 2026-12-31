@@ -66,6 +66,23 @@ test('an old combined part column becomes number or description', () => {
   assert.equal(described.sortKey, 'part_number');
 });
 
+test('a saved orders view that still names Status maps onto the new status columns', () => {
+  const columns = [
+    { key: 'number' },
+    { key: 'production_status' },
+    { key: 'invoice_status' },
+    { key: 'yet_to_invoice' },
+  ];
+  const confirmed = Lists.adaptSettings({ filters: { status: 'Confirmed' }, sortKey: 'status', hidden: ['status'] }, columns);
+  assert.equal(confirmed.filters.production_status, 'Not started');
+  assert.equal(confirmed.filters.status, undefined);
+  assert.equal(confirmed.sortKey, 'production_status');
+  assert.deepEqual(confirmed.hidden, ['production_status']);
+  const invoiced = Lists.adaptSettings({ filters: { status: 'Invoiced' }, sortKey: 'status' }, columns);
+  assert.equal(invoiced.filters.invoice_status, 'Fully invoiced');
+  assert.equal(invoiced.sortKey, 'production_status');
+});
+
 test('a saved list mode stays with the view when the columns change', () => {
   const next = Lists.adaptSettings({
     mode: 'lines',
@@ -89,6 +106,12 @@ test('not started status pills stay neutral while overdue and cancelled stay red
   assert.match(Lists.statusPill('Not started'), /pill neutral/);
   assert.match(Lists.statusPill('Overdue'), /pill bad/);
   assert.match(Lists.statusPill('Cancelled'), /pill bad/);
+  assert.match(Lists.statusPill('In production'), /pill info/);
+  assert.match(Lists.statusPill('Completed'), /pill good/);
+  assert.match(Lists.statusPill('Delivered'), /pill good/);
+  assert.match(Lists.statusPill('Not invoiced'), /pill neutral/);
+  assert.match(Lists.statusPill('Part invoiced'), /pill info/);
+  assert.match(Lists.statusPill('Fully invoiced'), /pill good/);
   const floor = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
   assert.match(floor, /statusPillHtml\(row\.status\)/);
   assert.equal(floor.includes("row.overdue ? '<span class=\"pill bad\">Overdue</span>' : statusPillHtml(row.status)"), false);
