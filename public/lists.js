@@ -251,7 +251,7 @@
   const HEAD_FONT = '650 12px system-ui, -apple-system, sans-serif';
   const PILL_FONT = '600 12px system-ui, -apple-system, sans-serif';
   const CELL_PAD = 18;
-  const FLEX_MIN = 56;
+  const FLEX_MIN = 128;
   const KIND_FLOOR = { id: 52, code: 56, phone: 64, date: 86, num: 40, status: 64, fit: 72, due: 88, flex: FLEX_MIN };
 
   function textPx(text, font) {
@@ -392,7 +392,7 @@
       const found = [...th.classList].find(name => name.indexOf('col-') === 0);
       const kind = found ? found.slice(4) : 'flex';
       const need = columnNeed(table, index, kind);
-      const keepContent = th.dataset.sort === 'works_orders';
+      const keepContent = kind !== 'flex' || th.dataset.sort === 'works_orders';
       return { kind, need, floor: keepContent ? need : (KIND_FLOOR[kind] || 48) };
     });
     const plan = planColumnWidths(columns, avail);
@@ -421,7 +421,7 @@
           if (button) need = Math.max(need, Math.ceil(button.getBoundingClientRect().width + CELL_PAD));
         }
         refined[index].need = need;
-        if (th.dataset.sort === 'works_orders') refined[index].floor = need;
+        if (refined[index].kind !== 'flex' || th.dataset.sort === 'works_orders') refined[index].floor = need;
       });
     }
     const next = planColumnWidths(refined, avail);

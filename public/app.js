@@ -24,6 +24,11 @@ function aud(value) {
   return 'AUD ' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function listMoney(value) {
+  const n = Costing.round2(value);
+  return n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function byId(list) {
   const map = {};
   (list || []).forEach(row => { map[row.id] = row; map[String(row.id)] = row; });
@@ -815,7 +820,7 @@ function formatDateAU(value) {
 
 function listHelpers() {
   return {
-    aud,
+    aud: listMoney,
     date: formatDateAU,
     status: statusLabel,
     orderLink: row => row.order_id ? `<a href="#order/${row.order_id}">${esc(row.order_number)}</a>` : '',
@@ -2154,7 +2159,7 @@ function renderPartsTable(views) {
     { key: 'customer_name', label: 'Customer name', value: row => partCustomerField(row, 'name'), html: row => customerPageLink(row.customer_id, partCustomerField(row, 'name')) },
     { key: 'bom', label: 'BOM', value: row => row.bom ? row.bom.number : '', html: row => row.bom ? `<a href="#bom/${row.id}">${esc(row.bom.number)}</a>` : '' },
     { key: 'routing', label: 'Routing', value: row => row.routing ? row.routing.number : '', html: row => row.routing ? `<a href="#routing/${row.id}">${esc(row.routing.number)}</a> <span class="hint">${row.routing_minutes || 0} min</span>` : '' },
-    { key: 'cost', label: 'Net cost', type: 'number', value: row => aud(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
+    { key: 'cost', label: 'Net cost', type: 'number', value: row => listMoney(row.net_cost), sortValue: row => Number(row.net_cost) || 0 },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
   ], state.parts, row => '#part/' + row.id, views);
 }
@@ -2303,7 +2308,7 @@ async function loadBoms() {
       { key: 'part_number', label: 'Part number', value: row => row.part_number || '', html: row => row.part_id ? recordAnchor('part', row.part_id, row.part_number || '') : esc(row.part_number || '') },
       { key: 'description', label: 'Description', value: row => row.part_name || '', html: row => row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '') },
       { key: 'lines', label: 'Lines', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
-      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
+      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => listMoney(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'version', label: 'Version', value: row => { const version = (row.versions || []).slice(-1)[0]; return version ? (version.version_no + ' ' + formatWhen(version.created_at) + ' ' + (version.user || '')) : ''; } },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
     ], rows, row => '#bom/' + row.part_id, views);
@@ -2321,7 +2326,7 @@ async function loadRoutings() {
       { key: 'description', label: 'Description', value: row => row.part_name || '', html: row => row.part_id && row.part_name ? recordAnchor('part', row.part_id, row.part_name) : esc(row.part_name || '') },
       { key: 'ops', label: 'Operations', type: 'number', value: row => (row.lines || []).length, sortValue: row => (row.lines || []).length },
       { key: 'minutes', label: 'Minutes', type: 'number', value: row => row.minutes || 0, sortValue: row => Number(row.minutes) || 0 },
-      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => aud(row.cost), sortValue: row => Number(row.cost) || 0 },
+      { key: 'cost', label: 'Cost (qty 1)', type: 'number', value: row => listMoney(row.cost), sortValue: row => Number(row.cost) || 0 },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
     ], rows, row => '#routing/' + row.part_id, views);
   } catch (err) { status(err.message, true); }
@@ -4094,7 +4099,7 @@ async function loadStock() {
       { key: 'name', label: 'Item', value: row => row.name || '', html: row => recordAnchor('stock', row.id, row.name || '') + (row.procured ? ' <span class="tag">Procured</span>' : '') },
       { key: 'sku', label: 'SKU', value: row => row.sku || '', html: row => recordAnchor('stock', row.id, row.sku || '') },
       { key: 'group', label: 'Group', value: row => row.product_group_code ? row.product_group_code + ' ' + (row.product_group_name || '') : '' },
-      { key: 'cost', label: 'Unit cost', type: 'number', value: row => { const priced = Costing.materialUnitCost(row); return aud(priced.unitCost) + (priced.source === 'supplier' ? ' lowest supplier' : ''); }, sortValue: row => Costing.materialUnitCost(row).unitCost },
+      { key: 'cost', label: 'Unit cost', type: 'number', value: row => { const priced = Costing.materialUnitCost(row); return listMoney(priced.unitCost) + (priced.source === 'supplier' ? ' lowest supplier' : ''); }, sortValue: row => Costing.materialUnitCost(row).unitCost },
       { key: 'on_hand', label: 'On hand', type: 'number', value: row => row.on_hand, sortValue: row => Number(row.on_hand) || 0 },
       { key: 'location', label: 'Location', value: row => row.location || '' },
       { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -4510,9 +4515,9 @@ async function loadInvoices() {
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_name') },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'xero', label: 'Xero', value: row => xeroStatusText(row) },
-    { key: 'subtotal', label: 'Subtotal', type: 'number', value: row => aud(row.subtotal || 0), sortValue: row => Number(row.subtotal) || 0 },
-    { key: 'gst', label: 'GST', type: 'number', value: row => aud(row.gst || 0), sortValue: row => Number(row.gst) || 0 },
-    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'subtotal', label: 'Subtotal', type: 'number', value: row => listMoney(row.subtotal || 0), sortValue: row => Number(row.subtotal) || 0 },
+    { key: 'gst', label: 'GST', type: 'number', value: row => listMoney(row.gst || 0), sortValue: row => Number(row.gst) || 0 },
+    { key: 'total', label: 'Total', type: 'number', value: row => listMoney(row.total || 0), sortValue: row => Number(row.total) || 0 },
     { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
     { key: 'due', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
     { key: 'created', label: 'Created', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -5170,8 +5175,8 @@ async function loadBills() {
     { key: 'po_number', label: 'PO', value: row => row.po_number || '', html: row => row.purchase_order_id ? recordAnchor('po', row.purchase_order_id, row.po_number || '') : esc(row.po_number || '') },
     { key: 'invoice_date', label: 'Invoice date', type: 'date', value: row => formatDateAU(row.invoice_date), sortValue: row => row.invoice_date || '' },
     { key: 'due_date', label: 'Due', type: 'date', value: row => formatDateAU(row.due_date), sortValue: row => row.due_date || '' },
-    { key: 'total', label: 'Total', type: 'number', value: row => aud(row.total || 0), sortValue: row => Number(row.total) || 0 },
-    { key: 'amount_paid', label: 'Paid', type: 'number', value: row => aud(row.amount_paid || 0), sortValue: row => Number(row.amount_paid) || 0 },
+    { key: 'total', label: 'Total', type: 'number', value: row => listMoney(row.total || 0), sortValue: row => Number(row.total) || 0 },
+    { key: 'amount_paid', label: 'Paid', type: 'number', value: row => listMoney(row.amount_paid || 0), sortValue: row => Number(row.amount_paid) || 0 },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
     { key: 'xero', label: 'Xero', value: row => row.xero_label || row.xero_status || 'Not sent' },
   ], rows, row => '#bill/' + row.id, views);
