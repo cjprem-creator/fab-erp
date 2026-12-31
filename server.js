@@ -615,15 +615,11 @@ async function sendCompanyLogo(req, res, light) {
   }
 }
 
-app.get('/api/company/branding', async (req, res) => {
-  try {
-    const company = await companyLib.readCompany((sql, params) => store.query(sql, params));
-    const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
-    res.json(companyLib.brandingView(company, logo));
-  } catch (err) {
-    sendError(res, err);
-  }
-});
+async function sendBranding(res) {
+  const company = await companyLib.readCompany((sql, params) => store.query(sql, params));
+  const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
+  res.json(companyLib.brandingView(company, logo));
+}
 
 app.get('/company-logo', (req, res) => { sendCompanyLogo(req, res, false); });
 app.get('/company-logo-light', (req, res) => { sendCompanyLogo(req, res, true); });
@@ -2702,6 +2698,11 @@ app.get('/api/admin/backup', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
+app.get('/api/clock/branding', authenticateClock, async (req, res) => {
+  try { await sendBranding(res); }
+  catch (err) { sendError(res, err); }
+});
+
 app.get('/api/clock/employees', authenticateClock, async (req, res) => {
   try {
     await withAttendance(res, async data => {
@@ -2915,6 +2916,11 @@ app.delete('/api/attendance/holidays/:id', authenticate, async (req, res) => {
     attendance.deleteHoliday(data, req.params.id, actorName(req));
     res.json({ deleted: true });
   });
+});
+
+app.get('/api/pickup/branding', authenticatePickup, async (req, res) => {
+  try { await sendBranding(res); }
+  catch (err) { sendError(res, err); }
 });
 
 app.get('/api/pickup/status', authenticatePickup, async (req, res) => {

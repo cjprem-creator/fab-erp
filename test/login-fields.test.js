@@ -42,6 +42,24 @@ test('the sign-in page can show the password and names the toggle', () => {
   assert.match(clock, /clock-pass-toggle/);
 });
 
+test('pre-login screens show the Faber-X wordmark and no company logo', () => {
+  const index = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const pickup = fs.readFileSync(path.join(__dirname, '../public/pickup.html'), 'utf8');
+  const clock = fs.readFileSync(path.join(__dirname, '../public/clock.html'), 'utf8');
+  const branding = fs.readFileSync(path.join(__dirname, '../public/branding.js'), 'utf8');
+  const login = index.slice(index.indexOf('id="login-screen"'), index.indexOf('id="kiosk-block"'));
+  assert.match(index, /<title>Faber-X<\/title>/);
+  assert.match(pickup, /<title>Faber-X<\/title>/);
+  assert.match(clock, /<title>Faber-X<\/title>/);
+  assert.equal(login.includes('aston-logo'), false);
+  assert.equal(login.includes('Aston Precision'), false);
+  assert.match(login, /FABER-/);
+  assert.match(pickup, /kiosk-logo hidden/);
+  assert.match(clock, /kiosk-logo hidden/);
+  assert.equal(branding.includes('/api/company/branding'), false);
+  assert.match(index, /data-company-logo="light"/);
+});
+
 test('logout clears the login fields and guards missing elements', () => {
   const logout = section('function logout()');
   assert.match(logout, /clearLoginFields\(\)/);

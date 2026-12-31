@@ -20,6 +20,16 @@
     pinBox.classList.toggle('hidden', which !== 'pin');
     actions.classList.toggle('hidden', which !== 'actions');
     logoutBtn.classList.toggle('hidden', which === 'signin');
+    if (typeof setKioskLogoVisible === 'function') setKioskLogoVisible(which !== 'signin');
+  }
+
+  async function loadClockBranding() {
+    if (!kioskToken) return;
+    try {
+      const res = await fetch('/api/clock/branding', { headers: { Authorization: 'Bearer ' + kioskToken } });
+      const row = res.ok ? await res.json() : null;
+      if (row && typeof applyCompanyBranding === 'function') applyCompanyBranding(row);
+    } catch (err) { /* keep the default logo after sign-in if branding cannot be read */ }
   }
 
   function setError(message) {
@@ -237,6 +247,7 @@
       localStorage.setItem(TOKEN_KEY, kioskToken);
       document.getElementById('clock-pass').value = '';
       document.getElementById('clock-user').value = '';
+      await loadClockBranding();
       await loadNames();
     } catch (err) {
       const text = typeof SignIn !== 'undefined'
@@ -285,6 +296,8 @@
 
   tick();
   setInterval(tick, 30000);
-  if (kioskToken) loadNames().catch(() => setError('Could not load names'));
-  else show('signin');
+  if (kioskToken) {
+    loadClockBranding();
+    loadNames().catch(() => setError('Could not load names'));
+  } else show('signin');
 })();

@@ -22,6 +22,16 @@
     document.body.classList.toggle('signing', id === 'pickup-sign');
     document.body.classList.remove('drawing');
     $('pickup-logout').classList.toggle('hidden', id === 'pickup-signin');
+    if (typeof setKioskLogoVisible === 'function') setKioskLogoVisible(id !== 'pickup-signin');
+  }
+
+  async function loadPickupBranding() {
+    if (!state.token) return;
+    try {
+      const res = await fetch('/api/pickup/branding', { headers: { Authorization: 'Bearer ' + state.token } });
+      const row = res.ok ? await res.json() : null;
+      if (row && typeof applyCompanyBranding === 'function') applyCompanyBranding(row);
+    } catch (err) { /* keep the default logo after sign-in if branding cannot be read */ }
   }
 
   function signOut() {
@@ -377,6 +387,7 @@
       localStorage.setItem(TOKEN_KEY, body.token);
       $('pickup-pass').value = '';
       $('pickup-user').value = '';
+      await loadPickupBranding();
       await loadList();
     } catch (err) {
       const text = typeof SignIn !== 'undefined'
@@ -431,6 +442,8 @@
   window.addEventListener('resize', keepSignature);
   window.addEventListener('orientationchange', keepSignature);
 
-  if (state.token) loadList().catch(err => setError(err.message));
-  else show('pickup-signin');
+  if (state.token) {
+    loadPickupBranding();
+    loadList().catch(err => setError(err.message));
+  } else show('pickup-signin');
 })();

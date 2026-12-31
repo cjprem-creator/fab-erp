@@ -67,8 +67,7 @@ test('seeded company settings match the current Aston Precision print details', 
   assert.match(company.data.trading_terms, /astonprecision.com\/trading-terms/);
   assert.equal(company.data.logo_url, '/img/aston-logo.png');
   const branding = await call('GET', '/api/company/branding');
-  assert.equal(branding.status, 200);
-  assert.equal(branding.data.trading_name, 'Aston Precision');
+  assert.equal(branding.status, 404);
   const logo = await fetch(base + '/company-logo');
   assert.equal(logo.status, 200);
   assert.match(logo.headers.get('content-type') || '', /image\/png/);
