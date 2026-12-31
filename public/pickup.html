@@ -50,6 +50,7 @@
       </label>
       <p class="sign-label">Signature</p>
       <canvas id="pickup-canvas" width="900" height="320"></canvas>
+      <p id="pickup-state" class="pickup-state hidden"></p>
       <div class="sign-actions">
         <button type="button" class="secondary" id="pickup-clear">Clear</button>
         <button type="button" class="secondary hidden" id="pickup-photo-btn">Take photo</button>
@@ -57,6 +58,7 @@
       </div>
       <div id="pickup-thumbs" class="thumb-row"></div>
       <p id="pickup-photo-status" class="pickup-meta"></p>
+      <button type="button" class="secondary hidden" id="pickup-save-photos">Save photos</button>
       <div id="pickup-photo-fail" class="hidden">
         <button type="button" id="pickup-photo-retry">Retry photo</button>
         <button type="button" class="secondary" id="pickup-photo-skip">Continue without photo</button>

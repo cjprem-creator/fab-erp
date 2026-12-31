@@ -19,6 +19,9 @@ button.secondary, .pickup-back { background: #F4FAF8; color: #14302F; border: 1p
 .docket-card { display: grid; gap: 0.25rem; text-align: left; background: #0E3438; color: #F4FAF8; min-height: 120px; }
 .docket-card strong { font-size: 1.35rem; }
 .docket-card span { color: #D5EBE6; font-size: 1.05rem; }
+.docket-card .pickup-state, .pickup-state { color: #0E3438; font-weight: 700; }
+.docket-card .pickup-state { color: #FFCD00; }
+#pickup-save-photos { width: 100%; margin: 0 0 0.8rem; }
 .pickup-meta { color: #4F6B6A; margin: 0 0 0.8rem; }
 .line-list { list-style: none; margin: 0 0 0.8rem; padding: 0; display: grid; gap: 0.5rem; max-height: 18vh; overflow: auto; }
 .line-list li { display: flex; justify-content: space-between; gap: 0.8rem; align-items: baseline; background: #EEF6F4; border: 1px solid #B5D1CB; border-radius: 10px; padding: 0.75rem 0.9rem; }

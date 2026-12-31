@@ -4198,7 +4198,7 @@ async function openOrder(id) {
   await loadRefs();
   await ensureDeliveryTerms();
   const editor = document.getElementById('order-editor');
-  const keepEdits = state.order && String(state.order.id) === String(id) && editor && !editor.classList.contains('hidden');
+  const keepEdits = state.order && String(state.order.id) === String(id) && editor && !editor.classList.contains('hidden') && (location.hash || '') === '#order/' + id;
   if (!keepEdits) {
     state.order = await api('/orders/' + id);
   } else {
@@ -4301,8 +4301,6 @@ function renderOrder() {
       ${quoteLink || '<span></span>'}
       <span class="record-spacer"></span>
       ${order.id && !floor ? releaseWorksButtonHtml(order) : ''}
-      ${order.id && canCreateDocket() ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
-      ${order.id && canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
     </div>
     ${auditNote(order)}
     <div class="record-card">
@@ -5414,8 +5412,12 @@ function orderInvoicesSection(order) {
       </tr>`;
     }).join('')
     : '<tr><td colspan="4">No invoices yet</td></tr>';
+  const canNewInvoice = canSeePrices() && canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled';
   return `<div class="record-card" id="order-invoices">
-    <h3>Invoices</h3>
+    <div class="record-card-head">
+      <h3>Invoices</h3>
+      ${canNewInvoice ? '<button type="button" class="btn-secondary" data-action="create-invoice">New invoice</button>' : ''}
+    </div>
     <div class="table-scroll"><table class="dense order-invoices-table"><thead><tr><th>Invoice</th><th>Date</th><th class="right">Total (inc GST)</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>
   </div>`;
 }
@@ -5446,7 +5448,10 @@ function orderDeliveriesSection(order) {
     }).join('')
     : `<tr><td colspan="${showInvoice ? 5 : 4}">No deliveries yet</td></tr>`;
   return `<div class="record-card" id="order-deliveries">
-    <h3>Deliveries</h3>
+    <div class="record-card-head">
+      <h3>Deliveries</h3>
+      ${canCreateDocket() ? '<button type="button" class="btn-secondary" data-action="create-docket">New delivery</button>' : ''}
+    </div>
     <div class="table-scroll"><table class="dense order-deliveries-table"><thead><tr><th>Docket</th><th>Date</th><th>Status</th><th>Invoice status</th>${showInvoice ? '<th></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>
   </div>`;
 }
@@ -5465,10 +5470,8 @@ async function createInvoiceFromOrderDocket(docketId) {
       body: JSON.stringify({ invoice_date: todayInput() }),
     });
     status('Created invoice ' + saved.invoice_number);
-    if (state.order && state.order.id) {
-      state.order = await api('/orders/' + state.order.id);
-      renderOrder();
-    }
+    if (state.order && state.order.id) state.order = await api('/orders/' + state.order.id);
+    navigate('#invoice/' + saved.id);
   } catch (err) {
     status(err.message, true);
   } finally {
@@ -5987,6 +5990,10 @@ async function submitFlow(confirmed) {
         }),
       });
       status('Created delivery docket ' + saved.number);
+      closeFlowModal();
+      if (state.order && state.order.id) state.order = await api('/orders/' + state.order.id);
+      navigate('#docket/' + saved.id);
+      return;
     } else {
       const payload = { invoice_date: document.getElementById('inv-date').value };
       const terms = document.getElementById('inv-terms');
@@ -5995,6 +6002,10 @@ async function submitFlow(confirmed) {
       const path = flow.docketId ? '/delivery-dockets/' + flow.docketId + '/invoice' : '/orders/' + flow.orderId + '/invoices';
       saved = await api(path, { method: 'POST', body: JSON.stringify(payload) });
       status('Created invoice ' + saved.invoice_number);
+      closeFlowModal();
+      if (state.order && state.order.id) state.order = await api('/orders/' + state.order.id);
+      navigate('#invoice/' + saved.id);
+      return;
     }
     closeFlowModal();
     if (state.order && state.order.id) {
@@ -6217,7 +6228,7 @@ async function loadDockets() {
     { key: 'description', label: 'Description', value: row => (row.lines || []).map(line => line.part_name || '').filter(Boolean).join(', '), html: row => lineFieldLinks(row.lines, 'part_name') },
     { key: 'date', label: 'Date', type: 'date', value: row => formatDateAU(row.docket_date), sortValue: row => row.docket_date || '' },
     { key: 'status', label: 'Status', type: 'status', value: row => statusLabel(row.status) },
-    { key: 'signed', label: 'Signed', value: row => row.signed ? 'Signed' : '' },
+    { key: 'signed', label: 'Signed', value: row => row.signed ? 'Signed' : (row.photos_saved ? 'Photos saved, awaiting signature' : '') },
     { key: 'packages', label: 'Packages', type: 'number', value: row => row.packages, sortValue: row => Number(row.packages) || 0 },
     { key: 'by', label: 'Delivered by', value: row => row.delivered_by || '' },
     { key: 'created', label: 'Created date', type: 'date', value: row => formatDateAU(row.created_at), sortValue: row => row.created_at || '' },
@@ -6247,9 +6258,8 @@ function renderDocketDetail() {
   const root = document.getElementById('docket-detail');
   if (!root || !docket) return;
   root.classList.remove('hidden');
-  const signedAdminQty = !!(docket.signed && isAdmin());
-  const canEditLines = (canEdit('dockets') && !docket.signed) || signedAdminQty;
-  const canSaveDocket = canEdit('dockets') && (!docket.signed || signedAdminQty);
+  const canEditLines = canEdit('dockets') && !docket.signed;
+  const canSaveDocket = canEdit('dockets') && !docket.signed;
   const lines = (docket.lines || []).map(line => `<tr>
     <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
     <td>${esc(line.part_name || '')}</td>
@@ -6260,7 +6270,7 @@ function renderDocketDetail() {
     <td>${esc(line.unit || '')}</td>
     <td>${esc(formatDateAU(line.due_date) || '—')}</td>
   </tr>`).join('');
-  root.innerHTML = `<div class="record-page${docket.signed && !signedAdminQty ? ' is-locked' : ''}">
+  root.innerHTML = `<div class="record-page${docket.signed ? ' is-locked' : ''}">
     <div class="record-top no-print">
       ${backButtonHtml()}
       <h1>${esc(docket.number || 'Delivery docket')}</h1>
@@ -6278,7 +6288,9 @@ function renderDocketDetail() {
       <p>Customer name ${docket.customer_id ? customerPageLink(docket.customer_id, docket.customer_name || '—') : '—'}</p>
       <p>SO number ${docket.order_id ? recordAnchor('order', docket.order_id, docket.order_number || 'Order') : '—'}</p>
     </div>
+    ${!docket.signed && docket.photos_saved ? '<p class="hint pickup-state">Photos saved, awaiting signature</p>' : ''}
     ${docket.signed ? `<div class="record-card pickup-proof"><h2>Pickup proof</h2><div class="pickup-proof-grid"><div>${docket.signature_data_url ? `<img class="pickup-signature" src="${esc(docket.signature_data_url)}" alt="Collector signature">` : ''}</div><div><p>Collector ${esc(docket.collector_name || '—')}</p><p>Signed ${esc(docket.signed_at_melbourne || '')}</p></div></div></div>` : ''}
+    ${docket.has_photos && docket.photos_url ? `<p class="hint"><a href="${esc(docket.photos_url)}" target="_blank" rel="noopener">Photos</a></p>` : ''}
     <div class="inline-row">
       <label class="field"><span>Date</span><input id="docket-date" type="date" value="${esc(docket.docket_date || '')}"></label>
       <label class="field"><span>Customer PO</span><input id="docket-po" value="${esc(docket.customer_po || '')}"></label>
@@ -6301,7 +6313,6 @@ function renderDocketDetail() {
   </div>`;
   if (docket.signed || !canEdit('dockets')) {
     root.querySelectorAll('input, textarea, select').forEach(el => {
-      if (signedAdminQty && el.classList.contains('docket-line-qty')) return;
       el.disabled = true;
     });
   }
@@ -6315,26 +6326,27 @@ async function saveDocket() {
   if (warn) warn.textContent = '';
   closeDocketWarnModal();
   closeDocketFinishedModal();
-  const signedAdminQty = !!(docket.signed && isAdmin());
-  const payload = signedAdminQty
-    ? { row_version: docket.row_version }
-    : {
-      row_version: docket.row_version,
-      docket_date: document.getElementById('docket-date').value,
-      customer_po: document.getElementById('docket-po').value,
-      packages: Number(document.getElementById('docket-packages').value) || 0,
-      delivered_by: document.getElementById('docket-by').value,
-      delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
-      status: document.getElementById('docket-status').value,
-      address: document.getElementById('docket-address').value,
-      notes: document.getElementById('docket-notes').value,
-    };
+  if (docket.signed) {
+    status('Signed delivery dockets cannot be edited', true);
+    return;
+  }
+  const payload = {
+    row_version: docket.row_version,
+    docket_date: document.getElementById('docket-date').value,
+    customer_po: document.getElementById('docket-po').value,
+    packages: Number(document.getElementById('docket-packages').value) || 0,
+    delivered_by: document.getElementById('docket-by').value,
+    delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
+    status: document.getElementById('docket-status').value,
+    address: document.getElementById('docket-address').value,
+    notes: document.getElementById('docket-notes').value,
+  };
   const lines = currentDocketDraftLines();
   const qtyChanged = lines.some(line => {
     const previous = (docket.lines || []).find(row => Number(row.id) === Number(line.id));
     return !previous || Number(previous.quantity) !== Number(line.quantity);
   });
-  if (qtyChanged || signedAdminQty) {
+  if (qtyChanged) {
     payload.lines = lines;
     if (!state.order || Number(state.order.id) !== Number(docket.order_id)) {
       try { state.order = await api('/orders/' + docket.order_id); } catch (err) { /* line checks still use the docket payload */ }
@@ -6832,6 +6844,7 @@ async function renderDocPrint(kind) {
         date: docket.signed_at_melbourne || formatDateAU(docket.signed_at),
         image: docket.signature_data_url,
       } : null,
+      photosUrl: docket.has_photos && docket.photos_url ? docket.photos_url : '',
     };
   } else if (kind === 'po' && state.poDocument) {
     const po = state.poDocument;
