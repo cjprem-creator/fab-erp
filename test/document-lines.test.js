@@ -60,17 +60,22 @@ test('an order line carries progress quantities and a purchase line uses the mat
   const orders = lines.orderLineRows({
     orders: [{
       id: 3, order_number: 'SO03930', customer_id: 2, status: 'confirmed', due_date: '2026-12-18', customer_po: 'PO-9', created_at: '2026-12-01',
-      lines: [{ id: 8, part_id: 5, part_number: 'AP1', part_name: 'Plate', quantity: 4, unit_price: 10, line_total: 40 }],
+      lines: [
+        { id: 8, part_id: 5, part_number: 'AP1', part_name: 'Plate', quantity: 4, unit_price: 10, line_total: 40 },
+        { id: 9, part_id: 5, part_number: 'AP1', part_name: 'Plate', quantity: 1, unit_price: 10, line_total: 10, due_date: '2026-12-22' },
+      ],
     }],
     customers: [{ id: 2, number: 'CN1', name: 'Acme' }],
     works_orders: [], delivery_dockets: [], invoices: [], quotes: [],
   });
-  assert.equal(orders.length, 1);
+  assert.equal(orders.length, 2);
+  assert.equal(orders[1].due_date, '2026-12-22');
   assert.equal(orders[0].id, 3);
   assert.equal(orders[0].part_number, 'AP1');
   assert.equal(orders[0].description, 'Plate');
   assert.equal(orders[0].released, 0);
   assert.equal(orders[0].invoiced, 0);
+  assert.equal(orders[0].due_date, '2026-12-18');
   assert.equal(orders[0].customer_id, 2);
   assert.equal(orders[0].customer_number, 'CN1');
   assert.equal(orders[0].customer_name, 'Acme');

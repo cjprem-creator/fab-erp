@@ -1196,13 +1196,30 @@ app.post('/api/quotes/:id/convert', authenticate, async (req, res) => {
     const quote = data.quotes.find(row => row.id === parseInt(req.params.id, 10));
     if (!quote) throw records.httpError(404, 'Quote not found');
     const orderNumber = await store.allocateOrderNumber(client);
-    const order = records.convertQuoteToOrder(data, quote, req.body || {}, orderNumber);
+    const order = records.convertQuoteToOrder(data, quote, orderBodyForUser(req, null), orderNumber);
     res.json(records.presentOrder(data, order));
   });
 });
 
 function presentOrder(data, order) {
   return fulfilment.decorateOrder(data, records.presentOrder(data, order));
+}
+
+function orderBodyForUser(req, existing) {
+  const body = Object.assign({}, req.body || {});
+  if (access.canSeePrices(req.user) || !Array.isArray(body.lines)) return body;
+  body.lines = body.lines.map((line, index) => {
+    const next = Object.assign({}, line);
+    delete next.unit_price;
+    delete next.line_total;
+    const previous = existing && (
+      (line && line.id && (existing.lines || []).find(row => Number(row.id) === Number(line.id)))
+      || (existing.lines || [])[index]
+    );
+    if (previous) next.unit_price = previous.unit_price;
+    return next;
+  });
+  return body;
 }
 
 app.get('/api/orders', authenticate, async (req, res) => {
@@ -1227,8 +1244,9 @@ app.get('/api/orders/:id', authenticate, async (req, res) => {
 
 app.post('/api/orders', authenticate, async (req, res) => {
   await withDb(res, async (data, client) => {
+    if (!access.canSeePrices(req.user)) throw records.httpError(403, 'You do not have access to that.');
     const orderNumber = await store.allocateOrderNumber(client);
-    const order = records.saveOrder(data, null, req.body || {}, orderNumber);
+    const order = records.saveOrder(data, null, orderBodyForUser(req, null), orderNumber);
     res.json(presentOrder(data, order));
   });
 });
@@ -1237,9 +1255,10 @@ app.delete('/api/orders/:id', authenticate, deleteBusinessRecord('order'));
 
 app.put('/api/orders/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
+    if (!access.canSeePrices(req.user)) throw records.httpError(403, 'You do not have access to that.');
     const existing = data.orders.find(row => row.id === parseInt(req.params.id, 10));
     if (!existing) throw records.httpError(404, 'Order not found');
-    const order = records.saveOrder(data, existing, req.body || {});
+    const order = records.saveOrder(data, existing, orderBodyForUser(req, existing), undefined);
     fulfilment.rollupOrder(data, order);
     res.json(presentOrder(data, order));
   });
@@ -1314,7 +1333,10 @@ function presentDocket(data, docket, includeSignature) {
   const customer = (data.customers || []).find(row => row.id === docket.customer_id);
   const lines = (docket.lines || []).map(line => {
     const item = order && (order.lines || []).find(row => row.id === line.order_item_id);
-    return Object.assign({}, line, { ordered_qty: item ? item.quantity : line.quantity });
+    return Object.assign({}, line, {
+      ordered_qty: item ? item.quantity : line.quantity,
+      due_date: item ? (item.due_date || (order && order.due_date) || '') : '',
+    });
   });
   const presented = records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
     order_number: order ? (order.order_number || '') : '',

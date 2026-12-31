@@ -27,7 +27,10 @@ test('works orders copy the BOM and routing and block extra quantity until confi
     () => fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 11 }] }),
     err => err.status === 400 && err.confirm === true
   );
-  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10, due_date: '2026-12-31' }] });
+  order.lines[0].due_date = '2026-12-20';
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  assert.equal(wo.due_date, '2026-12-20');
+  order.lines[0].due_date = null;
   wo.number = 'WO00001';
   assert.equal(wo.materials[0].quantity, 21);
   assert.equal(wo.materials[0].unit, 'kg');
