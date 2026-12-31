@@ -5484,8 +5484,18 @@ function flowLines() {
   return lines;
 }
 
+function orderHasUnsavedChanges() {
+  const section = document.getElementById('orders');
+  const editor = document.getElementById('order-editor');
+  return !!(section && editor && !section.classList.contains('hidden') && !editor.classList.contains('hidden') && formDirty);
+}
+
 async function openReleaseModal() {
   if (!state.order || !state.order.id) return;
+  if (orderHasUnsavedChanges()) {
+    status('Save your changes to the sales order first.', true);
+    return;
+  }
   state.order = await api('/orders/' + state.order.id);
   const order = state.order;
   if (orderFullyReleased(order)) {
@@ -5590,6 +5600,10 @@ function showDocketFinishPrompt(host, issues) {
 }
 
 async function openDocketModal() {
+  if (orderHasUnsavedChanges()) {
+    status('Save your changes to the sales order first.', true);
+    return;
+  }
   await ensureDeliveryTerms();
   if (!state.order || !state.order.id) return;
   state.order = await api('/orders/' + state.order.id);
@@ -5675,8 +5689,13 @@ function hideDocketFinishPrompt() {
   if (prompt) prompt.remove();
 }
 
+function creatingDocketFlow() {
+  const modal = document.getElementById('flow-modal');
+  return !!(state.flow && state.flow.kind === 'docket' && modal && !modal.classList.contains('hidden'));
+}
+
 function currentDocketDraftLines() {
-  if (state.flow && state.flow.kind === 'docket') return flowLines();
+  if (creatingDocketFlow()) return flowLines();
   const docket = state.docket;
   if (!docket) return [];
   return (docket.lines || []).map(line => {
@@ -5695,7 +5714,8 @@ async function markDocketWorksFinished() {
     status('Only a user who can edit works orders can mark them finished.', true);
     return;
   }
-  const orderId = (state.flow && state.flow.orderId) || (state.docket && state.docket.order_id);
+  const creating = creatingDocketFlow();
+  const orderId = creating ? state.flow.orderId : (state.docket && state.docket.order_id);
   if (!orderId) return;
   const lines = currentDocketDraftLines();
   try {
@@ -5703,13 +5723,13 @@ async function markDocketWorksFinished() {
       method: 'POST',
       body: JSON.stringify({
         order_id: orderId,
-        docket_id: state.docket && !(state.flow && state.flow.kind === 'docket') ? state.docket.id : undefined,
+        docket_id: creating ? undefined : state.docket.id,
         lines,
       }),
     });
     if (saved.order) state.order = saved.order;
     hideDocketFinishPrompt();
-    if (state.flow && state.flow.kind === 'docket') await submitFlow(false);
+    if (creating) await submitFlow(false);
     else await saveDocket();
   } catch (err) {
     status(err.message, true);
