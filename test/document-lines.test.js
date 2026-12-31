@@ -31,10 +31,12 @@ test('collated columns have no part number and line columns keep number and desc
     works_orders: [{ number: 'WO00021', status: 'finished' }, { number: 'WO00022', status: 'in_progress' }],
   }), 'WO00021, WO00022');
   assert.equal(orders.collated.some(column => column.key === 'works_orders'), false);
-  assert.deepEqual(orders.lines.slice(0, 7).map(column => column.label), ['SO number', 'Customer', 'Customer PO', 'AP number', 'Description', 'WO', 'Qty']);
+  assert.deepEqual(orders.lines.slice(0, 8).map(column => column.label), ['SO number', 'Customer', 'Customer PO', 'AP number', 'Description', 'WO', 'Qty', 'Production status']);
   assert.deepEqual(orders.lines.slice(-2).map(column => column.label), ['PO attached', 'QN']);
-  assert.deepEqual(orders.collated.slice(0, 7).map(column => column.label), ['SO number', 'Customer', 'Customer PO', 'Due date', 'Total lines', 'Total ex GST', 'Yet to invoice']);
+  assert.deepEqual(orders.collated.slice(0, 8).map(column => column.label), ['SO number', 'Customer', 'Customer PO', 'Due date', 'Production status', 'Total lines', 'Total ex GST', 'Yet to invoice']);
   assert.deepEqual(orders.collated.slice(-2).map(column => column.label), ['PO attached', 'QN']);
+  assert.equal(orders.lines.find(column => column.key === 'customer_name').kind, 'customer');
+  assert.equal(orders.collated.find(column => column.key === 'customer_name').kind, 'customer');
   assert.equal(orders.collated.find(column => column.key === 'due').value({ due_date: '2026-12-18' }), '2026-12-18');
   assert.equal(orders.collated.find(column => column.key === 'lines').value({ lines: [{}, {}] }), 2);
   assert.equal(orders.lines.find(column => column.key === 'customer_name').value({ customer_name: 'Acme' }), 'Acme');
