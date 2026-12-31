@@ -808,7 +808,8 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .login-box .password-field input { min-height: 48px; }
 
 
-  table#orders-table.list-table th.col-customer { width: 100% !important; max-width: none !important; }
+  table#orders-table.list-table th.col-customer { width: auto !important; max-width: none !important; }
+  table#orders-table.list-table.filters-open thead tr.filters th.col-customer { width: 100% !important; max-width: none !important; }
   table#orders-table.list-table td.col-customer { max-width: none !important; }
   table.list-table.filters-open thead tr.filters th input,
   table.list-table.filters-open thead tr.filters th select { width: 100%; max-width: 100%; }
