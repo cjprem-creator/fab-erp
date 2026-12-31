@@ -1,7 +1,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; }
 body { min-height: 100vh; display: flex; flex-direction: column; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #CFE5E0; color: #14302F; font-size: 16px; }
-.pickup-band { background: #0E3438; color: #F4FAF8; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 1rem 1.25rem; }
+.pickup-band { background: #0E3438; color: #F4FAF8; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 1rem 1.25rem; position: relative; }
 .pickup-band img { width: 48px; height: auto; }
 .wordmark { font-weight: 800; letter-spacing: 0.04em; margin: 0; color: #F4FAF8; }
 .wordmark .x { color: #FFCD00; }
@@ -31,7 +31,8 @@ button.secondary, .pickup-back { background: #F4FAF8; color: #14302F; border: 1p
 .thumb { position: relative; width: 72px; height: 72px; }
 .thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid #B5D1CB; display: block; }
 .thumb button { position: absolute; top: -8px; right: -8px; min-height: 28px; width: 28px; padding: 0; border-radius: 50%; background: #B3261E; color: #fff; font-size: 1rem; line-height: 1; }
-#pickup-confirm, #pickup-unlock-btn { width: 100%; background: #FFCD00; color: #0E3438; font-weight: 700; }
+#pickup-confirm, #pickup-signin-btn { width: 100%; background: #FFCD00; color: #0E3438; font-weight: 700; }
+.kiosk-logout { position: absolute; right: 0.8rem; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0.25rem 0.7rem; border: 1px solid #A9C8C1; border-radius: 8px; background: transparent; color: #F4FAF8; font-size: 0.9rem; }
 .sign-head { display: flex; align-items: center; gap: 0.75rem; margin: 0 0 0.55rem; }
 .sign-head h2 { margin: 0; }
 .pickup-back { width: auto; min-height: 40px; padding: 0.35rem 0.9rem; font-size: 1rem; margin: 0; }

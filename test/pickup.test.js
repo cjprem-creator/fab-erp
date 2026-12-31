@@ -105,5 +105,8 @@ test('pickup page is a standalone touch layout', () => {
   const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
   assert.equal(app.includes('Proof of delivery photo'), false);
   assert.match(js, /faberx-pickup-token/);
+  assert.match(html, /pickup-signin/);
+  assert.match(js, /\/api\/pickup\/signin/);
+  assert.equal(js.includes('pickup/unlock'), false);
   assert.equal(js.includes('admin123'), false);
 });

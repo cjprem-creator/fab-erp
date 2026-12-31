@@ -58,10 +58,11 @@ if (process.env.NODE_ENV !== 'test') {
   // Login is the brute-force target. The app itself fires several calls per screen,
   // so the general cap stays high enough that one person quoting all day is not locked out.
   app.use('/api/login', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
+  app.use('/api/clock/signin', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
+  app.use('/api/pickup/signin', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/me/password', rateLimit({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/', rateLimit({ windowMs: 15 * 60 * 1000, max: 5000 }));
 }
-app.use('/api/pickup/unlock', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 
 const dxfUpload = multer({
   storage: multer.memoryStorage(),
@@ -112,6 +113,7 @@ const authenticate = async (req, res, next) => {
     req.user.username = account.username;
     req.user.permissions = account.permissions && typeof account.permissions === 'object' ? account.permissions : null;
     req.user.access = access.publicAccess(req.user);
+    if (req.user.kiosk) return res.status(401).json({ error: 'Invalid token' });
     if (!access.allowed(req.user, req.method, req.originalUrl || req.path)) {
       return res.status(403).json({ error: 'You do not have access to that.' });
     }
@@ -323,18 +325,30 @@ async function withDb(res, fn) {
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body || {};
   const data = await store.loadState();
-  const user = (data.users || []).find(row => String(row.username || '').toLowerCase() === String(username || '').toLowerCase());
-  if (!user || user.active === false || !bcrypt.compareSync(password || '', user.password)) {
-    return res.status(401).json({ error: user && user.active === false ? 'This account is deactivated.' : 'Invalid credentials' });
-  }
-  user.last_login = new Date().toISOString();
-  await store.query('UPDATE users SET last_login = now() WHERE id = $1', [user.id]);
-  const token = jwt.sign({
-    id: user.id, username: user.username, role: user.role, full_name: user.full_name || '',
-    pwd: pwdStamp(user.password_changed_at), tv: Number(user.token_version) || 1,
-  }, JWT_SECRET, { expiresIn: '8h' });
-  res.json({ token, user: publicUser(user) });
+  const user = findLoginUser(data, username);
+  const failed = loginFailure(user, password);
+  if (failed) return res.status(failed.status).json({ error: failed.error });
+  await markLogin(user);
+  res.json({ token: issueSessionToken(user, null, '8h'), user: publicUser(user) });
 });
+
+async function kioskSignIn(req, res, kind) {
+  const { username, password } = req.body || {};
+  const data = await store.loadState();
+  const user = findLoginUser(data, username);
+  const failed = loginFailure(user, password);
+  if (failed) return res.status(failed.status).json({ error: failed.error });
+  if (!kioskRoleAllowed(user.role || 'admin', kind)) {
+    return res.status(403).json({ error: kind === 'clock' ? 'This account cannot sign in to the time clock.' : 'This account cannot sign in to pickup.' });
+  }
+  await markLogin(user);
+  const body = { token: issueSessionToken(user, { kiosk: kind }), user: publicUser(user) };
+  if (kind === 'pickup') body.drive_connected = !!(data.google_drive && data.google_drive.refresh_token_enc);
+  res.json(body);
+}
+
+app.post('/api/clock/signin', (req, res) => kioskSignIn(req, res, 'clock').catch(err => sendError(res, err)));
+app.post('/api/pickup/signin', (req, res) => kioskSignIn(req, res, 'pickup').catch(err => sendError(res, err)));
 
 function publicUser(user) {
   return {
@@ -366,8 +380,50 @@ function guardLastAdmin(data, user, body) {
 
 function normalRole(value) {
   const role = String(value || '').toLowerCase();
-  if (role !== 'admin' && role !== 'office' && role !== 'workshop') throw records.httpError(400, 'Choose Admin, Office or Workshop.');
+  if (role !== 'admin' && role !== 'office' && role !== 'workshop' && role !== 'clock' && role !== 'pickup') {
+    throw records.httpError(400, 'Choose Admin, Office, Workshop, Clock or Pickup.');
+  }
   return role;
+}
+
+function findLoginUser(data, username) {
+  return (data.users || []).find(row => String(row.username || '').toLowerCase() === String(username || '').toLowerCase());
+}
+
+function loginFailure(user, password) {
+  if (!user || user.active === false || !bcrypt.compareSync(password || '', user.password)) {
+    return { status: 401, error: user && user.active === false ? 'This account is deactivated.' : 'Invalid credentials' };
+  }
+  return null;
+}
+
+function issueSessionToken(user, extra, expiresIn) {
+  const payload = {
+    id: user.id, username: user.username, role: user.role, full_name: user.full_name || '',
+    pwd: pwdStamp(user.password_changed_at), tv: Number(user.token_version) || 1,
+  };
+  if (extra) Object.assign(payload, extra);
+  return expiresIn ? jwt.sign(payload, JWT_SECRET, { expiresIn }) : jwt.sign(payload, JWT_SECRET);
+}
+
+async function markLogin(user) {
+  user.last_login = new Date().toISOString();
+  await store.query('UPDATE users SET last_login = now() WHERE id = $1', [user.id]);
+}
+
+async function loadAccount(id) {
+  const found = await store.query('SELECT role, active, password_changed_at, token_version, full_name, username, permissions FROM users WHERE id = $1', [id]);
+  return found.rows[0] || null;
+}
+
+function accountRevoked(account, payload) {
+  if (!account || account.active === false || pwdStamp(account.password_changed_at) !== pwdStamp(payload.pwd)) return true;
+  if (payload.tv != null && Number(payload.tv) !== Number(account.token_version || 1)) return true;
+  return false;
+}
+
+function kioskRoleAllowed(role, kind) {
+  return role === 'admin' || role === kind;
 }
 
 app.get('/api/dashboard', authenticate, async (req, res) => {
@@ -476,9 +532,10 @@ app.put('/api/users/:id', authenticate, async (req, res) => {
     if (body.active != null) user.active = body.active !== false;
     if (Object.prototype.hasOwnProperty.call(body, 'permissions') || body.reset_permissions) {
       user.permissions = body.reset_permissions ? null : access.storedPermissions(user.role, body.permissions);
-    } else if (user.role === 'admin') {
+    } else if (user.role === 'admin' || access.isKioskRole(user.role)) {
       user.permissions = null;
     }
+    if (access.isKioskRole(user.role)) user.permissions = null;
     if (body.password) {
       const password = String(body.password);
       if (password.length < 10) throw records.httpError(400, 'Password must be at least 10 characters.');
@@ -1298,8 +1355,12 @@ async function withAttendance(res, fn) {
   });
 }
 
+function clockSessionToken(req) {
+  return req.headers['x-clock-session'] || '';
+}
+
 function clockEmployee(req) {
-  const token = req.headers.authorization?.split(' ')[1];
+  const token = clockSessionToken(req);
   if (!token) throw records.httpError(401, 'Enter your PIN again');
   let payload;
   try { payload = jwt.verify(token, JWT_SECRET); } catch { throw records.httpError(401, 'Enter your PIN again'); }
@@ -1320,7 +1381,7 @@ function issueClockSession(employeeId) {
 }
 
 function closeClockSession(req) {
-  const token = req.headers.authorization?.split(' ')[1];
+  const token = clockSessionToken(req);
   if (!token) return;
   try {
     const payload = jwt.verify(token, JWT_SECRET);
@@ -1363,22 +1424,38 @@ function bearerToken(req) {
   return req.headers.authorization?.split(' ')[1] || '';
 }
 
-async function authenticatePickup(req, res, next) {
-  const token = bearerToken(req);
-  if (!token) return res.status(401).json({ error: 'This iPad is not unlocked' });
-  try {
-    const hash = pickup.hashToken(token);
-    let device = null;
-    await store.withRead(async data => {
-      device = (data.pickup_devices || []).find(row => row.token_hash === hash && !row.revoked_at) || null;
-    });
-    if (!device) return res.status(401).json({ error: 'This iPad is not unlocked' });
-    req.pickupDevice = device;
-    next();
-  } catch (err) {
-    res.status(401).json({ error: 'This iPad is not unlocked' });
-  }
+function authenticateKiosk(kind) {
+  return async (req, res, next) => {
+    const token = bearerToken(req);
+    if (!token) return res.status(401).json({ error: 'Sign in to continue' });
+    let payload;
+    try {
+      payload = jwt.verify(token, JWT_SECRET);
+    } catch {
+      return res.status(401).json({ error: 'Sign in to continue' });
+    }
+    if (!payload || payload.kiosk !== kind) return res.status(401).json({ error: 'Sign in to continue' });
+    try {
+      const account = await loadAccount(payload.id);
+      if (accountRevoked(account, payload)) return res.status(401).json({ error: 'Sign in to continue' });
+      const role = account.role || 'admin';
+      if (!kioskRoleAllowed(role, kind)) return res.status(403).json({ error: 'You do not have access to that.' });
+      req.user = {
+        id: payload.id,
+        username: account.username,
+        role,
+        full_name: account.full_name || '',
+        kiosk: kind,
+      };
+      next();
+    } catch {
+      res.status(401).json({ error: 'Sign in to continue' });
+    }
+  };
 }
+
+const authenticateClock = authenticateKiosk('clock');
+const authenticatePickup = authenticateKiosk('pickup');
 
 function presentInvoice(data, invoice) {
   const order = (data.orders || []).find(row => row.id === invoice.order_id);
@@ -2427,7 +2504,7 @@ app.get('/api/admin/backup', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-app.get('/api/clock/employees', async (req, res) => {
+app.get('/api/clock/employees', authenticateClock, async (req, res) => {
   try {
     await withAttendance(res, async data => {
       res.json((data.employees || []).filter(row => row.active !== false).map(attendance.publicEmployee));
@@ -2435,7 +2512,7 @@ app.get('/api/clock/employees', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/clock/login', async (req, res) => {
+app.post('/api/clock/login', authenticateClock, async (req, res) => {
   try {
     const employeeId = Number(req.body && req.body.employee_id);
     const ip = req.ip || '';
@@ -2452,7 +2529,7 @@ app.post('/api/clock/login', async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-app.post('/api/clock/action', async (req, res) => {
+app.post('/api/clock/action', authenticateClock, async (req, res) => {
   try {
     const session = clockEmployee(req);
     await withAttendance(res, async data => {
@@ -2642,38 +2719,10 @@ app.delete('/api/attendance/holidays/:id', authenticate, async (req, res) => {
   });
 });
 
-app.post('/api/pickup/unlock', async (req, res) => {
-  const { username, password, label } = req.body || {};
-  try {
-    const data = await store.loadState();
-    const user = (data.users || []).find(row => String(row.username || '').toLowerCase() === String(username || '').toLowerCase());
-    if (!user || user.active === false || !bcrypt.compareSync(password || '', user.password)) {
-      return res.status(401).json({ error: 'Invalid credentials' });
-    }
-    if ((user.role || 'admin') !== 'admin') return res.status(403).json({ error: 'Admin only' });
-    const token = pickup.newDeviceToken();
-    await store.withData(async next => {
-      next.pickup_devices = next.pickup_devices || [];
-      next.pickup_devices.push({
-        id: records.nextId(next.pickup_devices),
-        token_hash: pickup.hashToken(token),
-        label: String(label || 'iPad').trim() || 'iPad',
-        created_at: new Date().toISOString(),
-        last_used_at: new Date().toISOString(),
-        revoked_at: '',
-        created_by: user.id,
-      });
-    });
-    res.json({ token, drive_connected: !!(data.google_drive && data.google_drive.refresh_token_enc) });
-  } catch (err) {
-    sendError(res, err);
-  }
-});
-
 app.get('/api/pickup/status', authenticatePickup, async (req, res) => {
   await withDb(res, async data => {
     res.json({
-      unlocked: true,
+      signed_in: true,
       drive_connected: !!(data.google_drive && data.google_drive.refresh_token_enc),
     });
   });
@@ -2751,28 +2800,11 @@ app.post('/api/pickup/dockets/:id/sign', authenticatePickup, async (req, res) =>
     docket.signature_png = signature;
     docket.signed_at = new Date().toISOString();
     docket.status = 'delivered';
-    if (req.pickupDevice && req.pickupDevice.created_by) data._actor = req.pickupDevice.created_by;
-    const device = (data.pickup_devices || []).find(row => row.id === req.pickupDevice.id);
-    if (device) device.last_used_at = new Date().toISOString();
+    if (req.user && req.user.id) data._actor = req.user.id;
     const order = (data.orders || []).find(row => row.id === docket.order_id);
     if (order) fulfilment.rollupOrder(data, order);
     fulfilment.refreshInvoiceDeliveryDates(data, docket.order_id);
     res.json({ ok: true, number: docket.number, signed_at: docket.signed_at });
-  });
-});
-
-app.get('/api/pickup/devices', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    res.json((data.pickup_devices || []).map(pickup.publicDevice));
-  });
-});
-
-app.post('/api/pickup/devices/:id/revoke', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    const device = (data.pickup_devices || []).find(row => row.id === Number(req.params.id));
-    if (!device) throw records.httpError(404, 'Pickup device not found');
-    device.revoked_at = new Date().toISOString();
-    res.json(pickup.publicDevice(device));
   });
 });
 

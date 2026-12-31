@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font-family: Inter, "Segoe UI", system-ui, sans-serif; background: #CFE5E0; color: #14302F; font-size: 14px; }
-.clock-band { background: #0E3438; color: #F4FAF8; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 1rem 1.25rem; }
+.clock-band { background: #0E3438; color: #F4FAF8; display: flex; align-items: center; justify-content: center; gap: 0.7rem; padding: 1rem 1.25rem; position: relative; }
 .clock-band img { width: 48px; height: auto; }
 .wordmark { font-weight: 800; letter-spacing: 0.04em; margin: 0; color: #F4FAF8; }
 .wordmark .x { color: #FFCD00; }
@@ -23,4 +23,8 @@ button, select, input { font: inherit; }
 .clock-job label { display: grid; gap: 0.35rem; }
 .clock-job select, .clock-job input { min-height: 52px; font-size: 1.15rem; padding: 0.4rem; border: 1px solid #B5D1CB; border-radius: 8px; }
 .clock-back { width: 100%; margin-top: 1rem; background: #F4FAF8; color: #14302F; border: 1px solid #A9C8C1; }
+#clock-signin label { display: grid; gap: 0.35rem; margin: 0 0 0.85rem; font-weight: 600; }
+#clock-signin input { min-height: 52px; font-size: 1.15rem; padding: 0.45rem 0.7rem; border: 1px solid #B5D1CB; border-radius: 10px; }
+#clock-signin-btn { width: 100%; min-height: 64px; border: 0; border-radius: 12px; background: #FFCD00; color: #0E3438; font-weight: 700; font-size: 1.2rem; }
+.kiosk-logout { position: absolute; right: 0.8rem; top: 50%; transform: translateY(-50%); min-height: 36px; padding: 0.25rem 0.7rem; border: 1px solid #A9C8C1; border-radius: 8px; background: transparent; color: #F4FAF8; font-size: 0.9rem; }
 .app-footer { margin-top: auto; padding: 1rem 0 1.1rem; color: #4F6B6A; font-size: 0.75rem; text-align: center; }

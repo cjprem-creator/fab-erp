@@ -1,19 +1,25 @@
 (function () {
+  const TOKEN_KEY = 'faberx-clock-token';
   const names = document.getElementById('clock-names');
   const pinBox = document.getElementById('clock-pin');
   const actions = document.getElementById('clock-actions');
+  const signin = document.getElementById('clock-signin');
+  const logoutBtn = document.getElementById('clock-logout');
   const error = document.getElementById('clock-error');
   const nowLabel = document.getElementById('clock-now');
   let employee = null;
   let pin = '';
+  let kioskToken = localStorage.getItem(TOKEN_KEY) || '';
   let token = '';
   let status = null;
   let pinBusy = false;
 
   function show(which) {
+    signin.classList.toggle('hidden', which !== 'signin');
     names.classList.toggle('hidden', which !== 'names');
     pinBox.classList.toggle('hidden', which !== 'pin');
     actions.classList.toggle('hidden', which !== 'actions');
+    logoutBtn.classList.toggle('hidden', which === 'signin');
   }
 
   function setError(message) {
@@ -28,8 +34,29 @@
     }).format(new Date());
   }
 
+  function signOut() {
+    kioskToken = '';
+    token = '';
+    employee = null;
+    pin = '';
+    localStorage.removeItem(TOKEN_KEY);
+    names.innerHTML = '';
+    document.getElementById('clock-user').value = '';
+    document.getElementById('clock-pass').value = '';
+    setError('');
+    show('signin');
+  }
+
+  function authHeaders(extra) {
+    return Object.assign({ Authorization: 'Bearer ' + kioskToken }, extra || {});
+  }
+
   async function loadNames() {
-    const res = await fetch('/api/clock/employees');
+    const res = await fetch('/api/clock/employees', { headers: authHeaders() });
+    if (res.status === 401 || res.status === 403) {
+      signOut();
+      return;
+    }
     const rows = await res.json();
     names.innerHTML = '<div class="name-grid">' + (rows || []).map(row =>
       '<button type="button" data-id="' + row.id + '">' + escapeHtml(row.name) + '</button>'
@@ -100,12 +127,16 @@
     try {
       const res = await fetch('/api/clock/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ employee_id: employee.id, pin }),
       });
       const data = await res.json();
       pin = '';
       renderPin();
+      if (res.status === 401 && data.error === 'Sign in to continue') {
+        signOut();
+        return;
+      }
       if (!res.ok) {
         setError(data.error || 'PIN is not correct');
         return;
@@ -128,12 +159,16 @@
     if (action === 'finish') body.finished_qty = document.getElementById('clock-qty').value;
     const res = await fetch('/api/clock/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      headers: authHeaders({ 'Content-Type': 'application/json', 'X-Clock-Session': token }),
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     token = '';
     status = null;
+    if (res.status === 401 && data.error === 'Sign in to continue') {
+      signOut();
+      return;
+    }
     if (!res.ok) setError(data.error || 'Could not save that');
     employee = null;
     await loadNames();
@@ -164,6 +199,28 @@
   });
 
   document.getElementById('clock-cancel').addEventListener('click', goBack);
+  logoutBtn.addEventListener('click', signOut);
+
+  document.getElementById('clock-signin-btn').addEventListener('click', async () => {
+    setError('');
+    try {
+      const res = await fetch('/api/clock/signin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('clock-user').value,
+          password: document.getElementById('clock-pass').value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not sign in');
+      kioskToken = data.token;
+      localStorage.setItem(TOKEN_KEY, kioskToken);
+      document.getElementById('clock-pass').value = '';
+      document.getElementById('clock-user').value = '';
+      await loadNames();
+    } catch (err) { setError(err.message); }
+  });
 
   document.addEventListener('keydown', event => {
     if (!pinVisible()) return;
@@ -202,5 +259,6 @@
 
   tick();
   setInterval(tick, 30000);
-  loadNames().catch(() => setError('Could not load names'));
+  if (kioskToken) loadNames().catch(() => setError('Could not load names'));
+  else show('signin');
 })();

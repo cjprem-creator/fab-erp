@@ -14,6 +14,8 @@ On Render, set `DATABASE_URL` to the Postgres **internal** connection string. SS
 
 `npm start` (`node server.js`) creates the schema on startup and seeds the AP04655 example only when the database has no parts, customers, stock, quotes or orders. The admin user is `admin` / `admin123` until you change it. Build and start commands stay `npm install` and `node server.js`.
 
+Create a Clock user and a Pickup user in Settings > Users. The shop-floor iPad signs in at `/clock` with the Clock user, then employees clock in and out with their PINs. The pickup iPad signs in at `/pickup` with the Pickup user. Those sessions stay on the device until Log out, a password change, or the user is deactivated.
+
 ### Local Postgres with Docker
 
 ```bash

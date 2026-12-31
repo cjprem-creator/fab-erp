@@ -41,7 +41,7 @@ function registeredApiRoutes() {
   const pattern = /app\.(get|post|put|delete|patch)\('(\/api\/[^']+)'([^)]*)\)/g;
   let match;
   while ((match = pattern.exec(src))) {
-    if (!match[3].includes('authenticate') || match[3].includes('authenticatePickup')) continue;
+    if (!match[3].includes('authenticate') || match[3].includes('authenticatePickup') || match[3].includes('authenticateClock')) continue;
     routes.push({
       method: match[1].toUpperCase(),
       path: match[2].replace(/:[A-Za-z]+/g, '1'),

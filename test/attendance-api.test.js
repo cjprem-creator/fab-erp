@@ -14,13 +14,15 @@ const attendance = require('../lib/attendance');
 let base;
 let server;
 let token;
+let clockToken;
 
-async function api(method, urlPath, body, auth) {
+async function api(method, urlPath, body, auth, extraHeaders) {
   const res = await fetch(base + urlPath, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(auth ? { Authorization: 'Bearer ' + auth } : auth === false ? {} : { Authorization: 'Bearer ' + token }),
+      ...(extraHeaders || {}),
     },
     body: body == null ? undefined : JSON.stringify(body),
   });
@@ -44,6 +46,9 @@ test.before(async () => {
   const login = await api('POST', '/api/login', { username: 'admin', password: 'admin123' }, false);
   assert.equal(login.status, 200);
   token = login.data.token;
+  const clock = await api('POST', '/api/clock/signin', { username: 'admin', password: 'admin123' }, false);
+  assert.equal(clock.status, 200, JSON.stringify(clock.data));
+  clockToken = clock.data.token;
 });
 
 test.after(async () => {
@@ -57,22 +62,24 @@ test('PIN attempts are rate limited and a lazy board read applies auto clock-out
   const created = await api('POST', '/api/employees', { name: 'Sam', pin: '4321', active: true });
   assert.equal(created.status, 200, JSON.stringify(created.data));
   assert.equal(created.data.pin_hash, undefined);
-  const listed = await api('GET', '/api/clock/employees', null, false);
+  const hidden = await api('GET', '/api/clock/employees', null, false);
+  assert.equal(hidden.status, 401);
+  const listed = await api('GET', '/api/clock/employees', null, clockToken);
   assert.equal(listed.status, 200);
   assert.equal(listed.data.some(row => row.pin_hash), false);
 
   for (let i = 0; i < 5; i += 1) {
-    const bad = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '0000' }, false);
+    const bad = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '0000' }, clockToken);
     assert.equal(bad.status, 401);
   }
-  const blocked = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '4321' }, false);
+  const blocked = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '4321' }, clockToken);
   assert.equal(blocked.status, 429);
 
   attendance.resetPinFailures();
   process.env.ATTENDANCE_NOW = attendance.melbourneInstant('2026-12-30', '08:00').toISOString();
-  const login = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '4321' }, false);
+  const login = await api('POST', '/api/clock/login', { employee_id: created.data.id, pin: '4321' }, clockToken);
   assert.equal(login.status, 200, JSON.stringify(login.data));
-  const clocked = await api('POST', '/api/clock/action', { action: 'in' }, login.data.token);
+  const clocked = await api('POST', '/api/clock/action', { action: 'in' }, clockToken, { 'X-Clock-Session': login.data.token });
   assert.equal(clocked.status, 200, JSON.stringify(clocked.data));
 
   process.env.ATTENDANCE_NOW = attendance.melbourneInstant('2026-12-30', '17:00').toISOString();

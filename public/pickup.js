@@ -7,9 +7,18 @@
   const okEl = $('pickup-ok');
 
   function show(id) {
-    ['pickup-unlock', 'pickup-list', 'pickup-sign'].forEach(name => $(name).classList.toggle('hidden', name !== id));
+    ['pickup-signin', 'pickup-list', 'pickup-sign'].forEach(name => $(name).classList.toggle('hidden', name !== id));
     document.body.classList.toggle('signing', id === 'pickup-sign');
     document.body.classList.remove('drawing');
+    $('pickup-logout').classList.toggle('hidden', id === 'pickup-signin');
+  }
+
+  function signOut() {
+    state.token = '';
+    localStorage.removeItem(TOKEN_KEY);
+    $('pickup-user').value = '';
+    $('pickup-pass').value = '';
+    show('pickup-signin');
   }
 
   function setError(message) {
@@ -28,11 +37,7 @@
     if (state.token) headers.Authorization = 'Bearer ' + state.token;
     const res = await fetch(path, Object.assign({}, opts, { headers }));
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      state.token = '';
-      localStorage.removeItem(TOKEN_KEY);
-      show('pickup-unlock');
-    }
+    if (res.status === 401) signOut();
     if (!res.ok) {
       const err = new Error(data.error || 'Request failed');
       err.retry = !!data.retry;
@@ -197,16 +202,16 @@
     }
   }
 
-  $('pickup-unlock-btn').addEventListener('click', async () => {
+  $('pickup-signin-btn').addEventListener('click', async () => {
     setError('');
     try {
-      const data = await fetch('/api/pickup/unlock', {
+      const data = await fetch('/api/pickup/signin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: $('pickup-user').value, password: $('pickup-pass').value, label: 'iPad' }),
+        body: JSON.stringify({ username: $('pickup-user').value, password: $('pickup-pass').value }),
       }).then(async res => {
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || 'Could not unlock');
+        if (!res.ok) throw new Error(body.error || 'Could not sign in');
         return body;
       });
       state.token = data.token;
@@ -216,6 +221,7 @@
       await loadList();
     } catch (err) { setError(err.message); }
   });
+  $('pickup-logout').addEventListener('click', signOut);
 
   $('pickup-search').addEventListener('input', renderList);
   $('pickup-cards').addEventListener('click', event => {
@@ -250,5 +256,5 @@
   window.addEventListener('resize', () => { if (!$('pickup-sign').classList.contains('hidden')) sizeCanvas(); });
 
   if (state.token) loadList().catch(err => setError(err.message));
-  else show('pickup-unlock');
+  else show('pickup-signin');
 })();

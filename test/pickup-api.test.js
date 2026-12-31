@@ -113,29 +113,32 @@ test.after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-test('pickup unlock is admin only and the device token cannot open the rest of the app', async () => {
-  const denied = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'wrong' });
+async function pickupSignIn(username, password) {
+  return api('POST', '/api/pickup/signin', { username: username || 'admin', password: password || 'admin123' });
+}
+
+test('pickup sign-in is limited to Pickup users and admins, and the token cannot open the rest of the app', async () => {
+  const denied = await pickupSignIn('admin', 'wrong');
   assert.equal(denied.status, 401);
-  const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Front desk' });
-  assert.equal(unlocked.status, 200, JSON.stringify(unlocked.data));
-  assert.ok(unlocked.data.token);
-  assert.equal(unlocked.data.token.includes('.'), false);
-  const orders = await api('GET', '/api/orders', null, unlocked.data.token);
+  const signed = await pickupSignIn();
+  assert.equal(signed.status, 200, JSON.stringify(signed.data));
+  assert.ok(signed.data.token);
+  const orders = await api('GET', '/api/orders', null, signed.data.token);
   assert.equal(orders.status, 401);
-  const listed = await api('GET', '/api/pickup/dockets', null, unlocked.data.token);
+  const listed = await api('GET', '/api/pickup/dockets', null, signed.data.token);
   assert.equal(listed.status, 200);
+  const unlock = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Front desk' });
+  assert.equal(unlock.status, 404);
   const devices = await api('GET', '/api/pickup/devices', null, adminToken);
-  assert.equal(devices.status, 200);
-  assert.equal(devices.data.some(row => row.label === 'Front desk' && row.active), true);
-  assert.equal(JSON.stringify(devices.data).includes(unlocked.data.token), false);
+  assert.equal(devices.status, 404);
 });
 
 test('signing a docket stores the signature, marks it delivered, and locks it', async () => {
   const docket = await makeDocket();
   const staffed = await api('PUT', '/api/delivery-dockets/' + docket.id, { delivered_by: 'Sam Staff' }, adminToken);
   assert.equal(staffed.status, 200, JSON.stringify(staffed.data));
-  const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Bay iPad' });
-  const token = unlocked.data.token;
+  const session = await pickupSignIn();
+  const token = session.data.token;
   const waiting = await api('GET', '/api/pickup/dockets', null, token);
   assert.equal(waiting.data.some(row => row.id === docket.id), true);
   assert.equal(Object.hasOwn(waiting.data[0], 'signature_png'), false);
@@ -184,8 +187,8 @@ test('the Google Drive callback rejects a missing or wrong state', async () => {
 
 test('pickup photos upload once per name and stay off the docket record', async () => {
   const docket = await makeDocket();
-  const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Photo iPad' });
-  const token = unlocked.data.token;
+  const session = await pickupSignIn();
+  const token = session.data.token;
   const files = [];
   let uploads = 0;
   setDriveIo({
@@ -244,12 +247,10 @@ test('pickup photos upload once per name and stay off the docket record', async 
   setDriveIo();
 });
 
-test('a revoked pickup device cannot list dockets', async () => {
-  const unlocked = await api('POST', '/api/pickup/unlock', { username: 'admin', password: 'admin123', label: 'Spare' });
-  const devices = await api('GET', '/api/pickup/devices', null, adminToken);
-  const spare = devices.data.find(row => row.label === 'Spare' && row.active);
-  const revoked = await api('POST', '/api/pickup/devices/' + spare.id + '/revoke', {}, adminToken);
-  assert.equal(revoked.status, 200);
-  const listed = await api('GET', '/api/pickup/dockets', null, unlocked.data.token);
+test('an old pickup device token cannot list dockets', async () => {
+  const listed = await api('GET', '/api/pickup/dockets', null, 'a'.repeat(64));
   assert.equal(listed.status, 401);
+  const hidden = await api('GET', '/api/pickup/dockets');
+  assert.equal(hidden.status, 401);
+  assert.equal(Array.isArray(hidden.data), false);
 });

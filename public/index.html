@@ -24,6 +24,18 @@
     </form>
     <p class="app-footer">Developed by ADPOLI Melbourne</p>
   </div>
+  <div id="kiosk-block" class="login-container hidden">
+    <div class="login-box">
+      <div class="login-brand">
+        <img src="/img/aston-logo-light.png" alt="Aston Precision">
+        <h1 class="wordmark">FABER-<span class="x">X</span></h1>
+      </div>
+      <p id="kiosk-block-message"></p>
+      <p><a id="kiosk-block-link" href="/clock">Open the time clock</a></p>
+      <button type="button" class="btn-secondary" id="kiosk-block-logout">Log out</button>
+    </div>
+    <p class="app-footer">Developed by ADPOLI Melbourne</p>
+  </div>
   <div id="app" class="hidden">
     <header class="app-header">
       <div class="top-bar">
@@ -404,7 +416,7 @@
       </section>
       <section id="pickup" class="section hidden">
         <h1>Pickup</h1>
-        <p class="hint">Unlock an iPad at <a href="/pickup">/pickup</a>. Collectors sign there. Admin credentials are not kept on the device.</p>
+        <p class="hint">Sign in a Pickup user at <a href="/pickup">/pickup</a>. Collectors sign there. Create Clock and Pickup users in Users.</p>
         <div class="form-box">
           <h2>Google Drive</h2>
           <p class="hint">Connect Google Drive once so pickup photos can be stored in the Proof of Delivery folder. The photo button stays hidden until Drive is connected.</p>
@@ -415,8 +427,6 @@
             <button type="button" class="btn-primary" onclick="connectGoogleDrive()">Connect Google Drive</button>
           </div>
         </div>
-        <h2>Unlocked devices</h2>
-        <div id="pickup-devices"></div>
       </section>
       <section id="attendance" class="section hidden">
         <h1>Time &amp; attendance</h1>
@@ -515,6 +525,8 @@
                 <option value="office">Office</option>
                 <option value="workshop">Workshop</option>
                 <option value="admin">Admin</option>
+                <option value="clock">Clock</option>
+                <option value="pickup">Pickup</option>
               </select>
             </label>
             <label class="field"><span>Active</span><input id="user-active" type="checkbox" checked></label>

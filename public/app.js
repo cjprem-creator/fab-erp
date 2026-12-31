@@ -154,11 +154,12 @@ async function login() {
     token = data.token;
     sessionUser = data.user || null;
     localStorage.setItem('token', token);
+    document.getElementById('login-error').textContent = '';
+    clearLoginFields();
+    if (showKioskBlock(sessionUser)) return;
     applyRoleNav();
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
-    document.getElementById('login-error').textContent = '';
-    clearLoginFields();
     await reloadRefs();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     await applyRoute();
@@ -249,7 +250,35 @@ let sessionUser = null;
 let accessCatalog = null;
 
 function roleLabel(role) {
-  return { admin: 'Admin', office: 'Office', workshop: 'Workshop' }[role] || role || '';
+  return { admin: 'Admin', office: 'Office', workshop: 'Workshop', clock: 'Clock', pickup: 'Pickup' }[role] || role || '';
+}
+
+function isKioskRole(role) {
+  return role === 'clock' || role === 'pickup';
+}
+
+function showKioskBlock(user) {
+  const role = user && user.role;
+  if (!isKioskRole(role)) return false;
+  const loginScreen = document.getElementById('login-screen');
+  const appRoot = document.getElementById('app');
+  const block = document.getElementById('kiosk-block');
+  if (loginScreen) loginScreen.classList.add('hidden');
+  if (appRoot) appRoot.classList.add('hidden');
+  if (block) block.classList.remove('hidden');
+  const clock = role === 'clock';
+  const message = document.getElementById('kiosk-block-message');
+  const link = document.getElementById('kiosk-block-link');
+  if (message) {
+    message.textContent = clock
+      ? 'This account is for the time clock. It cannot open the main Faber-X app.'
+      : 'This account is for pickup signing. It cannot open the main Faber-X app.';
+  }
+  if (link) {
+    link.href = clock ? '/clock' : '/pickup';
+    link.textContent = clock ? 'Open the time clock' : 'Open pickup signing';
+  }
+  return true;
 }
 
 function currentAccess() {
@@ -363,6 +392,8 @@ function logout() {
   if (who) who.textContent = '';
   clearLoginFields();
   document.getElementById('app').classList.add('hidden');
+  const kioskBlock = document.getElementById('kiosk-block');
+  if (kioskBlock) kioskBlock.classList.add('hidden');
   document.getElementById('login-screen').classList.remove('hidden');
 }
 
@@ -897,6 +928,7 @@ async function applyRoute() {
   try {
     const me = await api('/me');
     sessionUser = me.user;
+    if (showKioskBlock(sessionUser)) return;
     applyRoleNav();
   } catch (err) { return; }
   captureScroll();
@@ -904,6 +936,7 @@ async function applyRoute() {
   if (routeHash && routeHash !== hash) markClean();
   routeHash = hash;
   syncNewDraftKeep(hash);
+  if (showKioskBlock(sessionUser)) return;
   if (hash === '#quote/new') return canEdit('quotes') ? openNewQuote() : showSection(sectionAllowed('quotes') ? 'quotes' : 'dashboard');
   if (hash === '#order/new') {
     if (!canEdit('orders')) return showSection('orders');
@@ -3452,7 +3485,6 @@ async function onClick(event) {
       return openDocketModal();
     }
     if (action === 'save-docket') { await saveDocket(); return; }
-    if (action === 'revoke-pickup') return revokePickupDevice(button.dataset.id);
     if (action === 'invoice-docket') return openInvoiceModal({ kind: 'invoice', orderId: state.docket && state.docket.order_id, docketId: state.docket && state.docket.id });
     if (action === 'save-invoice') { await saveInvoice(); return; }
     if (action === 'send-xero') { await sendInvoiceToXero(); return; }
@@ -6547,17 +6579,13 @@ function fillXeroSelect(id, rows, value, valueKey, labelKey) {
 
 async function loadPickupSettings() {
   try {
-    const [drive, devices] = await Promise.all([api('/google-drive'), api('/pickup/devices')]);
+    const drive = await api('/google-drive');
     const status = document.getElementById('drive-status');
     const redirect = document.getElementById('drive-redirect');
     const message = document.getElementById('drive-message');
     if (status) status.textContent = drive.connected ? ('Connected. Folder: ' + (drive.folder_url || drive.folder_name)) : (drive.configured ? 'Google Drive is not connected.' : 'Set GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET, then connect.');
     if (redirect) redirect.textContent = 'Redirect URI: ' + (drive.redirect_uri || '') + '. Scope: ' + (drive.scope || '');
     if (message) message.textContent = drive.last_error || '';
-    const root = document.getElementById('pickup-devices');
-    if (root) {
-      root.innerHTML = (devices || []).length ? `<table class="dense"><thead><tr><th>Device</th><th>Unlocked</th><th>Last used</th><th></th></tr></thead><tbody>${devices.map(device => `<tr><td>${esc(device.label || 'iPad')}</td><td>${esc(device.created_at || '')}</td><td>${esc(device.last_used_at || '')}</td><td>${device.active ? `<button type="button" class="btn-small btn-danger" data-action="revoke-pickup" data-id="${device.id}">Revoke</button>` : 'Revoked'}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">No iPads have been unlocked yet.</p>';
-    }
   } catch (err) { status(err.message, true); }
 }
 
@@ -6565,14 +6593,6 @@ async function connectGoogleDrive() {
   try {
     const started = await api('/google-drive/connect', { method: 'POST', body: '{}' });
     if (started.url) location.href = started.url;
-  } catch (err) { status(err.message, true); }
-}
-
-async function revokePickupDevice(id) {
-  try {
-    await api('/pickup/devices/' + id + '/revoke', { method: 'POST', body: '{}' });
-    loadPickupSettings();
-    status('Pickup device revoked');
   } catch (err) { status(err.message, true); }
 }
 
@@ -6702,6 +6722,10 @@ function renderUserPermissions() {
   const role = document.getElementById('user-role').value;
   if (role === 'admin') {
     host.innerHTML = '<p class="hint">Admins always have full access. Users management stays admin-only.</p>';
+    return;
+  }
+  if (isKioskRole(role)) {
+    host.innerHTML = '<p class="hint">' + (role === 'clock' ? 'Clock users can only sign in at /clock.' : 'Pickup users can only sign in at /pickup.') + '</p>';
     return;
   }
   if (!userPermDraft) userPermDraft = emptyPermDraft(role);
@@ -6868,7 +6892,7 @@ async function saveUser() {
     role: document.getElementById('user-role').value,
     active: document.getElementById('user-active').checked,
   };
-  if (body.role === 'admin' || userPermReset || permDraftMatchesRole(body.role)) body.permissions = null;
+  if (body.role === 'admin' || isKioskRole(body.role) || userPermReset || permDraftMatchesRole(body.role)) body.permissions = null;
   else body.permissions = userPermDraft;
   if (userPermReset) body.reset_permissions = true;
   const password = document.getElementById('user-password').value;
@@ -7312,6 +7336,9 @@ document.addEventListener('click', event => {
     if (!confirmLeave()) return;
     logout();
   }
+  if (event.target.closest && event.target.closest('#kiosk-block-logout')) {
+    logout();
+  }
 });
 
 installBackButtons();
@@ -7323,6 +7350,7 @@ if (token) {
   document.getElementById('app').classList.remove('hidden');
   const start = isEmbed() ? loadRefs().then(() => openFromHash()) : api('/me').then(data => {
     sessionUser = data.user;
+    if (showKioskBlock(sessionUser)) return;
     applyRoleNav();
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     return applyRoute();
