@@ -1689,7 +1689,49 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   });
 });
 
-app.delete('/api/delivery-dockets/:id', authenticate, deleteBusinessRecord('delivery_docket'));
+app.delete('/api/delivery-dockets/:id', authenticate, async (req, res) => {
+  const page = DELETE_PAGE.delivery_docket;
+  if (!req.user || !page || !access.allowed(req.user, 'DELETE', req.originalUrl || req.path)) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  let found;
+  let driveSettings;
+  try {
+    await store.withData(async data => {
+      records.ensureShape(data);
+      attendance.ensureAttendance(data);
+      attendance.applyRules(data, attendanceNow());
+      data._actor = req.user.id;
+      const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+      if (docket && docket.signed_at && req.user.role !== 'admin') {
+        throw records.httpError(409, 'Signed delivery dockets cannot be deleted');
+      }
+      found = deletes.remove(data, 'delivery_docket', req.params.id, { allowSigned: req.user.role === 'admin' });
+      driveSettings = Object.assign(pickup.blankDrive(), data.google_drive || {});
+    });
+  } catch (err) {
+    return sendError(res, err);
+  }
+  const payload = { deleted: true, order_id: found.row.order_id || null };
+  if (found.row.signed_at) {
+    const failedNames = [];
+    try {
+      if (!driveSettings.refresh_token_enc) {
+        if (found.row.photos_saved_at) failedNames.push((found.row.number || 'docket') + ' photos');
+      } else {
+        const trashed = await googleDrive.trashDocketPhotos(driveIo, driveSettings, found.row.number);
+        (trashed.failed || []).forEach(item => failedNames.push(item.name || String(item)));
+      }
+    } catch (err) {
+      failedNames.push((found.row.number || 'docket') + ' photos');
+    }
+    if (failedNames.length) {
+      payload.warning = 'The docket was deleted, but these photos could not be moved to the Drive trash: ' + failedNames.join(', ') + '.';
+      payload.photos_not_trashed = failedNames;
+    }
+  }
+  res.json(payload);
+});
 
 async function createFulfilmentInvoice(data, client, order, body) {
   const invoice = fulfilment.planInvoice(data, order, body || {});

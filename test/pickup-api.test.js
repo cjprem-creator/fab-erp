@@ -172,8 +172,6 @@ test('signing a docket stores the signature, marks it delivered, and locks it', 
   assert.equal(Object.hasOwn(listed, 'signature_data_url'), false);
   const edit = await api('PUT', '/api/delivery-dockets/' + docket.id, { notes: 'changed' }, adminToken);
   assert.equal(edit.status, 409);
-  const removed = await api('DELETE', '/api/delivery-dockets/' + docket.id, null, adminToken);
-  assert.equal(removed.status, 409);
   const order = await api('GET', '/api/orders/' + docket.order_id, null, adminToken);
   assert.equal(order.data.status, 'delivered');
 });
