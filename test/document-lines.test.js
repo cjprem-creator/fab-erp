@@ -25,6 +25,10 @@ test('collated columns have no part number and line columns keep number and desc
   assert.equal(orders.lines.some(column => column.key === 'description'), true);
   assert.equal(orders.lines.some(column => column.key === 'released'), true);
   assert.equal(orders.lines.some(column => column.key === 'works_orders'), true);
+  assert.equal(orders.lines.find(column => column.key === 'works_orders').label, 'WO');
+  assert.equal(orders.lines.find(column => column.key === 'works_orders').value({
+    works_orders: [{ number: 'WO00021', status: 'finished' }, { number: 'WO00022', status: 'in_progress' }],
+  }), 'WO00021, WO00022');
   assert.equal(orders.collated.some(column => column.key === 'works_orders'), false);
   const quotes = DocumentLists.quoteSets(helpers);
   assert.equal(quotes.collated.some(column => column.key === 'part_number'), false);

@@ -1571,6 +1571,48 @@ app.post('/api/works-orders/:id/finish', authenticate, async (req, res) => {
   });
 });
 
+app.post('/api/works-orders/:id/reopen', authenticate, async (req, res) => {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.reopenWorksOrder(data, wo, req.body || {});
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/:id/finished-qty', authenticate, async (req, res) => {
+  if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const wo = (data.works_orders || []).find(row => row.id === Number(req.params.id));
+    if (!wo) throw records.httpError(404, 'Works order not found');
+    fulfilment.setWorksFinishedQty(data, wo, req.body || {});
+    res.json(presentWorks(data, wo));
+  });
+});
+
+app.post('/api/works-orders/finished-qty', authenticate, async (req, res) => {
+  if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const updated = fulfilment.saveWorksFinishedQty(data, req.body || {});
+    const orderId = updated[0] && updated[0].order_id;
+    const order = orderId ? (data.orders || []).find(row => row.id === orderId) : null;
+    res.json({
+      works_orders: updated.map(wo => presentWorks(data, wo)),
+      order: order ? presentOrder(data, order) : null,
+    });
+  });
+});
+
 app.post('/api/works-orders/cover-docket', authenticate, async (req, res) => {
   if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
     return res.status(403).json({ error: 'You do not have access to that.' });

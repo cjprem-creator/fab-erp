@@ -176,6 +176,11 @@ button.btn-link:hover { background: #e8eef5; }
 #record-modal { z-index: 60; }
 #convert-modal { z-index: 70; }
 #flow-modal { z-index: 75; }
+#docket-warn-modal { z-index: 90; }
+#docket-finished-modal { z-index: 95; }
+#docket-warn-modal .modal-panel, #docket-finished-modal .modal-panel { width: min(560px, 100%); }
+#docket-finished-modal .modal-panel { width: min(720px, 100%); }
+.modal .table-scroll thead th { position: static; top: auto; }
 .doc-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
 .doc-title { text-align: right; }
 .doc-title h2 { margin: 0; }
