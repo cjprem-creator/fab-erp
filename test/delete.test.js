@@ -46,6 +46,53 @@ test('link checks name the documents that block a delete', () => {
   assert.equal(data.works_orders.length, 1);
 });
 
+test('an invoiced docket delete asks to delete or credit the invoice first', () => {
+  const data = {
+    customers: [{ id: 1, number: 'CN00486', name: 'Acme' }],
+    orders: [{ id: 6, order_number: 'SO03930', customer_id: 1, status: 'delivered', lines: [{ id: 7, part_id: 3, quantity: 1 }] }],
+    works_orders: [{ id: 9, number: 'WO00001', order_id: 6, order_item_id: 7, quantity: 1, finished_qty: 1, status: 'finished' }],
+    delivery_dockets: [{ id: 10, number: 'DEL03500', order_id: 6, customer_id: 1, signed_at: '2026-12-02T00:00:00.000Z', lines: [{ order_item_id: 7, part_id: 3, quantity: 1 }] }],
+    invoices: [{ id: 11, invoice_number: 'INV03600', order_id: 6, customer_id: 1, docket_ids: [10], lines: [{ docket_id: 10, order_item_id: 7, part_id: 3, quantity: 1 }] }],
+  };
+  assert.throws(
+    () => deletes.remove(data, 'delivery_docket', 10, { allowSigned: true }),
+    err => err.status === 409 && /INV03600/.test(err.message) && /Delete or credit the invoice first/.test(err.message) && data.delivery_dockets.length === 1
+  );
+});
+
+test('an admin signed docket delete returns finished qty and reopens the works order', () => {
+  const data = {
+    customers: [{ id: 1, number: 'CN00486', name: 'Acme' }],
+    orders: [{ id: 6, order_number: 'SO03930', customer_id: 1, status: 'delivered', lines: [{ id: 7, part_id: 3, quantity: 4 }] }],
+    works_orders: [
+      { id: 9, number: 'WO00001', order_id: 6, order_item_id: 7, quantity: 2, finished_qty: 2, finished_at: '2026-12-01', status: 'finished', row_version: 1 },
+      { id: 10, number: 'WO00002', order_id: 6, order_item_id: 7, quantity: 2, finished_qty: 2, finished_at: '2026-12-01', status: 'finished', row_version: 1 },
+    ],
+    delivery_dockets: [{
+      id: 12, number: 'DEL03500', order_id: 6, customer_id: 1, docket_date: '2026-12-02',
+      signed_at: '2026-12-02T00:00:00.000Z',
+      lines: [{ order_item_id: 7, part_id: 3, quantity: 3 }],
+    }],
+    invoices: [{
+      id: 11, invoice_number: 'INV03600', order_id: 6, customer_id: 1, docket_ids: [],
+      lines: [{ docket_id: null, order_item_id: 7, quantity: 4, unit_price: 10, line_total: 40, delivery_date: '2026-12-02' }],
+    }],
+  };
+  assert.throws(() => deletes.remove(data, 'delivery_docket', 12), err => err.status === 409 && /Signed delivery dockets cannot be deleted/.test(err.message));
+  deletes.remove(data, 'delivery_docket', 12, { allowSigned: true });
+  assert.equal(data.delivery_dockets.length, 0);
+  assert.equal(data.works_orders[0].finished_qty, 0);
+  assert.equal(data.works_orders[0].status, 'in_progress');
+  assert.equal(data.works_orders[0].finished_at, '');
+  assert.equal(data.works_orders[1].finished_qty, 1);
+  assert.equal(data.works_orders[1].status, 'in_progress');
+  assert.equal(data.works_orders[1].finished_at, '');
+  assert.equal(data.orders[0].status, 'invoiced');
+  assert.equal(data.invoices[0].lines[0].delivery_date, '');
+  assert.equal(data.invoices[0].lines[0].quantity, 4);
+  assert.equal(data.invoices[0].lines[0].line_total, 40);
+});
+
 test('an unlinked quote delete removes its lines and leaves the customer', () => {
   const data = {
     customers: [{ id: 1, number: 'CN00486', name: 'Acme' }],

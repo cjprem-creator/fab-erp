@@ -116,8 +116,8 @@ function showDeleteError(err) {
 
 async function deleteRecord(path, after) {
   try {
-    await api(path, { method: 'DELETE' });
-    if (after) await after();
+    const result = await api(path, { method: 'DELETE' });
+    if (after) await after(result);
   } catch (err) {
     showDeleteError(err);
   }
@@ -3601,6 +3601,17 @@ async function onClick(event) {
     if (action === 'delete-docket') {
       const docket = state.docket;
       if (!docket || String(docket.id) !== String(button.dataset.id)) return;
+      if (docket.signed) {
+        if (!isAdmin()) return;
+        if (!confirm('This docket is signed. Deleting it removes the docket, its signature and photos, and puts the delivered quantity back into production on its works orders. This cannot be undone.')) return;
+        await deleteRecord('/delivery-dockets/' + docket.id, async result => {
+          const warning = result && result.warning;
+          status(warning || ('Deleted delivery docket ' + (docket.number || '')), !!warning);
+          if (docket.order_id) navigate('#order/' + docket.order_id);
+          else navigate('#dockets');
+        });
+        return;
+      }
       if (!confirmDeleteRecord('delivery docket', docket.number, docket.customer_name)) return;
       await deleteRecord('/delivery-dockets/' + docket.id, async () => {
         status('Deleted delivery docket ' + (docket.number || ''));
@@ -6279,7 +6290,9 @@ function renderDocketDetail() {
       ${canSaveDocket ? '<button type="button" class="btn-primary" data-action="save-docket">Save</button>' : ''}
       ${canInvoiceFromDocket() ? '<button type="button" class="btn-secondary" data-action="invoice-docket">Create invoice</button>' : ''}
       ${docActions('docket')}
-      ${docket.signed ? '' : deleteButtonHtml('delete-docket', docket.id)}
+      ${docket.signed
+        ? (isAdmin() ? `<button type="button" class="btn-danger" data-action="delete-docket" data-id="${docket.id}">Delete docket</button>` : '')
+        : deleteButtonHtml('delete-docket', docket.id)}
     </div>
     ${docHead(docket.company, 'Delivery docket', docket.number)}
     ${auditNote(docket)}
