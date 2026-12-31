@@ -203,14 +203,27 @@
     state.photos = [];
     if (!state.drive || !state.current) return;
     const rows = await api('/api/pickup/dockets/' + state.current.id + '/photos');
+    let missing = false;
     for (const row of rows || []) {
-      const res = await fetch('/api/pickup/dockets/' + state.current.id + '/photos/' + row.index, {
-        headers: { Authorization: 'Bearer ' + state.token },
-      });
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      state.photos.push({ saved: true, uploaded: true, index: row.index, data: URL.createObjectURL(blob) });
+      // Keep the number even if the thumbnail cannot be downloaded, so a new photo cannot reuse it.
+      const photo = { saved: true, uploaded: true, index: row.index, data: '' };
+      try {
+        const res = await fetch('/api/pickup/dockets/' + state.current.id + '/photos/' + row.index, {
+          headers: { Authorization: 'Bearer ' + state.token },
+        });
+        if (res.status === 401) { signOut(); throw new Error('Sign in to continue'); }
+        if (!res.ok) throw new Error('Photo could not be loaded');
+        const blob = await res.blob();
+        photo.data = URL.createObjectURL(blob);
+      } catch (err) {
+        state.photos.push(photo);
+        if (!state.token) throw err;
+        missing = true;
+        continue;
+      }
+      state.photos.push(photo);
     }
+    if (missing) setError('Some saved photos could not be loaded');
   }
 
   async function openDocket(id) {
@@ -229,7 +242,16 @@
       stateEl.textContent = '';
       stateEl.classList.add('hidden');
     }
-    await loadSavedPhotos();
+    state.photosUnavailable = false;
+    try {
+      await loadSavedPhotos();
+    } catch (err) {
+      if (!state.token) throw err;
+      state.photosUnavailable = true;
+      revokePhotos();
+      state.photos = [];
+      setError('Saved photos could not be loaded. You can still sign this docket.');
+    }
     renderThumbs();
     show('pickup-sign');
     clearSignature();
@@ -258,10 +280,12 @@
   function renderThumbs() {
     $('pickup-thumbs').innerHTML = state.photos.map((photo, index) => {
       const remove = photo.saved ? '' : `<button type="button" data-remove="${index}" aria-label="Remove photo ${index + 1}">×</button>`;
-      return `<div class="thumb"><img src="${photo.data}" alt="Photo ${index + 1}">${remove}</div>`;
+      return photo.data
+        ? `<div class="thumb"><img src="${photo.data}" alt="Photo ${index + 1}">${remove}</div>`
+        : `<div class="thumb"><span>Photo ${photo.index} unavailable</span></div>`;
     }).join('');
     const unsaved = state.photos.some(photo => !photo.saved);
-    $('pickup-photo-btn').classList.toggle('hidden', !state.drive || state.photos.length >= 10);
+    $('pickup-photo-btn').classList.toggle('hidden', !state.drive || state.photosUnavailable || state.photos.length >= 10);
     $('pickup-save-photos').classList.toggle('hidden', !state.drive || !unsaved);
     $('pickup-photo-status').textContent = state.photos.length ? (state.photos.length + ' photo' + (state.photos.length === 1 ? '' : 's')) : '';
     if (!$('pickup-sign').classList.contains('hidden')) sizeCanvas();
@@ -369,6 +393,7 @@
     $('pickup-photo').value = '';
     if (!file) return;
     if (state.photos.length >= 10) { setError('You can add up to 10 photos'); return; }
+    if (state.photosUnavailable) { setError('Reopen the docket to load saved photos first'); return; }
     const index = nextPhotoIndex();
     if (!index) { setError('You can add up to 10 photos'); return; }
     try {

@@ -1698,6 +1698,7 @@ async function createFulfilmentInvoice(data, client, order, body) {
 }
 
 app.post('/api/orders/:id/invoices', authenticate, async (req, res) => {
+  if (!access.canSeePrices(req.user)) return res.status(403).json({ error: 'You do not have access to that.' });
   let syncId = null;
   await withDb(res, async (data, client) => {
     const order = orderById(data, req.params.id);

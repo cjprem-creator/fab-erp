@@ -5412,7 +5412,7 @@ function orderInvoicesSection(order) {
       </tr>`;
     }).join('')
     : '<tr><td colspan="4">No invoices yet</td></tr>';
-  const canNewInvoice = canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled';
+  const canNewInvoice = canSeePrices() && canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled';
   return `<div class="record-card" id="order-invoices">
     <div class="record-card-head">
       <h3>Invoices</h3>
