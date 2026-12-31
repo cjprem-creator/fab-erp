@@ -5,6 +5,14 @@ body { font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; c
 .login-box { background: white; padding: 2.5rem; border-radius: 12px; width: 340px; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,0.2); }
 .login-box h1 { color: #1e3a5f; margin-bottom: 0.5rem; }
 .login-box input { width: 100%; padding: 0.75rem; margin: 0.5rem 0; border: 1px solid #ddd; border-radius: 6px; font-size: 1rem; }
+.password-field { position: relative; display: block; margin: 0.5rem 0; }
+.password-field input { margin: 0; padding-right: 2.7rem; }
+.password-toggle { position: absolute; right: 0.3rem; top: 50%; transform: translateY(-50%); width: 2.2rem; height: 2.2rem; padding: 0; border: 0; background: transparent; color: #0E3438; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.password-toggle svg { width: 1.35rem; height: 1.35rem; display: block; }
+.password-toggle .eye-closed { display: none; }
+.password-toggle.is-shown .eye-open { display: none; }
+.password-toggle.is-shown .eye-closed { display: block; }
+#login-error, .login-box .error { color: #B3261E; margin-top: 0.65rem; min-height: 1.2rem; }
 .login-box button { width: 100%; padding: 0.85rem; background: #1e3a5f; color: white; border: none; border-radius: 6px; font-size: 1rem; cursor: pointer; margin-top: 0.5rem; }
 .login-box button:hover { background: #2c5282; }
 .error { color: #c53030; margin-top: 0.5rem; font-size: 0.9rem; }
@@ -327,7 +335,9 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .login-box p { color: #4F6B6A; }
   .login-box button, .login-box button.btn-primary { width: 100%; background: #FFCD00; color: #0E3438; font-weight: 700; border-color: #E0B300; }
   .login-box button:hover { background: #f0c000; }
+  .login-box .password-toggle, .login-box .password-toggle:hover { width: 2.2rem; background: transparent; color: #0E3438; border: 0; }
   .login-box input { border-color: #B5D1CB; background: white; color: #14302F; }
+  .login-box p.error, .login-box #login-error { color: #B3261E; }
   .wordmark { font-weight: 800; letter-spacing: 0.04em; }
   .wordmark .x { color: #FFCD00; }
   .sidebar { width: 230px; background: #0E3438; border-right: 1px solid #1D4A4E; color: #B5CDCE; padding: 16px 12px; }

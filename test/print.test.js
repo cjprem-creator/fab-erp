@@ -17,6 +17,11 @@ test('company settings keep seeded vendor details unless a field is edited', () 
   assert.equal(edited.phone, '03 1111 2222');
   assert.equal(edited.address, seeded.address);
   assert.equal(COMPANY_DEFAULTS.email, 'sales@astonprecision.com');
+  assert.equal(COMPANY_DEFAULTS.trading_name, 'Aston Precision');
+  assert.match(COMPANY_DEFAULTS.po_delivery_note, /Factory 5/);
+  const missing = companyFromSettings([]);
+  assert.equal(missing.name, COMPANY_DEFAULTS.name);
+  assert.equal(missing.trading_name, 'Aston Precision');
 });
 
 test('the shared print uses the quotation layout for every document', () => {
@@ -245,4 +250,36 @@ test('a purchase order email appends the delivery note after the current body', 
     'Please find delivery docket DEL03500 attached.',
     'The PDF is attached.',
   ].join('\n'));
+});
+
+test('prints and emails use the saved company settings', () => {
+  const company = {
+    name: 'Harbour Fab Pty Ltd',
+    trading_name: 'Harbour Fab',
+    email: 'hello@harbour.example',
+    po_delivery_note: 'Deliver to Dock 2.',
+  };
+  const html = Print.documentHtml({
+    title: 'Quotation GRQ1',
+    logo: '/company-logo',
+    logoAlt: company.trading_name,
+    right: [{ label: 'Vendor', value: company.name }],
+    columns: [{ key: 'part', label: 'Part #' }],
+    rows: [{ part: 'HF1' }],
+    footerTerms: 'Harbour terms',
+    footerThanks: 'Thanks from Harbour',
+  });
+  assert.match(html, /Harbour Fab Pty Ltd/);
+  assert.match(html, /src="\/company-logo"/);
+  assert.match(html, /alt="Harbour Fab"/);
+  assert.match(html, /Harbour terms/);
+  const quote = Print.emailDraft({ kind: 'quote', number: 'GRQ1', company, to: 'sam@example.com' });
+  assert.equal(quote.subject, 'Quotation GRQ1 - Harbour Fab');
+  const invoice = Print.emailDraft({ kind: 'invoice', number: 'INV1', company, to: 'ada@example.com' });
+  assert.equal(invoice.subject, 'Invoice INV1 from Harbour Fab Pty Ltd');
+  assert.match(invoice.body, /Harbour Fab Pty Ltd has sent you Invoice INV1/);
+  const po = Print.emailDraft({ kind: 'po', number: 'PO1', company, to: 'lee@steel.example' });
+  assert.equal(po.subject, 'Purchase order PO1 - Harbour Fab');
+  assert.match(po.body, /Deliver to Dock 2/);
+  assert.equal(Print.docketCc('workshop', company), 'hello@harbour.example');
 });

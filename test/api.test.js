@@ -92,6 +92,19 @@ test('parts require a token', async () => {
   assert.equal(res.status, 401);
 });
 
+test('bad credentials return 401 with a message', async () => {
+  const bad = await api('POST', '/api/login', { username: 'admin', password: 'wrong-password' }, false);
+  assert.equal(bad.status, 401);
+  assert.equal(bad.data.error, 'Invalid credentials');
+  const missing = await api('POST', '/api/login', { username: 'nobody', password: 'admin123' }, false);
+  assert.equal(missing.status, 401);
+  assert.equal(missing.data.error, 'Invalid credentials');
+  const SignIn = require('../public/signin.js');
+  assert.equal(SignIn.signInErrorText(401, bad.data.error, false), 'Incorrect username or password');
+  assert.equal(SignIn.signInErrorText(0, '', true), "Can't reach Faber-X. Check your connection and try again.");
+  assert.equal(SignIn.signInErrorText(403, 'This account cannot sign in to the time clock.', false), 'This account cannot sign in to the time clock.');
+});
+
 test('seeded AP04655 matches the MRPeasy hand calculation', async () => {
   const list = await api('GET', '/api/parts');
   assert.equal(list.status, 200);
@@ -1369,7 +1382,7 @@ test('xero settings never return or store the client secret in plain text', asyn
   const again = await api('GET', '/api/xero');
   assert.equal(again.status, 200);
   assert.equal(JSON.stringify(again.data).includes(secret), false);
-  assert.equal(again.data.redirect_uri, 'https://app.astonprecision.com/api/xero/callback');
+  assert.equal(again.data.redirect_uri, base + '/api/xero/callback');
   const { store } = require('../server');
   const row = await store.query('SELECT client_secret_enc FROM xero_settings WHERE id = 1');
   assert.ok(row.rows[0].client_secret_enc);

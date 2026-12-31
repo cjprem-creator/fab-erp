@@ -151,7 +151,22 @@ async function api(path, options = {}) {
   return data;
 }
 
+function setLoginError(message) {
+  const error = document.getElementById('login-error');
+  if (error) error.textContent = message || '';
+}
+
+function loginErrorFrom(err) {
+  const signIn = typeof SignIn !== 'undefined' ? SignIn : null;
+  if (!signIn) return (err && err.message) || 'Incorrect username or password';
+  return signIn.signInErrorText(err && err.status, err && err.message, signIn.isNetworkError(err) && !(err && err.status));
+}
+
 async function login() {
+  const button = document.getElementById('login-submit');
+  if (button && button.disabled) return;
+  if (button) button.disabled = true;
+  setLoginError('');
   try {
     const data = await api('/login', {
       method: 'POST',
@@ -163,7 +178,7 @@ async function login() {
     token = data.token;
     sessionUser = data.user || null;
     localStorage.setItem('token', token);
-    document.getElementById('login-error').textContent = '';
+    setLoginError('');
     clearLoginFields();
     if (showKioskBlock(sessionUser)) return;
     applyRoleNav();
@@ -173,7 +188,9 @@ async function login() {
     if (!location.hash) history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     await applyRoute();
   } catch (err) {
-    document.getElementById('login-error').textContent = 'Login failed';
+    setLoginError(loginErrorFrom(err));
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
@@ -205,7 +222,7 @@ const PAGE_GROUPS = [
   ] },
   { id: 'attendance', label: 'Time & attendance', pages: [{ id: 'attendance', label: 'Time & attendance' }] },
   { id: 'settings', label: 'Settings', pages: [
-    { id: 'rates', label: 'Rates', money: true }, { id: 'company', label: 'Company' },
+    { id: 'rates', label: 'Rates', money: true }, { id: 'company', label: 'Company settings' },
     { id: 'xero', label: 'Xero' }, { id: 'pickup', label: 'Pickup' },
   ] },
 ];
@@ -321,7 +338,7 @@ function pageAtDefault(page) {
 
 function canView(page) {
   if (page === 'dashboard' || page === 'password') return true;
-  if (page === 'users') return currentRole() === 'admin';
+  if (page === 'users' || page === 'company') return currentRole() === 'admin';
   const access = currentAccess();
   if (access && access.admin) return true;
   if (pageAtDefault(page)) {
@@ -334,7 +351,7 @@ function canView(page) {
 }
 
 function canEdit(page) {
-  if (page === 'users') return currentRole() === 'admin';
+  if (page === 'users' || page === 'company') return currentRole() === 'admin';
   const access = currentAccess();
   if (access && access.admin) return true;
   if (pageAtDefault(page)) {
@@ -6261,7 +6278,7 @@ async function openDocket(id) {
 }
 
 function docHead(company, title, number) {
-  const name = (company && company.name) || 'Aston Precision';
+  const name = (company && company.name) || '';
   const abn = company && company.abn ? company.abn : '';
   return `<header class="doc-head">
     <div><strong>${esc(name)}</strong><div>ABN ${esc(abn)}</div></div>
@@ -6905,7 +6922,8 @@ async function renderDocPrint(kind) {
     };
   }
   if (!host || !model) return;
-  model.logo = '/img/aston-logo.png';
+  model.logo = (company && company.logo_url) || '/img/aston-logo.png';
+  model.logoAlt = (company && (company.trading_name || company.name)) || 'Aston Precision';
   model.footerTerms = company.trading_terms || (state.invoice && state.invoice.company && state.invoice.company.trading_terms) || '';
   model.footerThanks = company.footer_thanks || (state.invoice && state.invoice.company && state.invoice.company.footer_thanks) || '';
   if (kind === 'invoice' && state.invoice && state.invoice.company && state.invoice.company.trading_terms) {
@@ -7030,6 +7048,7 @@ async function emailDocument(kind, popup) {
     total: kind === 'docket' ? '' : model.totalInc,
     to: who.email,
     cc: kind === 'docket' ? Print.docketCc(hideMoney() ? 'workshop' : currentRole(), state.company) : '',
+    company: state.company || {},
   });
   if (popup) popup.location = draft.url;
   else window.open(draft.url, '_blank', 'noopener');
@@ -7113,6 +7132,7 @@ async function loadCompany() {
     loadDocumentNumbers();
     const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value || ''; };
     set('co-name', state.company.name);
+    set('co-trading', state.company.trading_name);
     set('co-address', state.company.address);
     set('co-phone', state.company.phone);
     set('co-website', state.company.website);
@@ -7122,6 +7142,13 @@ async function loadCompany() {
     set('co-note', state.company.payment_note);
     set('co-terms', state.company.trading_terms);
     set('co-thanks', state.company.footer_thanks);
+    set('co-po-note', state.company.po_delivery_note);
+    const logo = document.getElementById('co-logo');
+    if (logo) {
+      logo.src = state.company.logo_url || '/img/aston-logo.png';
+      logo.alt = state.company.trading_name || state.company.name || 'Aston Precision';
+    }
+    if (typeof applyCompanyBranding === 'function') applyCompanyBranding(state.company);
     state.deliveryTerms = await api('/delivery-terms');
     renderDeliveryTermsEditor();
   } catch (err) { status(err.message, true); }
@@ -7133,6 +7160,7 @@ async function saveCompany() {
       method: 'PUT',
       body: JSON.stringify({
         name: document.getElementById('co-name').value,
+        trading_name: document.getElementById('co-trading').value,
         address: document.getElementById('co-address').value,
         phone: document.getElementById('co-phone').value,
         website: document.getElementById('co-website').value,
@@ -7142,9 +7170,26 @@ async function saveCompany() {
         payment_note: document.getElementById('co-note').value,
         trading_terms: document.getElementById('co-terms').value,
         footer_thanks: document.getElementById('co-thanks').value,
+        po_delivery_note: document.getElementById('co-po-note').value,
       }),
     });
-    state.company = saved;
+    const file = document.getElementById('co-logo-file');
+    if (file && file.files && file.files[0]) {
+      const body = new FormData();
+      body.append('logo', file.files[0]);
+      const uploaded = await fetch('/api/company/logo', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token },
+        body,
+      });
+      const payload = await uploaded.json().catch(() => ({}));
+      if (!uploaded.ok) throw new Error(payload.error || 'Could not save the logo');
+      state.company = payload;
+      file.value = '';
+    } else {
+      state.company = saved;
+    }
+    await loadCompany();
     await loadDocumentNumbers();
     status('Company details saved');
   } catch (err) { status(err.message, true); }
@@ -7239,6 +7284,8 @@ async function loadXero() {
     document.getElementById('xero-client-secret').value = '';
     document.getElementById('xero-client-secret').placeholder = row.secret_set ? 'Saved — enter a new secret to replace it' : 'Client secret';
     document.getElementById('xero-redirect').value = row.redirect_uri || '';
+    const redirectHint = document.getElementById('xero-redirect-hint');
+    if (redirectHint) redirectHint.textContent = row.redirect_uri || '';
     const scopes = document.getElementById('xero-scopes');
     if (scopes && row.scopes) scopes.textContent = 'Scopes: ' + row.scopes;
     document.getElementById('xero-auto').checked = !!row.auto_send;
@@ -7975,6 +8022,13 @@ document.addEventListener('click', event => {
   }
 });
 
+if (typeof SignIn !== 'undefined') {
+  SignIn.bindPasswordToggle(document.getElementById('password'), document.getElementById('password-toggle'));
+  SignIn.bindClearOnType([
+    document.getElementById('username'),
+    document.getElementById('password'),
+  ], () => setLoginError(''));
+}
 installBackButtons();
 installTableHeadStick();
 applyRoleNav();
