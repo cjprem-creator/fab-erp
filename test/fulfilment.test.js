@@ -200,6 +200,49 @@ test('a docket cannot exceed finished quantity, and mark finished covers the sho
   assert.equal(presented.lines[0].ready, 0);
 });
 
+test('decorateOrder lists delivery dockets with invoice status and no prices', () => {
+  const data = sample();
+  const order = data.orders[0];
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  fulfilment.finishWorksOrder(data, wo, { quantity: 4, finished_at: '2026-12-01' });
+  const docket = fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 4 }], docket_date: '2026-12-02' });
+  docket.number = 'DEL03500';
+  const open = fulfilment.decorateOrder(data, order);
+  assert.equal(open.delivery_dockets[0].number, 'DEL03500');
+  assert.equal(open.delivery_dockets[0].docket_date, '2026-12-02');
+  assert.equal(open.delivery_dockets[0].invoice_status, 'Not invoiced');
+  assert.equal(open.delivery_dockets[0].invoiced, false);
+  assert.equal(open.delivery_dockets[0].total, undefined);
+  const invoice = fulfilment.planInvoice(data, order, { docket_id: docket.id, invoice_date: '2026-12-03' });
+  invoice.invoice_number = 'INV03600';
+  const billed = fulfilment.decorateOrder(data, order);
+  assert.equal(billed.delivery_dockets[0].invoiced, true);
+  assert.equal(billed.delivery_dockets[0].invoice_number, 'INV03600');
+  assert.equal(billed.delivery_dockets[0].invoice_id, invoice.id);
+  assert.equal(billed.delivery_dockets[0].invoice_status, 'Invoiced');
+});
+
+test('admin can change paid invoice line qty and price without rewriting the order line', () => {
+  const data = sample();
+  const order = data.orders[0];
+  const invoice = fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 4 }], invoice_date: '2026-12-01' });
+  invoice.status = 'paid';
+  invoice.paid_at = '2026-12-02';
+  fulfilment.editInvoice(data, invoice, {
+    lines: [{ id: invoice.lines[0].id, quantity: 5, unit_price: 80 }],
+  }, { adminOverride: true });
+  assert.equal(invoice.lines[0].quantity, 5);
+  assert.equal(invoice.lines[0].unit_price, 80);
+  assert.equal(invoice.subtotal, 400);
+  assert.equal(invoice.gst, 40);
+  assert.equal(invoice.total, 440);
+  assert.equal(order.lines[0].quantity, 10);
+  assert.equal(order.lines[0].unit_price, 100);
+  const presented = fulfilment.decorateOrder(data, order);
+  assert.equal(presented.yet_to_invoice, 600);
+  assert.equal(presented.invoice_status, 'Part invoiced');
+});
+
 test('with a delivery, the sales order invoice defaults to the delivered quantity that is not yet invoiced', () => {
   const data = sample();
   const order = data.orders[0];

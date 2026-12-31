@@ -1319,7 +1319,9 @@ app.put('/api/orders/:id', authenticate, async (req, res) => {
     if (!access.canSeePrices(req.user)) throw records.httpError(403, 'You do not have access to that.');
     const existing = data.orders.find(row => row.id === parseInt(req.params.id, 10));
     if (!existing) throw records.httpError(404, 'Order not found');
-    const order = records.saveOrder(data, existing, orderBodyForUser(req, existing), undefined);
+    const order = records.saveOrder(data, existing, orderBodyForUser(req, existing), undefined, {
+      adminOverride: req.user && req.user.role === 'admin',
+    });
     fulfilment.rollupOrder(data, order);
     res.json(presentOrder(data, order));
   });
@@ -1613,7 +1615,9 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
-    fulfilment.editDocket(data, docket, req.body || {});
+    fulfilment.editDocket(data, docket, req.body || {}, {
+      adminOverride: req.user && req.user.role === 'admin',
+    });
     res.json(presentDocket(data, docket));
   });
 });
@@ -1639,6 +1643,7 @@ app.post('/api/orders/:id/invoices', authenticate, async (req, res) => {
 });
 
 app.post('/api/delivery-dockets/:id/invoice', authenticate, async (req, res) => {
+  if (!access.canSeePrices(req.user)) return res.status(403).json({ error: 'You do not have access to that.' });
   let syncId = null;
   await withDb(res, async (data, client) => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
@@ -1699,8 +1704,12 @@ app.put('/api/invoices/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const invoice = (data.invoices || []).find(row => row.id === Number(req.params.id));
     if (!invoice) throw records.httpError(404, 'Invoice not found');
-    fulfilment.editInvoice(data, invoice, req.body || {});
-    syncId = xero.markForSync(data.xero, invoice, false);
+    const wasLocked = fulfilment.invoiceIsLocked(invoice);
+    const adminOverride = req.user && req.user.role === 'admin';
+    fulfilment.editInvoice(data, invoice, req.body || {}, { adminOverride });
+    if (!(wasLocked && adminOverride && Array.isArray((req.body || {}).lines))) {
+      syncId = xero.markForSync(data.xero, invoice, false);
+    }
     res.json(presentInvoice(data, invoice));
   });
   if (syncId) queueXeroInvoice(syncId);
