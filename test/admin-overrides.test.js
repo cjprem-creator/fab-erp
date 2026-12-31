@@ -191,23 +191,16 @@ test('admin docket qty edits stay inside the finished quantity and do not rewrit
   const seeded = await seedDeliveredOrder();
   const invoice = await api('POST', '/api/delivery-dockets/' + seeded.docket.id + '/invoice', { invoice_date: '2026-12-03' });
   assert.equal(invoice.status, 200, JSON.stringify(invoice.data));
-  await store.query('UPDATE delivery_dockets SET signed_at = NOW(), status = $1 WHERE id = $2', ['delivered', seeded.docket.id]);
-  const officeLogin = await api('POST', '/api/login', { username: 'office.override', password: 'office-override-1' }, false);
-  const current = await api('GET', '/api/delivery-dockets/' + seeded.docket.id);
-  const officeBlocked = await api('PUT', '/api/delivery-dockets/' + seeded.docket.id, {
-    row_version: current.data.row_version,
-    lines: [{ id: current.data.lines[0].id, order_item_id: current.data.lines[0].order_item_id, quantity: 1 }],
-  }, officeLogin.data.token);
-  assert.equal(officeBlocked.status, 409);
+  const unsigned = await api('GET', '/api/delivery-dockets/' + seeded.docket.id);
   const tooMany = await api('PUT', '/api/delivery-dockets/' + seeded.docket.id, {
-    row_version: current.data.row_version,
-    lines: [{ id: current.data.lines[0].id, order_item_id: current.data.lines[0].order_item_id, quantity: 3 }],
+    row_version: unsigned.data.row_version,
+    lines: [{ id: unsigned.data.lines[0].id, order_item_id: unsigned.data.lines[0].order_item_id, quantity: 3 }],
   });
   assert.equal(tooMany.status, 400);
   assert.match(tooMany.data.error, /Finished quantity not yet delivered/);
   const saved = await api('PUT', '/api/delivery-dockets/' + seeded.docket.id, {
-    row_version: current.data.row_version,
-    lines: [{ id: current.data.lines[0].id, order_item_id: current.data.lines[0].order_item_id, quantity: 1 }],
+    row_version: unsigned.data.row_version,
+    lines: [{ id: unsigned.data.lines[0].id, order_item_id: unsigned.data.lines[0].order_item_id, quantity: 1 }],
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   assert.equal(Number(saved.data.lines[0].quantity), 1);
@@ -217,6 +210,31 @@ test('admin docket qty edits stay inside the finished quantity and do not rewrit
   assert.equal(Number(order.data.lines[0].delivered), 1);
   assert.equal(order.data.production_status, 'Completed');
   assert.equal(Number(order.data.lines[0].quantity), 2);
+});
+
+test('signed docket quantities stay locked for admin and office', async () => {
+  const seeded = await seedDeliveredOrder();
+  await store.query('UPDATE delivery_dockets SET signed_at = NOW(), status = $1 WHERE id = $2', ['delivered', seeded.docket.id]);
+  const officeLogin = await api('POST', '/api/login', { username: 'office.override', password: 'office-override-1' }, false);
+  const current = await api('GET', '/api/delivery-dockets/' + seeded.docket.id);
+  assert.equal(current.data.signed, true);
+  const officeBlocked = await api('PUT', '/api/delivery-dockets/' + seeded.docket.id, {
+    row_version: current.data.row_version,
+    lines: [{ id: current.data.lines[0].id, order_item_id: current.data.lines[0].order_item_id, quantity: 1 }],
+  }, officeLogin.data.token);
+  assert.equal(officeBlocked.status, 409);
+  assert.match(officeBlocked.data.error, /Signed delivery dockets cannot be edited/);
+  const adminBlocked = await api('PUT', '/api/delivery-dockets/' + seeded.docket.id, {
+    row_version: current.data.row_version,
+    lines: [{ id: current.data.lines[0].id, order_item_id: current.data.lines[0].order_item_id, quantity: 1 }],
+  });
+  assert.equal(adminBlocked.status, 409);
+  assert.match(adminBlocked.data.error, /Signed delivery dockets cannot be edited/);
+  const after = await api('GET', '/api/delivery-dockets/' + seeded.docket.id);
+  assert.equal(Number(after.data.lines[0].quantity), 2);
+  const appJs = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(appJs, /canEditLines = canEdit\('dockets'\) && !docket\.signed/);
+  assert.equal(appJs.includes('signedAdminQty'), false);
 });
 
 test('workshop users see deliveries without prices and cannot create an invoice from a docket', async () => {
@@ -250,6 +268,11 @@ test('the order page lists deliveries under invoices and keeps admin qty edits o
   const appJs = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
   assert.match(appJs, /orderInvoicesSection\(order\)\}\s*\$\{orderDeliveriesSection\(order\)/);
   assert.match(appJs, /data-action="invoice-order-docket"/);
+  assert.match(appJs, /data-action="create-docket">New delivery/);
+  assert.match(appJs, /data-action="create-invoice">New invoice/);
+  assert.equal(appJs.includes('data-action="create-docket">Create delivery docket'), false);
+  assert.match(appJs, /navigate\('#docket\/' \+ saved\.id\)/);
+  assert.match(appJs, /navigate\('#invoice\/' \+ saved\.id\)/);
   assert.match(appJs, /Xero is not updated/);
   assert.match(appJs, /adminQtyPrice/);
   const access = require('../lib/access');

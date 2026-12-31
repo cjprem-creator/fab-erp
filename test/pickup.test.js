@@ -95,6 +95,30 @@ test('signed docket print includes the signature, name and date', () => {
   assert.doesNotMatch(unsigned, /sign-image/);
 });
 
+test('photo names stay numbered by docket and print can link Drive photos', () => {
+  assert.equal(pickup.photoFileName('DEL03500', 3), 'DEL03500-3.jpg');
+  assert.equal(pickup.photoIndexFromName('DEL03500-3.jpg', 'DEL03500'), 3);
+  assert.equal(pickup.photoIndexFromName('DEL03500-11.jpg', 'DEL03500'), 0);
+  assert.equal(pickup.pickupState({ photos_saved_at: '2026-12-31T00:00:00.000Z' }), 'Photos saved, awaiting signature');
+  assert.equal(pickup.pickupState({ signed_at: '2026-12-31T00:00:00.000Z', photos_saved_at: '2026-12-31T00:00:00.000Z' }), 'Signed');
+  const html = Print.documentHtml({
+    title: 'Delivery docket DEL03500',
+    columns: [{ key: 'part', label: 'Part #' }],
+    rows: [{ part: 'AP04655' }],
+    signatures: true,
+    photosUrl: 'https://drive.google.com/drive/search?q=DEL03500',
+  });
+  assert.match(html, /href="https:\/\/drive.google.com\/drive\/search\?q=DEL03500"/);
+  assert.match(html, />Photos</);
+  const bare = Print.documentHtml({
+    title: 'Delivery docket DEL03500',
+    columns: [{ key: 'part', label: 'Part #' }],
+    rows: [{ part: 'AP04655' }],
+    signatures: true,
+  });
+  assert.doesNotMatch(bare, />Photos</);
+});
+
 test('pickup page is a standalone touch layout', () => {
   const html = require('fs').readFileSync(require('path').join(__dirname, '../public/pickup.html'), 'utf8');
   const js = require('fs').readFileSync(require('path').join(__dirname, '../public/pickup.js'), 'utf8');
@@ -102,6 +126,10 @@ test('pickup page is a standalone touch layout', () => {
   assert.match(html, /pickup-canvas/);
   assert.match(html, /pickup-thumbs/);
   assert.match(js, /\/photos/);
+  assert.match(html, /pickup-save-photos/);
+  assert.match(js, /Save photos|savePhotos/);
+  assert.match(js, /strokes/);
+  assert.match(js, /Photos saved, awaiting signature/);
   const app = require('fs').readFileSync(require('path').join(__dirname, '../public/app.js'), 'utf8');
   assert.equal(app.includes('Proof of delivery photo'), false);
   assert.match(js, /faberx-pickup-token/);

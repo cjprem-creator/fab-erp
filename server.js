@@ -1426,6 +1426,9 @@ function presentDocket(data, docket, includeSignature) {
     po_files: order ? (order.po_files || []) : [],
     signed: !!docket.signed_at,
     signed_at_melbourne: pickup.melbourneStamp(docket.signed_at),
+    photos_saved: !!docket.photos_saved_at,
+    photos_saved_at: docket.photos_saved_at || '',
+    pickup_state: pickup.pickupState(docket),
   }));
   delete presented.signature_png;
   delete presented.photo_drive_url;
@@ -1650,11 +1653,30 @@ app.get('/api/delivery-dockets', authenticate, async (req, res) => {
   });
 });
 
+async function attachDocketPhotos(presented, docket, settings) {
+  const drive = Object.assign(pickup.blankDrive(), settings || {});
+  let files = [];
+  if (drive.refresh_token_enc && docket && docket.number) {
+    try {
+      files = await googleDrive.listDocketPhotos(driveIo, drive, docket.number);
+    } catch (err) {
+      files = [];
+    }
+  }
+  const hasPhotos = !!(presented.photos_saved || files.length);
+  presented.has_photos = hasPhotos;
+  presented.photo_count = files.length;
+  presented.photos_url = hasPhotos ? googleDrive.photosSearchUrl(docket.number) : '';
+  return presented;
+}
+
 app.get('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
-    res.json(presentDocket(data, docket, true));
+    const presented = presentDocket(data, docket, true);
+    await attachDocketPhotos(presented, docket, data.google_drive);
+    res.json(presented);
   });
 });
 
@@ -1662,9 +1684,7 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
-    fulfilment.editDocket(data, docket, req.body || {}, {
-      adminOverride: req.user && req.user.role === 'admin',
-    });
+    fulfilment.editDocket(data, docket, req.body || {});
     res.json(presentDocket(data, docket));
   });
 });
@@ -2817,6 +2837,51 @@ app.get('/api/pickup/dockets/:id', authenticatePickup, async (req, res) => {
   });
 });
 
+app.get('/api/pickup/dockets/:id/photos', authenticatePickup, async (req, res) => {
+  try {
+    let settings;
+    let docketNumber = '';
+    await store.withRead(async data => {
+      settings = Object.assign({}, data.google_drive || pickup.blankDrive());
+      const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+      if (!docket || !pickup.awaitingPickup(docket)) throw records.httpError(404, 'Delivery docket not found');
+      docketNumber = docket.number || ('docket-' + docket.id);
+    });
+    if (!settings.refresh_token_enc) return res.json([]);
+    const files = await googleDrive.listDocketPhotos(driveIo, settings, docketNumber);
+    res.json(files.map(file => ({ index: file.index, name: file.name })));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.get('/api/pickup/dockets/:id/photos/:index', authenticatePickup, async (req, res) => {
+  const index = Number(req.params.index);
+  if (!Number.isInteger(index) || index < 1 || index > 10) {
+    return res.status(400).json({ error: 'Photo number must be between 1 and 10' });
+  }
+  try {
+    let settings;
+    let docketNumber = '';
+    await store.withRead(async data => {
+      settings = Object.assign({}, data.google_drive || pickup.blankDrive());
+      const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+      if (!docket || !pickup.awaitingPickup(docket)) throw records.httpError(404, 'Delivery docket not found');
+      docketNumber = docket.number || ('docket-' + docket.id);
+    });
+    if (!settings.refresh_token_enc) throw records.httpError(400, 'Google Drive is not connected');
+    const files = await googleDrive.listDocketPhotos(driveIo, settings, docketNumber);
+    const file = files.find(row => row.index === index);
+    if (!file) throw records.httpError(404, 'Photo not found');
+    const downloaded = await googleDrive.downloadFile(driveIo, settings, file.id);
+    res.setHeader('Content-Type', downloaded.mime || 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.send(downloaded.buffer);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 app.post('/api/pickup/dockets/:id/photos', authenticatePickup, async (req, res) => {
   const index = Number(req.body && req.body.index);
   if (!Number.isInteger(index) || index < 1 || index > 10) {
@@ -2839,14 +2904,18 @@ app.post('/api/pickup/dockets/:id/photos', authenticatePickup, async (req, res) 
       docketNumber = docket.number || ('docket-' + docket.id);
     });
     if (!settings.refresh_token_enc) throw records.httpError(400, 'Google Drive is not connected');
-    const uploaded = await googleDrive.uploadPhoto(driveIo, settings, docketNumber + '-' + index + '.jpg', photo);
+    const uploaded = await googleDrive.uploadPhoto(driveIo, settings, pickup.photoFileName(docketNumber, index), photo);
     await store.withData(async data => {
       data.google_drive = Object.assign(pickup.blankDrive(), data.google_drive, {
         folder_id: settings.folder_id,
         folder_url: settings.folder_url,
       });
+      const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
+      if (docket && pickup.awaitingPickup(docket) && !docket.photos_saved_at) {
+        docket.photos_saved_at = new Date().toISOString();
+      }
     });
-    res.json({ ok: true, index, name: docketNumber + '-' + index + '.jpg', existed: !!uploaded.existed });
+    res.json({ ok: true, index, name: pickup.photoFileName(docketNumber, index), existed: !!uploaded.existed, photos_saved: true });
   } catch (err) {
     const status = err.status || 502;
     res.status(status).json({ error: err.message || 'Photo upload failed', retry: true });

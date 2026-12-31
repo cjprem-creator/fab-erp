@@ -207,8 +207,21 @@ test('pickup photos upload once per name and stay off the docket record', async 
       }
       if (href.includes('/drive/v3/files?')) {
         const query = decodeURIComponent(href);
-        const name = (query.match(/name = '([^']+)'/) || [])[1];
-        return { ok: true, json: async () => ({ files: files.filter(file => file.name === name) }) };
+        const exact = (query.match(/name = '([^']+)'/) || [])[1];
+        const prefix = (query.match(/name contains '([^']+)'/) || [])[1];
+        const matched = exact
+          ? files.filter(file => file.name === exact)
+          : files.filter(file => prefix && String(file.name || '').includes(prefix));
+        return { ok: true, json: async () => ({ files: matched }) };
+      }
+      if (href.includes('alt=media')) {
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+        return {
+          ok: true,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => jpeg,
+          json: async () => ({}),
+        };
       }
       return { ok: false, json: async () => ({ error: { message: 'unexpected ' + href } }) };
     },
@@ -244,6 +257,105 @@ test('pickup photos upload once per name and stay off the docket record', async 
   assert.equal(Object.hasOwn(detail.data, 'photo_drive_id'), false);
   const late = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 3, photo: jpeg }, token);
   assert.equal(late.status, 404);
+  setDriveIo();
+});
+
+test('photos can be saved without a signature and stay awaiting signature', async () => {
+  const docket = await makeDocket();
+  const session = await pickupSignIn();
+  const token = session.data.token;
+  const files = [];
+  let uploads = 0;
+  setDriveIo({
+    fetch: async (url, options) => {
+      const href = String(url);
+      if (href.includes('oauth2.googleapis.com/token')) {
+        return { ok: true, json: async () => ({ access_token: 'drive-token' }) };
+      }
+      if (options && options.method === 'POST' && href.includes('/upload/')) {
+        uploads += 1;
+        const body = Buffer.isBuffer(options.body) ? options.body.toString('latin1') : String(options.body || '');
+        const name = (body.match(/"name":"([^"]+)"/) || [])[1];
+        const created = { id: 'file-' + uploads, name };
+        files.push(created);
+        return { ok: true, json: async () => created };
+      }
+      if (href.includes('/drive/v3/files?')) {
+        const query = decodeURIComponent(href);
+        const exact = (query.match(/name = '([^']+)'/) || [])[1];
+        const prefix = (query.match(/name contains '([^']+)'/) || [])[1];
+        const matched = exact
+          ? files.filter(file => file.name === exact)
+          : files.filter(file => prefix && String(file.name || '').includes(prefix));
+        return { ok: true, json: async () => ({ files: matched }) };
+      }
+      if (href.includes('alt=media')) {
+        const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+        return {
+          ok: true,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => jpeg,
+          json: async () => ({}),
+        };
+      }
+      return { ok: false, json: async () => ({ error: { message: 'unexpected ' + href } }) };
+    },
+  });
+  await store.withData(async data => {
+    data.google_drive = Object.assign({}, data.google_drive, {
+      refresh_token_enc: xero.encrypt('refresh-token'),
+      folder_id: 'folder-proof',
+      folder_url: 'https://drive.google.com/drive/folders/folder-proof',
+    });
+  });
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const saved = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 1, photo: jpeg }, token);
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const listed = await api('GET', '/api/pickup/dockets', null, token);
+  const waiting = listed.data.find(row => row.id === docket.id);
+  assert.ok(waiting);
+  assert.equal(waiting.photos_saved, true);
+  assert.equal(waiting.pickup_state, 'Photos saved, awaiting signature');
+  assert.equal(waiting.signed, false);
+  const pickupDetail = await api('GET', '/api/pickup/dockets/' + docket.id, null, token);
+  assert.equal(pickupDetail.status, 200, JSON.stringify(pickupDetail.data));
+  assert.equal(pickupDetail.data.pickup_state, 'Photos saved, awaiting signature');
+  const photos = await api('GET', '/api/pickup/dockets/' + docket.id + '/photos', null, token);
+  assert.equal(photos.status, 200, JSON.stringify(photos.data));
+  assert.equal(photos.data.length, 1);
+  assert.equal(photos.data[0].index, 1);
+  const thumb = await fetch(base + '/api/pickup/dockets/' + docket.id + '/photos/1', {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  assert.equal(thumb.status, 200);
+  assert.match(thumb.headers.get('content-type') || '', /image\/jpeg/);
+  const office = await api('GET', '/api/delivery-dockets/' + docket.id, null, adminToken);
+  assert.equal(office.data.signed, false);
+  assert.equal(office.data.status, 'draft');
+  assert.equal(office.data.photos_saved, true);
+  assert.equal(office.data.pickup_state, 'Photos saved, awaiting signature');
+  assert.equal(office.data.has_photos, true);
+  assert.match(office.data.photos_url, /drive\.google\.com\/drive\/search/);
+  assert.equal(Object.hasOwn(office.data, 'photo_drive_url'), false);
+  const more = await api('POST', '/api/pickup/dockets/' + docket.id + '/photos', { index: 2, photo: jpeg }, token);
+  assert.equal(more.status, 200, JSON.stringify(more.data));
+  assert.equal(more.data.name, docket.number + '-2.jpg');
+  const photosAfter = await api('GET', '/api/pickup/dockets/' + docket.id + '/photos', null, token);
+  assert.equal(photosAfter.data.length, 2);
+  const stillOpen = await api('PUT', '/api/delivery-dockets/' + docket.id, {
+    row_version: office.data.row_version,
+    notes: 'photos saved first',
+  }, adminToken);
+  assert.equal(stillOpen.status, 200, JSON.stringify(stillOpen.data));
+  const signed = await api('POST', '/api/pickup/dockets/' + docket.id + '/sign', {
+    collector_name: 'Alex Collector',
+    signature: inkPng(),
+  }, token);
+  assert.equal(signed.status, 200, JSON.stringify(signed.data));
+  const locked = await api('PUT', '/api/delivery-dockets/' + docket.id, {
+    lines: [{ id: docket.lines[0].id, order_item_id: docket.lines[0].order_item_id, quantity: 1 }],
+  }, adminToken);
+  assert.equal(locked.status, 409);
   setDriveIo();
 });
 

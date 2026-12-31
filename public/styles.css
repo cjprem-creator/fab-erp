@@ -481,8 +481,9 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .pill.neutral { background: #E1E8E7; color: #43575A; }
   .pickup-proof { margin: 0 0 16px; }
   .pickup-proof h2 { margin: 0 0 8px; font-size: 16px; }
-  .pickup-proof-grid { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 12px 18px; align-items: end; }
-  .pickup-signature { display: block; max-width: 280px; width: 100%; background: #fff; border: 1px solid #B5D1CB; border-radius: 8px; }
+  .pickup-proof-grid { display: grid; grid-template-columns: 240px 1fr; gap: 12px 18px; align-items: end; }
+  .pickup-signature { display: block; width: 240px; height: 80px; object-fit: contain; object-position: left center; background: #fff; border: 1px solid #B5D1CB; border-radius: 8px; }
+  .pickup-state { margin: 0 0 12px; font-weight: 600; color: #0E3438; }
   .record-page.is-locked input,
   .record-page.is-locked textarea,
   .record-page.is-locked select { background: #EEF6F4; color: #14302F; border-color: #D5E3DF; opacity: 1; }
@@ -499,6 +500,8 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   .editor, .record-page, .po-editor { padding: 0; background: transparent; border: 0; box-shadow: none; }
   .record-card { background: #F4FAF8; border: 1px solid #B5D1CB; border-radius: 14px; padding: 18px 20px; margin: 0 0 16px; box-shadow: 0 1px 3px rgba(14,52,56,.08); }
   .record-card h3 { margin: 0 0 12px; font-size: 16px; }
+  .record-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+  .record-card-head h3 { margin: 0; }
   .totals-block { margin: 8px 0 0 auto; width: min(300px, 100%); padding-top: 8px; }
   .totals-block div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; color: #4F6B6A; }
   .totals-block .totals-grand { color: #14302F; font-size: 17px; font-weight: 700; border-top: 1px solid #B5D1CB; margin-top: 6px; padding-top: 10px; }
