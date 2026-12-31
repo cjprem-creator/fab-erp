@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="clock-band">
-    <img src="/img/aston-logo-light.png" alt="Aston Precision">
+    <img src="/img/aston-logo-light.png" alt="Aston Precision" data-company-logo="light">
     <h1 class="wordmark">FABER-<span class="x">X</span></h1>
     <button type="button" id="clock-logout" class="kiosk-logout hidden">Log out</button>
   </header>
@@ -21,8 +21,17 @@
       <h2>Sign in</h2>
       <p>Sign in with the Clock user for this iPad. Employee names stay hidden until then.</p>
       <label>Username <input id="clock-user" autocomplete="username"></label>
-      <label>Password <input id="clock-pass" type="password" autocomplete="current-password"></label>
+      <label>Password
+        <span class="password-field">
+          <input id="clock-pass" type="password" autocomplete="current-password">
+          <button type="button" class="password-toggle" id="clock-pass-toggle" aria-label="Show password" aria-pressed="false" aria-controls="clock-pass">
+            <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            <svg class="eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6A3 3 0 0 0 12 15a3 3 0 0 0 2.4-1.2M9.9 5.2A11 11 0 0 1 12 5c6.5 0 10 7 10 7a18 18 0 0 1-3.2 3.8M6.1 6.1C3.8 7.8 2 12 2 12s3.5 7 10 7c1.4 0 2.7-.3 3.9-.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+        </span>
+      </label>
       <button type="button" id="clock-signin-btn">Sign in</button>
+      <p id="clock-signin-error" class="clock-error" role="alert"></p>
     </section>
     <section id="clock-names" class="hidden"></section>
     <section id="clock-pin" class="hidden">
@@ -57,6 +66,8 @@
     </section>
   </main>
   <p class="app-footer">Developed by ADPOLI Melbourne</p>
+  <script src="branding.js"></script>
+  <script src="signin.js"></script>
   <script src="clock.js"></script>
 </body>
 </html>

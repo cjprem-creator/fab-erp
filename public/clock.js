@@ -201,8 +201,23 @@
   document.getElementById('clock-cancel').addEventListener('click', goBack);
   logoutBtn.addEventListener('click', signOut);
 
-  document.getElementById('clock-signin-btn').addEventListener('click', async () => {
+  const clockSignError = document.getElementById('clock-signin-error');
+  function setClockSignError(message) {
+    if (clockSignError) clockSignError.textContent = message || '';
     setError('');
+  }
+  if (typeof SignIn !== 'undefined') {
+    SignIn.bindPasswordToggle(document.getElementById('clock-pass'), document.getElementById('clock-pass-toggle'));
+    SignIn.bindClearOnType([
+      document.getElementById('clock-user'),
+      document.getElementById('clock-pass'),
+    ], () => setClockSignError(''));
+  }
+  document.getElementById('clock-signin-btn').addEventListener('click', async () => {
+    const button = document.getElementById('clock-signin-btn');
+    if (button.disabled) return;
+    button.disabled = true;
+    setClockSignError('');
     try {
       const res = await fetch('/api/clock/signin', {
         method: 'POST',
@@ -213,13 +228,24 @@
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not sign in');
+      if (!res.ok) {
+        const err = new Error(data.error || '');
+        err.status = res.status;
+        throw err;
+      }
       kioskToken = data.token;
       localStorage.setItem(TOKEN_KEY, kioskToken);
       document.getElementById('clock-pass').value = '';
       document.getElementById('clock-user').value = '';
       await loadNames();
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      const text = typeof SignIn !== 'undefined'
+        ? SignIn.signInErrorText(err.status, err.message, SignIn.isNetworkError(err) && !err.status)
+        : (err.message || 'Incorrect username or password');
+      setClockSignError(text);
+    } finally {
+      button.disabled = false;
+    }
   });
 
   document.addEventListener('keydown', event => {

@@ -76,7 +76,7 @@
 
   function headHtml(doc) {
     return `<div class="doc-head-block">
-      <div class="doc-top"><h1>${esc(doc.title || '')}</h1><img src="${esc(doc.logo || '/img/aston-logo.png')}" alt="Aston Precision"></div>
+      <div class="doc-top"><h1>${esc(doc.title || '')}</h1><img src="${esc(doc.logo || '/img/aston-logo.png')}" alt="${esc(doc.logoAlt || 'Aston Precision')}"></div>
       <div class="doc-meta"><div class="meta-col">${pairs(doc.left)}</div><div class="meta-col">${pairs(doc.right)}</div></div>
     </div>`;
   }
@@ -269,25 +269,36 @@
     'We genuinely thank you for your continued support!',
   ].join('\n');
 
+  function companyLegalName(company) {
+    return String((company && company.name) || 'Aston Precision PTY LTD').trim() || 'Aston Precision PTY LTD';
+  }
+
+  function companyTradingName(company) {
+    return String((company && (company.trading_name || company.name)) || 'Aston Precision').trim() || 'Aston Precision';
+  }
+
   function emailDraft(options) {
     const opts = options || {};
+    const company = opts.company || {};
+    const legal = companyLegalName(company);
+    const trading = companyTradingName(company);
     const label = MAIL_LABELS[opts.kind] || 'Document';
     const number = opts.number || '';
     let subject;
     let body;
     if (opts.kind === 'invoice') {
-      subject = 'Invoice ' + number + ' from Aston Precision PTY LTD';
+      subject = 'Invoice ' + number + ' from ' + legal;
       const po = String(opts.customerPo || '').trim();
       const named = po ? 'Invoice ' + number + ' (' + po + ')' : 'Invoice ' + number;
-      body = 'Aston Precision PTY LTD has sent you ' + named + '.\nWe genuinely thank you for your support!';
+      body = legal + ' has sent you ' + named + '.\nWe genuinely thank you for your support!';
     } else {
-      subject = label + ' ' + number + ' - Aston Precision';
+      subject = label + ' ' + number + ' - ' + trading;
       const who = firstName(opts.contactName);
       const lines = [who ? 'Hello ' + who + ',' : 'Hello,', '', 'Please find ' + label.toLowerCase() + ' ' + number + ' attached.'];
       if (opts.total) lines.push('The total including GST is ' + opts.total + '.');
       lines.push('The PDF is attached.');
       body = lines.join('\n');
-      if (opts.kind === 'po') body += '\n\n' + PO_DELIVERY_NOTE;
+      if (opts.kind === 'po') body += '\n\n' + String(company.po_delivery_note || PO_DELIVERY_NOTE);
     }
     const params = new URLSearchParams();
     params.set('view', 'cm');

@@ -21,6 +21,25 @@ test('a successful login clears the username and password before refs reload', (
   assert.ok(clearAt !== -1 && reloadAt !== -1 && clearAt < reloadAt);
   const failed = login.slice(login.indexOf('catch'));
   assert.equal(failed.includes('clearLoginFields'), false);
+  assert.match(login, /login-submit/);
+  assert.match(login, /button.disabled = true/);
+  const signin = fs.readFileSync(path.join(__dirname, '../public/signin.js'), 'utf8');
+  assert.match(signin, /Incorrect username or password/);
+  assert.match(signin, /Can't reach Faber-X\. Check your connection and try again\./);
+});
+
+test('the sign-in page can show the password and names the toggle', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const signin = fs.readFileSync(path.join(__dirname, '../public/signin.js'), 'utf8');
+  assert.match(html, /id="password-toggle"/);
+  assert.match(html, /aria-label="Show password"/);
+  assert.match(html, /type="button"/);
+  assert.match(signin, /Hide password/);
+  assert.match(signin, /Show password/);
+  const pickup = fs.readFileSync(path.join(__dirname, '../public/pickup.html'), 'utf8');
+  const clock = fs.readFileSync(path.join(__dirname, '../public/clock.html'), 'utf8');
+  assert.match(pickup, /pickup-pass-toggle/);
+  assert.match(clock, /clock-pass-toggle/);
 });
 
 test('logout clears the login fields and guards missing elements', () => {

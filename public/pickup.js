@@ -347,24 +347,45 @@
     }
   }
 
-  $('pickup-signin-btn').addEventListener('click', async () => {
+  const pickupSignError = $('pickup-signin-error');
+  function setPickupSignError(message) {
+    if (pickupSignError) pickupSignError.textContent = message || '';
     setError('');
+  }
+  if (typeof SignIn !== 'undefined') {
+    SignIn.bindPasswordToggle($('pickup-pass'), $('pickup-pass-toggle'));
+    SignIn.bindClearOnType([$('pickup-user'), $('pickup-pass')], () => setPickupSignError(''));
+  }
+  $('pickup-signin-btn').addEventListener('click', async () => {
+    const button = $('pickup-signin-btn');
+    if (button.disabled) return;
+    button.disabled = true;
+    setPickupSignError('');
     try {
-      const data = await fetch('/api/pickup/signin', {
+      const res = await fetch('/api/pickup/signin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: $('pickup-user').value, password: $('pickup-pass').value }),
-      }).then(async res => {
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || 'Could not sign in');
-        return body;
       });
-      state.token = data.token;
-      localStorage.setItem(TOKEN_KEY, data.token);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(body.error || '');
+        err.status = res.status;
+        throw err;
+      }
+      state.token = body.token;
+      localStorage.setItem(TOKEN_KEY, body.token);
       $('pickup-pass').value = '';
       $('pickup-user').value = '';
       await loadList();
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      const text = typeof SignIn !== 'undefined'
+        ? SignIn.signInErrorText(err.status, err.message, SignIn.isNetworkError(err) && !err.status)
+        : (err.message || 'Incorrect username or password');
+      setPickupSignError(text);
+    } finally {
+      button.disabled = false;
+    }
   });
   $('pickup-logout').addEventListener('click', signOut);
 

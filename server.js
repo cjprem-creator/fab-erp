@@ -12,7 +12,7 @@ const records = require('./lib/records');
 const documentLines = require('./lib/document-lines');
 const pdf = require('./lib/pdf');
 const deliveryTerms = require('./lib/delivery-terms');
-const { applyCompanyUpdate } = require('./lib/company');
+const companyLib = require('./lib/company');
 const fulfilment = require('./lib/fulfilment');
 const store = require('./lib/persist');
 const { applySearch } = require('./lib/search');
@@ -49,6 +49,7 @@ async function initDB() {
 
 const ready = initDB();
 
+app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
@@ -70,6 +71,15 @@ const dxfUpload = multer({
   fileFilter: (req, file, cb) => {
     if (path.extname(file.originalname).toLowerCase() === '.dxf') cb(null, true);
     else cb(new Error('Only DXF files allowed'));
+  }
+});
+
+const logoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (companyLib.allowedLogoMime(file.mimetype)) cb(null, true);
+    else cb(new Error('Logo must be a PNG, JPEG, WebP or GIF image.'));
   }
 });
 
@@ -583,27 +593,79 @@ app.post('/api/me/password', authenticate, async (req, res) => {
   });
 });
 
+async function companyPayload() {
+  const company = await companyLib.readCompany((sql, params) => store.query(sql, params));
+  const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
+  return companyLib.withLogoUrls(company, logo);
+}
+
+async function sendCompanyLogo(req, res, light) {
+  try {
+    const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
+    if (logo && logo.bytes) {
+      res.set('Content-Type', logo.mime || 'image/png');
+      res.set('Cache-Control', 'no-cache');
+      res.send(logo.bytes);
+      return;
+    }
+    const file = light ? 'aston-logo-light.png' : 'aston-logo.png';
+    res.sendFile(path.join(__dirname, 'public', 'img', file));
+  } catch (err) {
+    sendError(res, err);
+  }
+}
+
+app.get('/api/company/branding', async (req, res) => {
+  try {
+    const company = await companyLib.readCompany((sql, params) => store.query(sql, params));
+    const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
+    res.json(companyLib.brandingView(company, logo));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.get('/company-logo', (req, res) => { sendCompanyLogo(req, res, false); });
+app.get('/company-logo-light', (req, res) => { sendCompanyLogo(req, res, true); });
+
 app.get('/api/company', authenticate, async (req, res) => {
+  try {
+    res.json(await companyPayload());
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.put('/api/company', authenticate, requireAdmin, async (req, res) => {
   await withDb(res, async data => {
-    res.json(data.company || { name: 'Aston Precision', abn: '' });
+    data.company = companyLib.applyCompanyUpdate(data.company, req.body || {});
+    companyLib.rememberCompany(data.company);
+    const logo = await companyLib.readLogo((sql, params) => store.query(sql, params));
+    res.json(companyLib.withLogoUrls(data.company, logo));
   });
 });
 
-app.put('/api/company', authenticate, async (req, res) => {
-  await withDb(res, async data => {
-    data.company = applyCompanyUpdate(data.company, req.body || {});
-    res.json(data.company);
+app.post('/api/company/logo', authenticate, requireAdmin, (req, res) => {
+  logoUpload.single('logo')(req, res, async err => {
+    if (err) return res.status(400).json({ error: err.message || 'Could not read the logo.' });
+    try {
+      await companyLib.saveLogo((sql, params) => store.query(sql, params), req.file);
+      companyLib.invalidateCompanyCache();
+      res.json(await companyPayload());
+    } catch (saveErr) {
+      sendError(res, saveErr);
+    }
   });
 });
 
 app.get('/api/xero', authenticate, async (req, res) => {
-  await withDb(res, async data => { res.json(xero.publicView(data.xero)); });
+  await withDb(res, async data => { res.json(xero.publicView(data.xero, xero.baseFromRequest(req))); });
 });
 
 app.put('/api/xero', authenticate, async (req, res) => {
   await withDb(res, async data => {
     data.xero = xero.applySettings(data.xero, req.body || {});
-    res.json(xero.publicView(data.xero));
+    res.json(xero.publicView(data.xero, xero.baseFromRequest(req)));
   });
 });
 
@@ -613,7 +675,7 @@ app.post('/api/xero/connect', authenticate, async (req, res) => {
   await withDb(res, async data => {
     data.xero = xero.applySettings(data.xero, req.body || {});
     if (data.xero.mode === 'standard') {
-      const begun = xero.beginStandard(data.xero);
+      const begun = xero.beginStandard(data.xero, xero.baseFromRequest(req));
       started = true;
       res.json({ url: begun.url });
       return;
@@ -624,7 +686,7 @@ app.post('/api/xero/connect', authenticate, async (req, res) => {
   try {
     await xero.connectCustom(xeroIo, settings);
     await store.withData(async data => { xero.copyConnection(data.xero, settings); });
-    res.json(xero.publicView(settings));
+    res.json(xero.publicView(settings, xero.baseFromRequest(req)));
   } catch (err) {
     if (!res.headersSent) sendError(res, err);
   }
@@ -638,7 +700,7 @@ app.get('/api/xero/callback', async (req, res) => {
       res.status(400).type('text').send('Xero connection was not completed.');
       return;
     }
-    await xero.exchangeCode(xeroIo, settings, req.query.code || '');
+    await xero.exchangeCode(xeroIo, settings, req.query.code || '', xero.baseFromRequest(req));
     await store.withData(async data => {
       xero.copyConnection(data.xero, settings);
       data.xero.oauth_state = '';
@@ -662,7 +724,7 @@ app.post('/api/xero/test', authenticate, async (req, res) => {
     await store.withData(async data => { settings = xero.clone(data.xero); });
     await xero.testConnection(xeroIo, settings);
     await store.withData(async data => { xero.copyConnection(data.xero, settings); });
-    res.json(xero.publicView(settings));
+    res.json(xero.publicView(settings, xero.baseFromRequest(req)));
   } catch (err) {
     if (!res.headersSent) sendError(res, err);
   }

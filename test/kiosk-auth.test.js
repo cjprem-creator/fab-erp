@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Client } = require('pg');
 const access = require('../lib/access');
+const attendance = require('../lib/attendance');
 
 process.env.DATABASE_URL = process.env.KIOSK_DATABASE_URL || 'postgres://fab:fab@127.0.0.1:5432/fab_kiosk';
 process.env.JWT_SECRET = 'kiosk-test-secret';
@@ -56,6 +57,15 @@ test.after(async () => {
 });
 
 test.describe('kiosk users', { concurrency: false }, () => {
+
+test('kiosk sign-in returns 401 for bad credentials', async () => {
+  const clock = await call('POST', '/api/clock/signin', { username: 'clock.ipad', password: 'wrong' });
+  assert.equal(clock.status, 401);
+  assert.equal(clock.data.error, 'Invalid credentials');
+  const pickup = await call('POST', '/api/pickup/signin', { username: 'pickup.ipad', password: 'wrong' });
+  assert.equal(pickup.status, 401);
+  assert.equal(pickup.data.error, 'Invalid credentials');
+});
 
 test('clock and pickup roles stay off the main app and cannot see each other', async () => {
   assert.equal(access.allowed({ role: 'clock', permissions: null }, 'GET', '/api/me'), true);
@@ -173,6 +183,7 @@ test('kiosk tokens stop working after a password change or deactivation', async 
 });
 
 test('employees still clock in with a PIN after the iPad is signed in', async () => {
+  process.env.ATTENDANCE_NOW = attendance.melbourneInstant('2026-12-30', '08:00').toISOString();
   const created = await call('POST', '/api/employees', { name: 'Kim', pin: '2468', active: true }, adminToken);
   assert.equal(created.status, 200, JSON.stringify(created.data));
   const clock = await call('POST', '/api/clock/signin', { username: 'clock.ipad', password: 'clock-ipad-next' });
@@ -181,6 +192,7 @@ test('employees still clock in with a PIN after the iPad is signed in', async ()
   assert.equal(pin.status, 200, JSON.stringify(pin.data));
   const action = await call('POST', '/api/clock/action', { action: 'in' }, clock.data.token, { 'X-Clock-Session': pin.data.token });
   assert.equal(action.status, 200, JSON.stringify(action.data));
+  delete process.env.ATTENDANCE_NOW;
 });
 
 });
