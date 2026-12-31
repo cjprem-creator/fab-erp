@@ -82,6 +82,19 @@
         money('line_total', 'Line total ex GST', { show: row => h.aud(row.line_total || 0), sort: row => row.line_total }),
         { key: 'due', label: 'Due', type: 'date', value: row => h.date(row.due_date), sortValue: row => row.due_date || '' },
         { key: 'released', label: 'Released', type: 'number', value: row => row.released || 0, sortValue: row => Number(row.released) || 0 },
+        {
+          key: 'works_orders',
+          label: 'Works orders',
+          value: row => (row.works_orders || []).map(wo => (wo.number || '') + (wo.status ? ' (' + (h.status ? h.status(wo.status) : wo.status) + ')' : '')).join(', '),
+          html: row => {
+            const list = row.works_orders || [];
+            if (!list.length) return '';
+            return list.map(wo => {
+              const label = (wo.number || '') + (wo.status ? ' (' + (h.status ? h.status(wo.status) : wo.status) + ')' : '');
+              return h.recordLink('wo', wo.id, label);
+            }).join(', ');
+          },
+        },
         { key: 'finished', label: 'Finished', type: 'number', value: row => row.finished || 0, sortValue: row => Number(row.finished) || 0 },
         { key: 'delivered', label: 'Delivered', type: 'number', value: row => row.delivered || 0, sortValue: row => Number(row.delivered) || 0 },
         { key: 'invoiced', label: 'Invoiced', type: 'number', value: row => row.invoiced || 0, sortValue: row => Number(row.invoiced) || 0 },

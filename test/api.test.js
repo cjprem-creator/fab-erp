@@ -875,7 +875,7 @@ test('works orders, delivery dockets and invoices use WO, DEL and INV numbers', 
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 3, due_date: '2026-12-31' }],
   });
   assert.equal(over.status, 400);
-  assert.equal(over.data.confirm, true);
+  assert.match(over.data.error, /remaining quantity/);
   const released = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 2, due_date: '2026-12-31' }],
   });
@@ -891,13 +891,13 @@ test('works orders, delivery dockets and invoices use WO, DEL and INV numbers', 
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
   });
   assert.equal(again.status, 400);
-  assert.equal(again.data.confirm, true);
+  assert.match(again.data.error, /remaining quantity/);
   const forced = await api('POST', '/api/orders/' + order.data.id + '/works-orders', {
     confirm: true,
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
   });
-  assert.equal(forced.status, 200, JSON.stringify(forced.data));
-  assert.equal(forced.data[0].number, 'WO00002');
+  assert.equal(forced.status, 400);
+  assert.match(forced.data.error, /remaining quantity/);
   const ticked = await api('POST', '/api/works-orders/' + released.data[0].id + '/operations/' + released.data[0].operations[0].id, { done: true });
   assert.equal(ticked.status, 200, JSON.stringify(ticked.data));
   assert.equal(ticked.data.status, 'in_progress');
@@ -907,15 +907,14 @@ test('works orders, delivery dockets and invoices use WO, DEL and INV numbers', 
   assert.equal(finished.status, 200, JSON.stringify(finished.data));
   assert.equal(finished.data.status, 'finished');
   assert.equal(finished.data.finished_at, '2026-12-01');
-  const cancelled = await api('PUT', '/api/works-orders/' + forced.data[0].id, { status: 'cancelled' });
-  assert.equal(cancelled.status, 200);
   const ready = await api('GET', '/api/orders/' + order.data.id);
   assert.equal(ready.data.status, 'ready');
+  assert.equal(ready.data.lines[0].works_orders[0].number, 'WO00001');
   const tooMany = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 3 }],
   });
   assert.equal(tooMany.status, 400);
-  assert.equal(tooMany.data.confirm, true);
+  assert.match(tooMany.data.error, /Finished quantity not yet delivered/);
   const partial = await api('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
     docket_date: '2026-12-02',
@@ -1274,6 +1273,7 @@ test('line lists split part number from description and a saved view keeps the m
   assert.equal(orderRows[0].part_number, 'AP04655');
   assert.notEqual(orderRows[0].part_number, orderRows[0].description);
   assert.equal(orderRows[0].released, 0);
+  assert.deepEqual(orderRows[0].works_orders, []);
   assert.equal(orderRows[1].line_total, 5);
   assert.equal(orderRows[0].customer_po, 'PO-LINE');
   const stock = await api('GET', '/api/stock');

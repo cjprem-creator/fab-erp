@@ -24,6 +24,8 @@ test('collated columns have no part number and line columns keep number and desc
   assert.equal(orders.lines.some(column => column.key === 'part_number'), true);
   assert.equal(orders.lines.some(column => column.key === 'description'), true);
   assert.equal(orders.lines.some(column => column.key === 'released'), true);
+  assert.equal(orders.lines.some(column => column.key === 'works_orders'), true);
+  assert.equal(orders.collated.some(column => column.key === 'works_orders'), false);
   const quotes = DocumentLists.quoteSets(helpers);
   assert.equal(quotes.collated.some(column => column.key === 'part_number'), false);
   assert.equal(quotes.lines.filter(column => column.key === 'part_number' || column.key === 'description').length, 2);
@@ -74,6 +76,7 @@ test('an order line carries progress quantities and a purchase line uses the mat
   assert.equal(orders[0].part_number, 'AP1');
   assert.equal(orders[0].description, 'Plate');
   assert.equal(orders[0].released, 0);
+  assert.deepEqual(orders[0].works_orders, []);
   assert.equal(orders[0].invoiced, 0);
   assert.equal(orders[0].yet_to_invoice, 40);
   assert.equal(orders[0].production_status, 'Not started');

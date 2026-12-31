@@ -90,8 +90,9 @@ test('deletes stay blocked while linked, then succeed without reusing numbers', 
   assert.equal(blockedOrder.status, 409, JSON.stringify(blockedOrder.data));
   assert.match(blockedOrder.data.error, new RegExp(works.data[0].number));
 
+  const finished = await call('POST', '/api/works-orders/' + works.data[0].id + '/finish', { quantity: 1, finished_at: '2026-12-01' }, adminToken);
+  assert.equal(finished.status, 200, JSON.stringify(finished.data));
   const docket = await call('POST', '/api/orders/' + converted.data.id + '/delivery-dockets', {
-    confirm: true,
     lines: [{ order_item_id: converted.data.lines[0].id, quantity: 1 }],
   }, adminToken);
   assert.equal(docket.status, 200, JSON.stringify(docket.data));
