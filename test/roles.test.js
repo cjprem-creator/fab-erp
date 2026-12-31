@@ -264,7 +264,7 @@ test('workshop can read sales orders without money and can prepare a delivery do
   assert.equal(lines.status, 200);
   const seen = await call('GET', '/api/orders/' + order.data.id, null, token);
   assert.equal(seen.status, 200);
-  const money = ['unit_price', 'unit_cost', 'price', 'cost', 'total', 'line_total', 'subtotal', 'gst', 'discount_pct', 'discount_amount', 'payment_details'];
+  const money = ['unit_price', 'unit_cost', 'price', 'cost', 'total', 'line_total', 'subtotal', 'gst', 'discount_pct', 'discount_amount', 'payment_details', 'yet_to_invoice', 'invoices'];
   for (const payload of [list.data, lines.data, seen.data]) {
     const found = keysOf(payload);
     money.forEach(key => assert.equal(found.has(key), false, key));

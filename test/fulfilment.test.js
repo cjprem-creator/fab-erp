@@ -125,6 +125,47 @@ test('an order can be invoiced before delivery and cannot be invoiced past the o
   );
 });
 
+test('yet to invoice and invoice status ignore cancelled invoices and use ex GST amounts', () => {
+  const data = sample();
+  const order = data.orders[0];
+  order.total = 1000;
+  order.lines[0].line_total = 1000;
+  const half = fulfilment.planInvoice(data, order, { lines: [{ order_item_id: 9, quantity: 5 }], invoice_date: '2026-12-01' });
+  half.invoice_number = 'INV03601';
+  half.status = 'paid';
+  const presented = fulfilment.decorateOrder(data, order);
+  assert.equal(presented.yet_to_invoice, 500);
+  assert.equal(presented.invoice_status, 'Part invoiced');
+  assert.equal(presented.production_status, 'Not started');
+  assert.equal(presented.lines[0].yet_to_invoice, 500);
+  assert.equal(presented.lines[0].invoice_status, 'Part invoiced');
+  assert.equal(presented.invoices[0].invoice_number, 'INV03601');
+  assert.equal(presented.invoices[0].invoice_date, '2026-12-01');
+  assert.equal(presented.invoices[0].total, 550);
+  half.status = 'cancelled';
+  const ignored = fulfilment.decorateOrder(data, order);
+  assert.equal(ignored.yet_to_invoice, 1000);
+  assert.equal(ignored.invoice_status, 'Not invoiced');
+  half.status = 'voided';
+  assert.equal(fulfilment.decorateOrder(data, order).yet_to_invoice, 1000);
+});
+
+test('production status follows works orders, completion and delivery', () => {
+  const data = sample();
+  const order = data.orders[0];
+  assert.equal(fulfilment.decorateOrder(data, order).production_status, 'Not started');
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  assert.equal(fulfilment.decorateOrder(data, order).production_status, 'In production');
+  fulfilment.finishWorksOrder(data, wo, { quantity: 10, finished_at: '2026-12-01' });
+  assert.equal(fulfilment.decorateOrder(data, order).production_status, 'Completed');
+  fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  const delivered = fulfilment.decorateOrder(data, order);
+  assert.equal(delivered.production_status, 'Delivered');
+  assert.equal(delivered.lines[0].production_status, 'Delivered');
+  order.status = 'cancelled';
+  assert.equal(fulfilment.decorateOrder(data, order).production_status, 'Cancelled');
+});
+
 test('with a delivery, the sales order invoice defaults to the delivered quantity that is not yet invoiced', () => {
   const data = sample();
   const order = data.orders[0];
