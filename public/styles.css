@@ -603,3 +603,222 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   #docket-warn-body .row-actions { margin-top: 0.25rem; }
   #docket-finished-body { display: grid; gap: 0.75rem; }
 }
+
+.nav-toggle, .nav-scrim, .phone-filters { display: none; }
+
+/* Phone layout only. Desktop and iPad at 768px and up stay unchanged. */
+@media screen and (max-width: 600px) {
+  html, body { overflow-x: clip; max-width: 100%; }
+  .login-box { width: min(360px, calc(100vw - 24px)); }
+  .nav-toggle {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 10px;
+    margin-left: auto;
+    background: transparent;
+    border: 0;
+  }
+  .nav-toggle span { display: block; height: 2px; background: #FFCD00; border-radius: 2px; }
+  .nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    border: 0;
+    background: rgba(14, 52, 56, 0.35);
+  }
+  .nav-scrim[hidden] { display: none; }
+  .app-header { z-index: 60; }
+  .top-bar { padding: 8px 10px; gap: 8px; }
+  .top-brand img { width: 28px; }
+  .user-menu { margin-left: 0; }
+  .user-menu-btn { max-width: 96px; min-height: 44px; }
+  .top-cats, .page-row {
+    display: none;
+  }
+  body.nav-open .top-cats,
+  body.nav-open .page-row {
+    display: flex;
+    position: fixed;
+    left: 0;
+    width: min(320px, 86vw);
+    z-index: 60;
+    background: #0E3438;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 4px;
+    padding: 12px;
+    overflow: auto;
+  }
+  body.nav-open .top-cats { top: 0; height: auto; max-height: none; padding-top: 16px; overflow: visible; }
+  body.nav-open .page-row { top: var(--phone-cats-h, 280px); bottom: 0; border-top: 1px solid #1D4A4E; }
+  .top-cats a, .top-cats button, .page-row a {
+    width: 100%;
+    text-align: left;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .content, #app .app-footer { padding-left: 12px; padding-right: 12px; }
+  .page-head, .record-top {
+    position: sticky;
+    top: var(--app-header-h, 60px);
+    z-index: 6;
+    background: #CFE5E0;
+    padding: 6px 0;
+  }
+  .page-back, .record-back, button, .btn-primary, .btn-secondary { min-height: 44px; }
+  input, select, textarea { font-size: 16px; min-height: 44px; max-width: 100%; }
+  input[type="checkbox"], input[type="radio"] { min-height: 22px; width: auto; }
+  .form-box, .field-grid, .order-details, label.field, .inline-form { width: 100%; max-width: 100%; }
+  .form-box input, .form-box select, .form-box textarea, label.field input, label.field select, label.field textarea { width: 100%; }
+  .list-toolbar { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  .list-toolbar .mode-toggle, .list-toolbar button, .list-toolbar select, .list-toolbar input { width: 100%; }
+  .record-card-head { flex-wrap: wrap; align-items: stretch; }
+  .record-card-head button { width: 100%; }
+  .table-scroll { overflow: visible; padding: 0; background: transparent; border: 0; box-shadow: none; }
+  table.list-table,
+  .record-card table,
+  .record-page table,
+  #order-editor table,
+  #quote-editor table,
+  #docket-detail table,
+  #invoice-detail table {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: auto;
+  }
+  table.list-table thead,
+  .record-card table thead,
+  .record-page table thead,
+  #order-editor table thead {
+    display: block;
+    position: sticky;
+    top: var(--app-header-h, 60px);
+    z-index: 5;
+    background: #FFCD00;
+  }
+  .record-card table thead tr:first-child,
+  .record-page table thead tr:first-child,
+  #order-editor table thead tr:first-child { display: none; }
+  table.list-table thead tr:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: #FFCD00;
+    padding: 6px;
+  }
+  table.list-table thead tr:first-child th {
+    display: inline-block;
+    width: auto !important;
+    position: static;
+    background: #FFCD00;
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+  .phone-filters { display: block; width: 100%; }
+  table.list-table:not(.filters-open) thead tr.filters { display: none; }
+  table.list-table.filters-open thead tr.filters,
+  table.list-table.filters-open thead tr.filters th {
+    display: block;
+    width: 100% !important;
+    background: #FFCD00;
+    position: sticky;
+    top: var(--app-header-h, 60px);
+  }
+  table.list-table thead {
+    min-height: 10px;
+  }
+  table.list-table tbody,
+  .record-card table tbody,
+  .record-page table tbody,
+  #order-editor table tbody,
+  #docket-detail table tbody { display: block; }
+  table.list-table tbody tr,
+  .record-card table tbody tr,
+  .record-page table tbody tr,
+  #order-editor table tbody tr,
+  #docket-detail table tbody tr {
+    display: block;
+    background: #F4FAF8;
+    border: 1px solid #B5D1CB;
+    border-radius: 14px;
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    box-shadow: 0 1px 3px rgba(14,52,56,.08);
+  }
+  table.list-table tbody td,
+  .record-card table tbody td,
+  .record-page table tbody td,
+  #order-editor table tbody td,
+  #docket-detail table tbody td {
+    display: grid;
+    grid-template-columns: minmax(6.5rem, 38%) 1fr;
+    gap: 8px;
+    width: auto !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    padding: 5px 0;
+    border: 0;
+  }
+  table.list-table tbody td::before,
+  .record-card table tbody td::before,
+  .record-page table tbody td::before,
+  #order-editor table tbody td::before,
+  #docket-detail table tbody td::before {
+    content: attr(data-label);
+    color: #4F6B6A;
+    font-weight: 650;
+    font-size: 12px;
+  }
+  table.list-table tbody td.col-customer,
+  table.list-table tbody td.col-id,
+  table.list-table tbody td:first-child { font-weight: 700; }
+  table.list-table tbody td[data-label=""]::before,
+  table.list-table tbody td:not([data-label])::before { content: none; }
+  .floor-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Keep phone form fields large enough to prevent iOS zoom. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+  .list-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .list-toolbar > .mode-toggle,
+  .list-toolbar > .phone-filters,
+  .list-toolbar > label,
+  .list-toolbar > .view-name,
+  .list-toolbar > .columns-menu { grid-column: 1 / -1; }
+  .list-toolbar .columns-menu input[type="checkbox"] { width: auto; }
+  .login-box .password-toggle,
+  .login-box .password-toggle:hover {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .login-box .password-field input { min-height: 48px; }
+
+
+  table#orders-table.list-table th.col-customer { width: 100% !important; max-width: none !important; }
+  table#orders-table.list-table td.col-customer { max-width: none !important; }
+  table.list-table.filters-open thead tr.filters th input,
+  table.list-table.filters-open thead tr.filters th select { width: 100%; max-width: 100%; }
+  table.list-table tbody td::before,
+  .record-card table tbody td::before,
+  .record-page table tbody td::before,
+  #order-editor table tbody td::before,
+  #docket-detail table tbody td::before { grid-column: 1; text-align: left; }
+  table#orders-table.list-table td.col-customer a {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

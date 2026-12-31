@@ -47,6 +47,9 @@
           <img src="/img/aston-logo-light.png" alt="Aston Precision" data-company-logo="light">
           <h2 class="wordmark">FABER-<span class="x">X</span></h2>
         </div>
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-expanded="false" aria-controls="page-row">
+          <span></span><span></span><span></span>
+        </button>
         <nav class="top-cats" aria-label="Categories">
           <a href="#dashboard" data-menu="dashboard" data-cat="dashboard">Dashboard</a>
           <button type="button" data-cat="sales" data-group="sales">Sales</button>
@@ -87,6 +90,7 @@
         <a href="#users" data-menu="users" data-cat="settings">Users</a>
       </nav>
     </header>
+    <button type="button" class="nav-scrim" id="nav-scrim" aria-label="Close menu" hidden></button>
     <main class="content">
       <p id="status" class="status"></p>
       <section id="dashboard" class="section">
