@@ -272,6 +272,10 @@ function sendError(res, err) {
   if (err.order_id) body.order_id = err.order_id;
   if (err.order_number) body.order_number = err.order_number;
   if (err.confirm) body.confirm = true;
+  if (err.needs_finish) body.needs_finish = true;
+  if (Array.isArray(err.unfinished)) body.unfinished = err.unfinished;
+  if (err.allowed != null) body.allowed = err.allowed;
+  if (err.order_item_id) body.order_item_id = err.order_item_id;
   if (Array.isArray(err.linked)) body.linked = err.linked;
   res.status(status).json(body);
 }
@@ -1394,9 +1398,19 @@ function presentDocket(data, docket, includeSignature) {
   const customer = (data.customers || []).find(row => row.id === docket.customer_id);
   const lines = (docket.lines || []).map(line => {
     const item = order && (order.lines || []).find(row => row.id === line.order_item_id);
+    const stats = item ? fulfilment.lineStats(data, item) : null;
+    const allowed = item ? fulfilment.docketAllowance(data, item, docket.id) : 0;
     return Object.assign({}, line, {
       ordered_qty: item ? item.quantity : line.quantity,
+      ordered: item ? item.quantity : line.quantity,
+      delivered: stats ? stats.delivered : 0,
+      finished: stats ? stats.finished : 0,
+      ready: allowed,
+      allowed,
       due_date: item ? (item.due_date || (order && order.due_date) || '') : '',
+      works_orders: item ? (data.works_orders || []).filter(row => row.order_item_id === item.id).map(row => ({
+        id: row.id, number: row.number, status: row.status, quantity: row.quantity, finished_qty: row.finished_qty, order_item_id: row.order_item_id,
+      })) : [],
     });
   });
   const presented = records.attachAudit(data, Object.assign({}, docket, { lines }, customerBits(data, docket.customer_id), {
@@ -1555,6 +1569,21 @@ app.post('/api/works-orders/:id/finish', authenticate, async (req, res) => {
   });
 });
 
+app.post('/api/works-orders/cover-docket', authenticate, async (req, res) => {
+  if (!access.allowed(req.user, 'POST', '/api/works-orders/1/finish')) {
+    return res.status(403).json({ error: 'You do not have access to that.' });
+  }
+  await withDb(res, async data => {
+    const body = req.body || {};
+    const order = orderById(data, body.order_id);
+    const updated = fulfilment.coverFinishedForDocket(data, order, body);
+    res.json({
+      works_orders: updated.map(wo => presentWorks(data, wo)),
+      order: presentOrder(data, order),
+    });
+  });
+});
+
 app.delete('/api/works-orders/:id', authenticate, deleteBusinessRecord('works_order'));
 
 app.post('/api/orders/:id/delivery-dockets', authenticate, async (req, res) => {
@@ -1584,19 +1613,7 @@ app.put('/api/delivery-dockets/:id', authenticate, async (req, res) => {
   await withDb(res, async data => {
     const docket = (data.delivery_dockets || []).find(row => row.id === Number(req.params.id));
     if (!docket) throw records.httpError(404, 'Delivery docket not found');
-    if (docket.signed_at) throw records.httpError(409, 'Signed delivery dockets cannot be edited');
-    const body = req.body || {};
-    ['address', 'customer_po', 'docket_date', 'notes', 'delivered_by', 'delivery_terms'].forEach(key => {
-      if (body[key] != null) docket[key] = String(body[key]);
-    });
-    if (body.packages != null) docket.packages = Math.max(0, Math.round(Number(body.packages) || 0));
-    if (body.docket_date != null) fulfilment.refreshInvoiceDeliveryDates(data, docket.order_id);
-    if (body.status) {
-      if (!['draft', 'dispatched', 'delivered'].includes(body.status)) throw records.httpError(400, 'Unknown delivery docket status');
-      docket.status = body.status;
-    }
-    const order = (data.orders || []).find(row => row.id === docket.order_id);
-    if (order) fulfilment.rollupOrder(data, order);
+    fulfilment.editDocket(data, docket, req.body || {});
     res.json(presentDocket(data, docket));
   });
 });

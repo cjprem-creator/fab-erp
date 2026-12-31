@@ -135,6 +135,13 @@ table.dense input.desc { min-width: 10rem; }
 .tag.in-house { background: #c6f6d5; }
 button.btn-secondary { background: #e2e8f0; color: #1a202c; }
 button.btn-secondary:hover { background: #cbd5e0; }
+button:disabled, button.btn-secondary:disabled, button.btn-primary:disabled {
+  background: #e2e8f0;
+  color: #718096;
+  border-color: #cbd5e0;
+  cursor: not-allowed;
+  opacity: 0.8;
+}
 button.btn-danger { background: #c53030; }
 button.btn-danger:hover { background: #9b2c2c; }
 button.btn-small { padding: 0.3rem 0.55rem; font-size: 0.8rem; }
@@ -360,6 +367,12 @@ a.drive-link { color: #1e3a5f; font-weight: 600; }
   a:hover, a.record-link:hover, a.customer-link:hover, a.drive-link:hover { text-decoration: underline; }
   button, button.btn-secondary, button.btn-link, button.btn-small { background: #F4FAF8; color: #14302F; border: 1px solid #A9C8C1; font-weight: 600; border-radius: 9px; padding: 8px 14px; font-size: 14px; }
   button:hover, button.btn-secondary:hover, button.btn-link:hover { background: #E7F3F0; }
+  button:disabled, button.btn-secondary:disabled, button.btn-primary:disabled, button:disabled:hover {
+    background: #E2E8E6;
+    color: #7A908C;
+    border-color: #C5D5D1;
+    cursor: not-allowed;
+  }
   button.btn-primary, button[type="submit"] { background: #FFCD00; color: #0E3438; border-color: #E0B300; font-weight: 700; }
   button.btn-primary:hover, button[type="submit"]:hover { background: #f0c000; }
   button.btn-danger { background: transparent; color: #B3261E; border: 1px solid #E3A9A5; }

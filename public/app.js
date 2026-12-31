@@ -136,6 +136,10 @@ async function api(path, options = {}) {
     err.fields = data.fields || {};
     err.status = res.status;
     err.confirm = !!data.confirm;
+    err.needs_finish = !!data.needs_finish;
+    err.unfinished = data.unfinished || [];
+    err.allowed = data.allowed;
+    err.order_item_id = data.order_item_id;
     err.linked = data.linked || [];
     throw err;
   }
@@ -3473,10 +3477,12 @@ async function onClick(event) {
       return;
     }
     if (action === 'remove-po-file') return removePoLink(button.dataset.prefix, button.dataset.id);
-    if (action === 'release-works') return openReleaseModal();
+    if (action === 'release-works') { await openReleaseModal(); return; }
     if (action === 'create-docket') return openDocketModal();
     if (action === 'create-invoice') return openInvoiceModal({ kind: 'invoice', orderId: state.order && state.order.id });
     if (action === 'submit-flow') { await submitFlow(button.dataset.confirm === '1'); return; }
+    if (action === 'docket-mark-finished') { await markDocketWorksFinished(); return; }
+    if (action === 'docket-finish-back') { hideDocketFinishPrompt(); return; }
     if (action === 'wo-op') { await toggleWorksOp(button.dataset.op, button.checked); return; }
     if (action === 'finish-works') { await finishWorks(); return; }
     if (action === 'cancel-works') { await cancelWorks(); return; }
@@ -4165,7 +4171,9 @@ async function openOrder(id) {
   setRecordMode('orders', true);
   await loadRefs();
   await ensureDeliveryTerms();
-  if (!state.order || String(state.order.id) !== String(id)) {
+  const editor = document.getElementById('order-editor');
+  const keepEdits = state.order && String(state.order.id) === String(id) && editor && !editor.classList.contains('hidden');
+  if (!keepEdits) {
     state.order = await api('/orders/' + id);
   } else {
     await loadRefs();
@@ -4205,6 +4213,7 @@ function renderOrder() {
         <td>${esc(line.quantity)}</td>
         ${money ? `<td class="right">${aud(line.unit_price || 0)}</td><td class="right line-total">${aud(total)}</td>` : `<td>${esc(line.delivered || 0)}</td>`}
         <td>${esc(formatDateAU(due) || '—')}</td>
+        ${order.id ? `<td>${lineWorksHtml(order, line)}</td>` : ''}
       </tr>`;
     }
     const product = locked || line.part_id
@@ -4225,6 +4234,7 @@ function renderOrder() {
       <td class="${locked ? 'right' : ''}">${qty}</td>
       ${price}
       <td>${dueCell}</td>
+      ${order.id ? `<td>${lineWorksHtml(order, line)}</td>` : ''}
       <td class="row-actions">${remove}</td>
     </tr>`;
   }).join('');
@@ -4232,16 +4242,16 @@ function renderOrder() {
     ? `<p class="hint">Quote ${recordAnchor('quote', order.quote_id, order.quote_number || 'Quote')}</p>`
     : '';
   const related = order.id ? `<div class="related-docs">
-      <p><strong>Works orders</strong> ${relatedLinks(order.works_orders, 'wo', row => row.number)}</p>
       <p><strong>Delivery dockets</strong> ${relatedLinks(order.delivery_dockets, 'docket', row => row.number)}</p>
     </div>` : '';
+  const worksHead = order.id ? '<th>Works orders</th>' : '';
   const lineHead = floor
     ? (money
-      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th>'
-      : '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>')
+      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th>' + worksHead
+      : '<th>Product</th><th class="right">Qty</th><th class="right">Delivered</th><th>Due date</th>' + worksHead)
     : (money
-      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th><th></th>'
-      : '<th>Product</th><th class="right">Qty</th><th>Due date</th><th></th>');
+      ? '<th>Product</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right line-total">Line total (ex GST)</th><th>Due date</th>' + worksHead + '<th></th>'
+      : '<th>Product</th><th class="right">Qty</th><th>Due date</th>' + worksHead + '<th></th>');
   const customerFields = floor
     ? `<label class="field"><span>Customer number</span><input readonly value="${esc(order.customer_number || '')}"></label>
       <label class="field"><span>Customer name</span><input readonly value="${esc(order.customer_name || customer.name || '')}"><p id="ord-customer-open" class="customer-open">${customerOpenHtml(order.customer_id, { number: order.customer_number || customer.number, name: order.customer_name || customer.name })}</p></label>
@@ -4265,7 +4275,7 @@ function renderOrder() {
     <div class="record-sub">
       ${quoteLink || '<span></span>'}
       <span class="record-spacer"></span>
-      ${order.id && !floor ? '<button type="button" class="btn-secondary" data-action="release-works">Release to production</button>' : ''}
+      ${order.id && !floor ? releaseWorksButtonHtml(order) : ''}
       ${order.id && canCreateDocket() ? '<button type="button" class="btn-secondary" data-action="create-docket">Create delivery docket</button>' : ''}
       ${order.id && canEdit('invoices') && order.status !== 'invoiced' && order.status !== 'cancelled' ? '<button type="button" class="btn-secondary" data-action="create-invoice">Create invoice</button>' : ''}
     </div>
@@ -5390,6 +5400,56 @@ function relatedLinks(rows, kind, label) {
   return rows.map(row => recordAnchor(kind, row.id, label(row) + (row.status ? ' (' + statusLabel(row.status) + ')' : ''))).join(', ');
 }
 
+function lineWorksList(order, line) {
+  if (line && Array.isArray(line.works_orders) && line.works_orders.length) return line.works_orders;
+  return ((order && order.works_orders) || []).filter(row => Number(row.order_item_id) === Number(line && line.id));
+}
+
+function lineWorksHtml(order, line) {
+  const rows = lineWorksList(order, line);
+  if (!rows.length) return '<span class="hint">—</span>';
+  return rows.map(row => recordAnchor('wo', row.id, (row.number || 'Works order') + (row.status ? ' (' + statusLabel(row.status) + ')' : ''))).join(', ');
+}
+
+function orderFullyReleased(order) {
+  const lines = (order && order.lines) || [];
+  if (!order || !order.id || !lines.length) return false;
+  return lines.every(line => {
+    const ordered = Number(line.ordered != null ? line.ordered : line.quantity) || 0;
+    const released = Number(line.released) || 0;
+    if (!(ordered > 0)) return true;
+    return released + 1e-9 >= ordered;
+  });
+}
+
+function releaseWorksButtonHtml(order) {
+  if (orderFullyReleased(order)) {
+    return '<button type="button" class="btn-secondary" data-action="release-works" disabled title="Fully released">Fully released</button>';
+  }
+  return '<button type="button" class="btn-secondary" data-action="release-works">Release to production</button>';
+}
+
+function lineReadyQty(line) {
+  if (line && line.ready != null && line.ready !== '') return Math.max(0, Number(line.ready) || 0);
+  const finished = Number(line && line.finished) || 0;
+  const delivered = Number(line && line.delivered) || 0;
+  const ordered = Number(line && (line.ordered != null ? line.ordered : line.quantity)) || 0;
+  return Math.max(0, Math.min(finished - delivered, ordered - delivered));
+}
+
+function lineDocketLimit(line) {
+  const finished = Number(line && line.finished) || 0;
+  const delivered = Number(line && line.delivered) || 0;
+  return Math.max(0, Math.round((finished - delivered) * 100) / 100);
+}
+
+function unfinishedWorksText(rows) {
+  return (rows || []).map(row => {
+    const name = row.number || 'Works order';
+    return name + ' has ' + (row.finished_qty || 0) + ' finished of ' + (row.quantity || 0) + (row.status ? ' (' + statusLabel(row.status) + ')' : '');
+  }).join('. ');
+}
+
 function openFlowModal(title, html) {
   const modal = document.getElementById('flow-modal');
   document.getElementById('flow-title').textContent = title;
@@ -5424,52 +5484,136 @@ function flowLines() {
   return lines;
 }
 
-function openReleaseModal() {
+async function openReleaseModal() {
+  if (!state.order || !state.order.id) return;
+  state.order = await api('/orders/' + state.order.id);
   const order = state.order;
-  if (!order || !order.id) return;
+  if (orderFullyReleased(order)) {
+    renderOrder();
+    return;
+  }
   state.flow = { kind: 'release', orderId: order.id };
-  const rows = (order.lines || []).map(line => {
-    const outstanding = line.outstanding != null ? line.outstanding : line.quantity;
-    const checked = Number(outstanding) > 0 ? 'checked' : '';
+  const rows = (order.lines || []).filter(line => {
+    const outstanding = line.outstanding != null ? Number(line.outstanding) : Math.max(0, (Number(line.quantity) || 0) - (Number(line.released) || 0));
+    return outstanding > 1e-9;
+  }).map(line => {
+    const outstanding = line.outstanding != null ? line.outstanding : Math.max(0, (Number(line.quantity) || 0) - (Number(line.released) || 0));
     return `<tr data-line="${line.id}">
-      <td><input type="checkbox" class="flow-include" ${checked}></td>
+      <td><input type="checkbox" class="flow-include" checked></td>
       <td>${esc(line.part_number || '')}</td>
       <td>${esc(line.part_name || '')}</td>
-      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(outstanding)}"></td>
+      <td><input class="flow-qty" type="number" step="any" min="0" max="${esc(outstanding)}" value="${esc(outstanding)}"></td>
       <td><input class="flow-due" type="date" value="${esc(orderLineDue(line, order))}"></td>
       <td>${esc(outstanding)}</td>
     </tr>`;
   }).join('');
   openFlowModal('Release to production', `
-    <p class="hint">Each ticked line becomes its own works order. Quantity defaults to what is still outstanding. The due date defaults to the line due date. Releasing more than the outstanding quantity asks you to confirm.</p>
-    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Due date</th><th>Outstanding</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">Each ticked line becomes its own works order. Quantity defaults to what is still unreleased. The due date defaults to the line due date. You cannot release more than the remaining quantity.</p>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Due date</th><th>Outstanding</th></tr></thead><tbody>${rows || '<tr><td colspan="6">Every line is already released.</td></tr>'}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
     <div class="row-actions">
       <button type="button" data-action="submit-flow">Release</button>
-      <button type="button" id="flow-confirm" class="hidden btn-secondary" data-action="submit-flow" data-confirm="1">Release anyway</button>
     </div>`);
 }
 
+function docketFinishPromptHtml(issues, canFinish) {
+  const bits = (issues || []).map(issue => {
+    const works = unfinishedWorksText(issue.works || issue.unfinished);
+    if (issue.no_works) {
+      return `<p>${esc(issue.label)} has not been released to production, so it cannot go on a delivery docket.</p>`;
+    }
+    return `<p>${esc(issue.label)}: this docket asks for ${esc(issue.quantity)}, and finished quantity not yet delivered is ${esc(issue.allowed)}. ${esc(works || 'The works orders for this line are not finished for that quantity.')}</p>`;
+  }).join('');
+  const canCover = (issues || []).some(issue => (issue.unfinished || []).length);
+  const finishBtn = canCover && canFinish
+    ? '<button type="button" data-action="docket-mark-finished">Mark finished on works order</button>'
+    : (canCover
+      ? '<p class="hint">You can view this message, but only a user who can edit works orders can mark them finished.</p>'
+      : '');
+  return `<div id="docket-finish-prompt" class="record-card">
+    <h3>Works orders are not finished for this quantity</h3>
+    ${bits}
+    <div class="row-actions">
+      ${finishBtn}
+      <button type="button" class="btn-secondary" data-action="docket-finish-back">Back</button>
+    </div>
+  </div>`;
+}
+
+function docketLineIssues(order, lines, docket) {
+  const issues = [];
+  (lines || []).forEach(entry => {
+    if (!(Number(entry.quantity) > 0)) return;
+    const line = ((order && order.lines) || []).find(row => Number(row.id) === Number(entry.order_item_id))
+      || ((docket && docket.lines) || []).find(row => Number(row.order_item_id) === Number(entry.order_item_id));
+    if (!line) return;
+    const works = lineWorksList(order, line.id ? line : { id: entry.order_item_id, works_orders: line.works_orders });
+    const active = works.filter(row => row.status !== 'cancelled');
+    let allowed;
+    if (docket) {
+      const docketLine = (docket.lines || []).find(row => Number(row.order_item_id) === Number(entry.order_item_id));
+      allowed = docketLine && docketLine.allowed != null ? Number(docketLine.allowed) : lineDocketLimit(line);
+    } else {
+      allowed = lineDocketLimit(line);
+    }
+    if (!active.length) {
+      issues.push({
+        order_item_id: entry.order_item_id,
+        label: line.part_number || line.part_name || 'This line',
+        quantity: entry.quantity,
+        allowed: 0,
+        unfinished: [],
+        no_works: true,
+      });
+      return;
+    }
+    if (Number(entry.quantity) > allowed + 1e-9) {
+      issues.push({
+        order_item_id: entry.order_item_id,
+        label: line.part_number || line.part_name || 'This line',
+        quantity: entry.quantity,
+        allowed,
+        works: active,
+        unfinished: active.filter(row => Number(row.finished_qty) + 1e-9 < Number(row.quantity)),
+        no_works: false,
+      });
+    }
+  });
+  return issues;
+}
+
+function showDocketFinishPrompt(host, issues) {
+  if (!host) return;
+  const existing = host.querySelector('#docket-finish-prompt');
+  if (existing) existing.remove();
+  host.insertAdjacentHTML('beforeend', docketFinishPromptHtml(issues, canUpdateWorks()));
+}
+
 async function openDocketModal() {
-  const order = state.order;
   await ensureDeliveryTerms();
-  if (!order || !order.id) return;
+  if (!state.order || !state.order.id) return;
+  state.order = await api('/orders/' + state.order.id);
+  const order = state.order;
   state.flow = { kind: 'docket', orderId: order.id };
   const rows = (order.lines || []).map(line => {
-    const qty = line.to_deliver != null ? line.to_deliver : 0;
-    const checked = Number(qty) > 0 ? 'checked' : '';
+    const ordered = line.ordered != null ? line.ordered : line.quantity;
+    const delivered = line.delivered || 0;
+    const ready = lineReadyQty(line);
+    const checked = Number(ready) > 0 ? 'checked' : '';
     return `<tr data-line="${line.id}">
       <td><input type="checkbox" class="flow-include" ${checked}></td>
       <td>${esc(line.part_number || '')}</td>
       <td>${esc(line.part_name || '')}</td>
-      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(qty)}"></td>
+      <td>${esc(ordered)}</td>
+      <td>${esc(delivered)}</td>
+      <td>${esc(ready)}</td>
+      <td><input class="flow-qty" type="number" step="any" min="0" value="${esc(ready)}"></td>
       <td>${esc(line.unit || 'pcs')}</td>
       <td>${esc(formatDateAU(orderLineDue(line, order)) || '—')}</td>
-      <td>${esc(qty)}</td>
     </tr>`;
   }).join('');
   openFlowModal('Create delivery docket', `
-    <p class="hint">Quantity defaults to finished goods that have not been delivered. Partial deliveries are allowed. Delivering more than the finished quantity asks you to confirm. Numbers run DEL03500, DEL03501, and so on.</p>
+    <p class="hint">This docket starts at the ready quantity: finished goods that have not been delivered, capped at what is still ordered. Partial deliveries are allowed. A line cannot go on a docket until it has a works order, and the quantity cannot be more than finished quantity that is not yet delivered. Numbers run DEL03500, DEL03501, and so on.</p>
     <div class="inline-row">
       <label class="field"><span>Date</span><input id="dd-date" type="date" value="${esc(todayInput())}"></label>
       <label class="field"><span>Customer PO</span><input id="dd-po" value="${esc(order.customer_po || '')}"></label>
@@ -5479,11 +5623,11 @@ async function openDocketModal() {
     </div>
     <label class="field"><span>Delivery address</span><textarea id="dd-address">${esc(order.customer_address || '')}</textarea></label>
     <label class="field"><span>Notes</span><input id="dd-notes" placeholder="Notes"></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Due date</th><th>Finished, not delivered</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th></th><th>Part number</th><th>Description</th><th>Ordered</th><th>Delivered</th><th>Ready</th><th>This docket</th><th>Unit</th><th>Due date</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p id="flow-warn" class="error"></p>
+    <div id="docket-finish-host"></div>
     <div class="row-actions">
       <button type="button" data-action="submit-flow">Create delivery docket</button>
-      <button type="button" id="flow-confirm" class="hidden btn-secondary" data-action="submit-flow" data-confirm="1">Deliver anyway</button>
     </div>`);
 }
 
@@ -5526,26 +5670,79 @@ async function openInvoiceModal(source) {
 
 let flowSaving = false;
 
+function hideDocketFinishPrompt() {
+  const prompt = document.getElementById('docket-finish-prompt');
+  if (prompt) prompt.remove();
+}
+
+function currentDocketDraftLines() {
+  if (state.flow && state.flow.kind === 'docket') return flowLines();
+  const docket = state.docket;
+  if (!docket) return [];
+  return (docket.lines || []).map(line => {
+    const input = document.getElementById('docket-line-' + line.id);
+    return {
+      id: line.id,
+      include: true,
+      order_item_id: line.order_item_id,
+      quantity: input ? Number(input.value) : Number(line.quantity),
+    };
+  });
+}
+
+async function markDocketWorksFinished() {
+  if (!canUpdateWorks()) {
+    status('Only a user who can edit works orders can mark them finished.', true);
+    return;
+  }
+  const orderId = (state.flow && state.flow.orderId) || (state.docket && state.docket.order_id);
+  if (!orderId) return;
+  const lines = currentDocketDraftLines();
+  try {
+    const saved = await api('/works-orders/cover-docket', {
+      method: 'POST',
+      body: JSON.stringify({
+        order_id: orderId,
+        docket_id: state.docket && !(state.flow && state.flow.kind === 'docket') ? state.docket.id : undefined,
+        lines,
+      }),
+    });
+    if (saved.order) state.order = saved.order;
+    hideDocketFinishPrompt();
+    if (state.flow && state.flow.kind === 'docket') await submitFlow(false);
+    else await saveDocket();
+  } catch (err) {
+    status(err.message, true);
+  }
+}
+
 async function submitFlow(confirmed) {
   if (flowSaving || !state.flow) return;
   flowSaving = true;
   const warn = document.getElementById('flow-warn');
   if (warn) warn.textContent = '';
+  hideDocketFinishPrompt();
   try {
     const flow = state.flow;
     let saved;
     if (flow.kind === 'release') {
       saved = await api('/orders/' + flow.orderId + '/works-orders', {
         method: 'POST',
-        body: JSON.stringify({ confirm: !!confirmed, lines: flowLines() }),
+        body: JSON.stringify({ lines: flowLines() }),
       });
       status('Released ' + saved.map(row => row.number).join(', '));
     } else if (flow.kind === 'docket') {
+      const lines = flowLines();
+      const issues = docketLineIssues(state.order, lines);
+      if (issues.length) {
+        showDocketFinishPrompt(document.getElementById('docket-finish-host') || document.getElementById('flow-body'), issues);
+        flowSaving = false;
+        return;
+      }
       saved = await api('/orders/' + flow.orderId + '/delivery-dockets', {
         method: 'POST',
         body: JSON.stringify({
-          confirm: !!confirmed,
-          lines: flowLines(),
+          lines,
           docket_date: document.getElementById('dd-date').value,
           customer_po: document.getElementById('dd-po').value,
           packages: Number(document.getElementById('dd-packages').value) || 0,
@@ -5575,7 +5772,17 @@ async function submitFlow(confirmed) {
       renderDocketDetail();
     }
   } catch (err) {
-    if (err.confirm) {
+    if (state.flow && state.flow.kind === 'docket' && (err.needs_finish || /not been released|Finished quantity not yet delivered/.test(err.message || ''))) {
+      const issues = docketLineIssues(state.order, flowLines());
+      showDocketFinishPrompt(document.getElementById('docket-finish-host') || document.getElementById('flow-body'), issues.length ? issues : [{
+        label: 'This docket',
+        quantity: '',
+        allowed: err.allowed,
+        unfinished: err.unfinished || [],
+        no_works: !err.needs_finish,
+      }]);
+      if (warn) warn.textContent = err.message;
+    } else if (err.confirm) {
       if (warn) warn.textContent = err.message;
       const confirmButton = document.getElementById('flow-confirm');
       if (confirmButton) confirmButton.classList.remove('hidden');
@@ -5700,6 +5907,9 @@ async function finishWorks() {
       finished_at: document.getElementById('wo-finish-date').value,
     }),
   });
+  if (state.order && Number(state.order.id) === Number(state.worksOrder.order_id)) {
+    state.order = await api('/orders/' + state.order.id);
+  }
   renderWorksDetail();
   status('Finished ' + state.worksOrder.number);
 }
@@ -5755,10 +5965,14 @@ function renderDocketDetail() {
   const root = document.getElementById('docket-detail');
   if (!root || !docket) return;
   root.classList.remove('hidden');
+  const canEditLines = canEdit('dockets') && !docket.signed;
   const lines = (docket.lines || []).map(line => `<tr>
     <td>${line.part_id ? recordAnchor('part', line.part_id, line.part_number || 'Part') : esc(line.part_number || '')}</td>
     <td>${esc(line.part_name || '')}</td>
-    <td>${esc(line.quantity)}</td>
+    <td>${esc(line.ordered != null ? line.ordered : (line.ordered_qty || ''))}</td>
+    <td>${esc(line.delivered || 0)}</td>
+    <td>${esc(line.ready != null ? line.ready : (line.allowed || 0))}</td>
+    <td>${canEditLines ? `<input id="docket-line-${line.id}" class="docket-line-qty" type="number" step="any" min="0" value="${esc(line.quantity)}">` : esc(line.quantity)}</td>
     <td>${esc(line.unit || '')}</td>
     <td>${esc(formatDateAU(line.due_date) || '—')}</td>
   </tr>`).join('');
@@ -5798,7 +6012,9 @@ function renderDocketDetail() {
     </div>
     <label class="field"><span>Delivery address</span><textarea id="docket-address">${esc(docket.address || '')}</textarea></label>
     <label class="field"><span>Notes</span><textarea id="docket-notes">${esc(docket.notes || '')}</textarea></label>
-    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Quantity</th><th>Unit</th><th>Due date</th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="table-scroll"><table class="dense"><thead><tr><th>Part number</th><th>Description</th><th>Ordered</th><th>Delivered</th><th>Ready</th><th>This docket</th><th>Unit</th><th>Due date</th></tr></thead><tbody>${lines}</tbody></table></div>
+    <p id="docket-warn" class="error"></p>
+    <div id="docket-finish-host"></div>
   </div>`;
   if (docket.signed || !canEdit('dockets')) {
     root.querySelectorAll('input, textarea, select').forEach(el => { el.disabled = true; });
@@ -5809,21 +6025,57 @@ function renderDocketDetail() {
 async function saveDocket() {
   const docket = state.docket;
   if (!docket) return;
-  state.docket = await api('/delivery-dockets/' + docket.id, {
-    method: 'PUT',
-    body: JSON.stringify({
-      docket_date: document.getElementById('docket-date').value,
-      customer_po: document.getElementById('docket-po').value,
-      packages: Number(document.getElementById('docket-packages').value) || 0,
-      delivered_by: document.getElementById('docket-by').value,
-      delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
-      status: document.getElementById('docket-status').value,
-      address: document.getElementById('docket-address').value,
-      notes: document.getElementById('docket-notes').value,
-    }),
+  const warn = document.getElementById('docket-warn');
+  if (warn) warn.textContent = '';
+  hideDocketFinishPrompt();
+  const payload = {
+    row_version: docket.row_version,
+    docket_date: document.getElementById('docket-date').value,
+    customer_po: document.getElementById('docket-po').value,
+    packages: Number(document.getElementById('docket-packages').value) || 0,
+    delivered_by: document.getElementById('docket-by').value,
+    delivery_terms: document.getElementById('docket-terms') ? document.getElementById('docket-terms').value : '',
+    status: document.getElementById('docket-status').value,
+    address: document.getElementById('docket-address').value,
+    notes: document.getElementById('docket-notes').value,
+  };
+  const lines = currentDocketDraftLines();
+  const qtyChanged = lines.some(line => {
+    const previous = (docket.lines || []).find(row => Number(row.id) === Number(line.id));
+    return !previous || Number(previous.quantity) !== Number(line.quantity);
   });
-  renderDocketDetail();
-  status('Saved ' + state.docket.number);
+  if (qtyChanged) {
+    payload.lines = lines;
+    if (!state.order || Number(state.order.id) !== Number(docket.order_id)) {
+      try { state.order = await api('/orders/' + docket.order_id); } catch (err) { /* line checks still use the docket payload */ }
+    }
+    const issues = docketLineIssues(state.order, lines, docket);
+    if (issues.length) {
+      showDocketFinishPrompt(document.getElementById('docket-finish-host') || document.getElementById('docket-detail'), issues);
+      return;
+    }
+  }
+  try {
+    state.docket = await api('/delivery-dockets/' + docket.id, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    renderDocketDetail();
+    status('Saved ' + state.docket.number);
+  } catch (err) {
+    if (err.needs_finish || /not been released|Finished quantity not yet delivered/.test(err.message || '')) {
+      const issues = docketLineIssues(state.order, lines, docket);
+      showDocketFinishPrompt(document.getElementById('docket-finish-host') || document.getElementById('docket-detail'), issues.length ? issues : [{
+        label: 'This docket',
+        quantity: '',
+        allowed: err.allowed,
+        unfinished: err.unfinished || [],
+        no_works: !err.needs_finish,
+      }]);
+    }
+    if (warn) warn.textContent = err.message;
+    else status(err.message, true);
+  }
 }
 
 async function openInvoice(id) {

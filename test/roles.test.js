@@ -170,8 +170,9 @@ test('workshop can use the floor and receives no prices or costs', async () => {
   assert.equal(lines.status, 200);
   assert.equal(keysOf(lines.data).has('unit_price'), false);
   assert.equal(keysOf(lines.data).has('line_total'), false);
+  const finished = await call('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 2, finished_at: '2026-12-01' }, token);
+  assert.equal(finished.status, 200, JSON.stringify(finished.data));
   const docket = await call('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
-    confirm: true,
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
   }, token);
   assert.equal(docket.status, 200, JSON.stringify(docket.data));
@@ -274,8 +275,13 @@ test('workshop can read sales orders without money and can prepare a delivery do
   assert.equal(seen.data.customer_po, 'PO-FLOOR');
   assert.equal(seen.data.lines[0].part_number, 'AP04655');
   assert.equal(Number(seen.data.lines[0].quantity), 2);
+  const released = await call('POST', '/api/orders/' + order.data.id + '/works-orders', {
+    lines: [{ order_item_id: order.data.lines[0].id, quantity: 2 }],
+  }, adminToken);
+  assert.equal(released.status, 200, JSON.stringify(released.data));
+  const finished = await call('POST', '/api/works-orders/' + released.data[0].id + '/finish', { quantity: 2, finished_at: '2026-12-01' }, token);
+  assert.equal(finished.status, 200, JSON.stringify(finished.data));
   const docket = await call('POST', '/api/orders/' + order.data.id + '/delivery-dockets', {
-    confirm: true,
     lines: [{ order_item_id: order.data.lines[0].id, quantity: 1 }],
   }, token);
   assert.equal(docket.status, 200, JSON.stringify(docket.data));

@@ -19,33 +19,33 @@ function sample() {
   };
 }
 
-test('works orders copy the BOM and routing and block extra quantity until confirmed', () => {
+test('works orders copy the BOM and routing and reject quantity above the remainder', () => {
   const data = sample();
   const order = data.orders[0];
   assert.equal(fulfilment.rollupOrder(data, order), 'confirmed');
   assert.throws(
     () => fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 11 }] }),
-    err => err.status === 400 && err.confirm === true
+    err => err.status === 400 && /remaining quantity/.test(err.message)
   );
   order.lines[0].due_date = '2026-12-20';
-  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 10 }] });
+  const [wo] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 4 }] });
   assert.equal(wo.due_date, '2026-12-20');
   order.lines[0].due_date = null;
   wo.number = 'WO00001';
-  assert.equal(wo.materials[0].quantity, 21);
+  assert.equal(wo.materials[0].quantity, 9);
   assert.equal(wo.materials[0].unit, 'kg');
   assert.equal(wo.operations[0].setup_min, 15);
   assert.equal(wo.operations[0].cycle_min, 3);
   assert.equal(order.status, 'in_production');
   assert.throws(
-    () => fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 1 }] }),
-    err => err.confirm === true
+    () => fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 7 }] }),
+    err => err.status === 400 && /6 left to release/.test(err.message)
   );
-  const [extra] = fulfilment.planWorksOrders(data, order, { confirm: true, lines: [{ order_item_id: 9, quantity: 1 }] });
-  extra.number = 'WO00002';
-  fulfilment.finishWorksOrder(data, wo, { quantity: 10, finished_at: '2026-12-01' });
+  const [rest] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 6 }] });
+  rest.number = 'WO00002';
+  fulfilment.finishWorksOrder(data, wo, { quantity: 4, finished_at: '2026-12-01' });
   assert.equal(order.status, 'in_production');
-  fulfilment.setWorksStatus(data, extra, 'cancelled');
+  fulfilment.finishWorksOrder(data, rest, { quantity: 6, finished_at: '2026-12-01' });
   assert.equal(order.status, 'ready');
 });
 
@@ -59,7 +59,7 @@ test('delivery and invoicing roll the sales order status forward and refuse a se
   assert.equal(order.status, 'ready');
   assert.throws(
     () => fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 11 }] }),
-    err => err.status === 400 && err.confirm === true
+    err => err.status === 400 && /Finished quantity not yet delivered is 10/.test(err.message)
   );
   const first = fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 4 }] });
   first.number = 'DEL03500';
@@ -164,6 +164,40 @@ test('production status follows works orders, completion and delivery', () => {
   assert.equal(delivered.lines[0].production_status, 'Delivered');
   order.status = 'cancelled';
   assert.equal(fulfilment.decorateOrder(data, order).production_status, 'Cancelled');
+});
+
+test('a docket cannot exceed finished quantity, and mark finished covers the shortfall in works order order', () => {
+  const data = sample();
+  const order = data.orders[0];
+  assert.throws(
+    () => fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 1 }] }),
+    err => err.status === 400 && /has not been released/.test(err.message)
+  );
+  const [first] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 4 }] });
+  first.number = 'WO00001';
+  const [second] = fulfilment.planWorksOrders(data, order, { lines: [{ order_item_id: 9, quantity: 6 }] });
+  second.number = 'WO00002';
+  assert.throws(
+    () => fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 3 }] }),
+    err => err.status === 400 && err.needs_finish === true && /WO00001 has 0 finished of 4/.test(err.message)
+  );
+  fulfilment.coverFinishedForDocket(data, order, { lines: [{ order_item_id: 9, quantity: 5 }] });
+  assert.equal(first.finished_qty, 4);
+  assert.equal(first.status, 'finished');
+  assert.equal(second.finished_qty, 1);
+  assert.equal(second.status, 'in_progress');
+  const docket = fulfilment.planDocket(data, order, { lines: [{ order_item_id: 9, quantity: 5 }] });
+  assert.equal(docket.lines[0].quantity, 5);
+  assert.throws(
+    () => fulfilment.editDocket(data, docket, { lines: [{ id: docket.lines[0].id, order_item_id: 9, quantity: 6 }] }),
+    err => err.status === 400 && err.needs_finish === true
+  );
+  fulfilment.coverFinishedForDocket(data, order, { docket_id: docket.id, lines: [{ order_item_id: 9, quantity: 6 }] });
+  fulfilment.editDocket(data, docket, { lines: [{ id: docket.lines[0].id, order_item_id: 9, quantity: 6 }] });
+  assert.equal(docket.lines[0].quantity, 6);
+  const presented = fulfilment.decorateOrder(data, order);
+  assert.equal(presented.lines[0].works_orders.length, 2);
+  assert.equal(presented.lines[0].ready, 0);
 });
 
 test('with a delivery, the sales order invoice defaults to the delivered quantity that is not yet invoiced', () => {
